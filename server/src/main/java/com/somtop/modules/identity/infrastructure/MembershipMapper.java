@@ -23,6 +23,10 @@ public interface MembershipMapper extends BaseMapper<MembershipEntity> {
     @Select("SELECT COUNT(1) FROM id_membership WHERE tenant_id=#{tenantId} AND store_id=#{storeId} AND user_id=#{userId} AND status=1 AND deleted_at IS NULL")
     int countMembership(@Param("tenantId") Long tenantId, @Param("storeId") Long storeId, @Param("userId") Long userId);
 
+    @InterceptorIgnore(tenantLine = "true")
+    @Select("SELECT COUNT(1) FROM id_membership WHERE tenant_id=#{tenantId} AND store_id=#{storeId} AND role_id=#{roleId} AND status=1 AND deleted_at IS NULL")
+    int countByRole(@Param("tenantId") Long tenantId, @Param("storeId") Long storeId, @Param("roleId") Long roleId);
+
     @Update("UPDATE id_membership SET deleted_at=NOW(3),status=0,updated_at=NOW(3) WHERE tenant_id=#{tenantId} AND store_id=#{storeId} AND user_id=#{userId} AND deleted_at IS NULL")
     int removeMembership(@Param("tenantId") Long tenantId, @Param("storeId") Long storeId, @Param("userId") Long userId);
 

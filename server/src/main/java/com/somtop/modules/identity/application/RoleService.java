@@ -7,6 +7,7 @@ import com.somtop.modules.audit.application.AuditService;
 import com.somtop.modules.identity.api.dto.AuthDtos.RoleVO;
 import com.somtop.modules.identity.domain.PermissionEntity;
 import com.somtop.modules.identity.domain.RoleEntity;
+import com.somtop.modules.identity.infrastructure.MembershipMapper;
 import com.somtop.modules.identity.infrastructure.PermissionMapper;
 import com.somtop.modules.identity.infrastructure.RoleMapper;
 import org.springframework.stereotype.Service;
@@ -22,11 +23,13 @@ import java.util.stream.Collectors;
 public class RoleService {
     private final RoleMapper roleMapper;
     private final PermissionMapper permissionMapper;
+    private final MembershipMapper membershipMapper;
     private final AuditService auditService;
 
-    public RoleService(RoleMapper roleMapper, PermissionMapper permissionMapper, AuditService auditService) {
+    public RoleService(RoleMapper roleMapper, PermissionMapper permissionMapper, MembershipMapper membershipMapper, AuditService auditService) {
         this.roleMapper = roleMapper;
         this.permissionMapper = permissionMapper;
+        this.membershipMapper = membershipMapper;
         this.auditService = auditService;
     }
 
@@ -78,6 +81,7 @@ public class RoleService {
         RoleEntity role = requireRole(roleId);
         if (role.isBuiltin != null && role.isBuiltin == 1) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "内置角色不可删除");
         if ("OWNER".equals(role.roleKey)) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "OWNER 角色不可删除");
+        if (membershipMapper.countByRole(TenantContext.tenantId(), TenantContext.storeId(), roleId) > 0) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "该角色下还有用户，不能删除");
         roleMapper.clearPermissions(roleId);
         roleMapper.softDelete(roleId, role.tenantId, role.storeId);
         auditService.record("ROLE_DELETE", "ROLE", roleId, 2, Map.of("roleName", role.roleName));
