@@ -11,9 +11,7 @@ import org.springframework.stereotype.Service;
 import java.sql.PreparedStatement;
 import java.sql.Statement;
 import java.time.LocalDateTime;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
+import java.util.*;
 
 @Service
 public class NoticeService {
@@ -21,30 +19,83 @@ public class NoticeService {
     public NoticeService(JdbcTemplate jdbc) { this.jdbc = jdbc; }
 
     public List<Map<String, Object>> list() {
-        return jdbc.queryForList("SELECT id,title,type,image_url AS imageUrl,body1 AS body,sort,enabled,expire_at AS expireAt,external_url AS externalUrl FROM mk_notice WHERE tenant_id=? AND store_id=? AND deleted_at IS NULL ORDER BY sort,id", TenantContext.tenantId(), TenantContext.storeId());
+        List<Map<String, Object>> rows = jdbc.queryForList("SELECT id,title,type,image_url AS imgUrl,body1 AS content,body2 AS content2,sort,enabled,expire_at AS expireTime,external_url AS url,remark,created_at AS createdAt FROM mk_notice WHERE tenant_id=? AND store_id=? AND deleted_at IS NULL ORDER BY sort,id", TenantContext.tenantId(), TenantContext.storeId());
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Map<String, Object> r : rows) {
+            Map<String, Object> m = new LinkedHashMap<>(r);
+            boolean activity = "ACTIVITY".equalsIgnoreCase(String.valueOf(r.get("type")));
+            m.put("type", activity ? 1 : 0);
+            m.put("typeLabel", activity ? "活动角标" : "普通公告");
+            int enabled = r.get("enabled") == null ? 1 : ((Number) r.get("enabled")).intValue();
+            m.put("status", enabled == 1 ? 0 : 1);
+            m.put("statusLabel", enabled == 1 ? "生效" : "停用");
+            m.put("body", r.get("content"));
+            m.put("imageUrl", r.get("imgUrl"));
+            m.put("body2", r.get("content2"));
+            out.add(m);
+        }
+        return out;
     }
 
     public Map<String, Object> create(Map<String, Object> body) {
         String title = str(body.get("title"));
         if (title.isBlank()) throw new BusinessException(ErrorCode.BAD_REQUEST, "标题不能为空");
-        long id = insert("INSERT INTO mk_notice(tenant_id,store_id,title,type,image_url,body1,sort,enabled,expire_at,external_url) VALUES(?,?,?,?,?,?,?,?,?,?)",
-                TenantContext.tenantId(), TenantContext.storeId(), title, body.getOrDefault("type", "NORMAL"), body.get("imageUrl"), body.get("body"),
-                body.getOrDefault("sort", 0), Boolean.FALSE.equals(body.get("enabled")) ? 0 : 1,
-                body.get("expireAt") == null ? null : LocalDateTime.parse(String.valueOf(body.get("expireAt")).replace(' ', 'T')), body.get("externalUrl"));
+        long id = insert("INSERT INTO mk_notice(tenant_id,store_id,title,type,image_url,body1,body2,sort,enabled,expire_at,external_url,remark) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                TenantContext.tenantId(), TenantContext.storeId(), title, typeValue(body.get("type")),
+                value(body, "imgUrl", "imageUrl"), value(body, "content", "body1", "body"), value(body, "content2", "body2"),
+                num(body.get("sort"), 0), statusEnabled(body), parseTime(body.get("expireTime") == null ? body.get("expireAt") : body.get("expireTime")),
+                value(body, "url", "externalUrl"), value(body, "remark"));
         return Map.of("id", id);
     }
 
     public void update(Long id, Map<String, Object> body) {
-        int n = jdbc.update("UPDATE mk_notice SET title=?,type=?,image_url=?,body1=?,sort=?,enabled=?,expire_at=?,external_url=?,updated_at=NOW(3) WHERE id=? AND tenant_id=? AND store_id=? AND deleted_at IS NULL",
-                body.get("title"), body.getOrDefault("type", "NORMAL"), body.get("imageUrl"), body.get("body"),
-                body.getOrDefault("sort", 0), Boolean.FALSE.equals(body.get("enabled")) ? 0 : 1,
-                body.get("expireAt") == null ? null : LocalDateTime.parse(String.valueOf(body.get("expireAt")).replace(' ', 'T')),
-                body.get("externalUrl"), id, TenantContext.tenantId(), TenantContext.storeId());
+        int n = jdbc.update("UPDATE mk_notice SET title=?,type=?,image_url=?,body1=?,body2=?,sort=?,enabled=?,expire_at=?,external_url=?,remark=?,updated_at=NOW(3) WHERE id=? AND tenant_id=? AND store_id=? AND deleted_at IS NULL",
+                value(body, "title"), typeValue(body.get("type")), value(body, "imgUrl", "imageUrl"),
+                value(body, "content", "body1", "body"), value(body, "content2", "body2"), num(body.get("sort"), 0),
+                statusEnabled(body), parseTime(body.get("expireTime") == null ? body.get("expireAt") : body.get("expireTime")),
+                value(body, "url", "externalUrl"), value(body, "remark"), id, TenantContext.tenantId(), TenantContext.storeId());
         if (n == 0) throw new BusinessException(ErrorCode.NOT_FOUND, "公告不存在");
     }
 
     public void delete(Long id) {
         jdbc.update("UPDATE mk_notice SET deleted_at=NOW(3) WHERE id=? AND tenant_id=? AND store_id=?", id, TenantContext.tenantId(), TenantContext.storeId());
+    }
+
+    private String typeValue(Object value) {
+        if (value == null) return "ACTIVITY";
+        if (value instanceof Number n) return n.intValue() == 1 ? "ACTIVITY" : "NORMAL";
+        String s = String.valueOf(value).trim();
+        if ("1".equals(s) || "活动角标".equals(s) || "ACTIVITY".equalsIgnoreCase(s)) return "ACTIVITY";
+        return "NORMAL";
+    }
+
+    private int statusEnabled(Map<String, Object> body) {
+        Object status = body.get("status");
+        if (status != null) {
+            if (status instanceof Number n) return n.intValue() == 0 ? 1 : 0;
+            String s = String.valueOf(status);
+            if ("0".equals(s) || "true".equalsIgnoreCase(s) || "生效".equals(s)) return 1;
+            return 0;
+        }
+        Object enabled = body.get("enabled");
+        if (enabled instanceof Boolean b) return b ? 1 : 0;
+        if (enabled instanceof Number n) return n.intValue() == 1 ? 1 : 0;
+        return 1;
+    }
+
+    private Object value(Map<String, Object> body, String... keys) {
+        for (String k : keys) if (body.get(k) != null) return body.get(k);
+        return null;
+    }
+
+    private int num(Object o, int fallback) {
+        if (o instanceof Number n) return n.intValue();
+        try { return o == null ? fallback : Integer.parseInt(String.valueOf(o)); } catch (Exception e) { return fallback; }
+    }
+
+    private LocalDateTime parseTime(Object value) {
+        if (value == null || String.valueOf(value).isBlank()) return null;
+        return LocalDateTime.parse(String.valueOf(value).replace(' ', 'T'));
     }
 
     private String str(Object o) { return o == null ? "" : String.valueOf(o); }

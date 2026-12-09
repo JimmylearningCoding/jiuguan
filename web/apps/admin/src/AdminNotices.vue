@@ -1,0 +1,64 @@
+<script setup lang="ts">
+import { onMounted, ref } from 'vue'
+import { http, type ApiResult } from '@somtop/api-client'
+const rows = ref<any[]>([])
+const modal = ref(false)
+const editing = ref<any>(null)
+const err = ref(''); const msg = ref(''); const loading = ref(false)
+const form = ref<any>({ title:'', type:1, sort:0, expireTime:'', content:'', content2:'', url:'', remark:'', imgUrl:'', status:0 })
+const fileInput = ref<HTMLInputElement | null>(null)
+async function load() {
+  loading.value=true; err.value=''
+  try { const r=await http.get<ApiResult<any[]>>('/v1/notices'); if(r.code!==0) throw new Error(r.message); rows.value=r.data||[] }
+  catch(e){ err.value=e instanceof Error?e.message:'加载失败' } finally { loading.value=false }
+}
+function open(n?:any) {
+  editing.value=n||null
+  form.value = n ? { title:n.title,type:Number(n.type)||0,sort:n.sort||0,expireTime:n.expireTime?String(n.expireTime).replace('T',' ').slice(0,19):'',content:n.content||n.body||'',content2:n.content2||n.body2||'',url:n.url||n.externalUrl||'',remark:n.remark||'',imgUrl:n.imgUrl||n.imageUrl||'',status:Number(n.status)||0 } : { title:'',type:1,sort:(rows.value.length+1)*10,expireTime:'',content:'',content2:'',url:'',remark:'',imgUrl:'',status:0 }
+  modal.value=true
+}
+async function save() {
+  if(!form.value.title.trim()){err.value='请输入标题';return}
+  const body:any={...form.value, expireTime:form.value.expireTime?form.value.expireTime.replace('T',' '):null}
+  try { const r = editing.value ? await http.put<ApiResult<any>>(`/v1/notices/${editing.value.id}`,body) : await http.post<ApiResult<any>>('/v1/notices',body); if(r.code!==0) throw new Error(r.message); modal.value=false; msg.value=editing.value?'公告已更新':'公告已创建'; await load() } catch(e){ err.value=e instanceof Error?e.message:'保存失败' }
+}
+async function remove(n:any) { if(!window.confirm(`确认删除「${n.title}」？`)) return; try { const r=await http.delete<ApiResult<any>>(`/v1/notices/${n.id}`); if(r.code!==0) throw new Error(r.message); msg.value='公告已删除'; await load() } catch(e){ err.value=e instanceof Error?e.message:'删除失败' } }
+async function toggle(n:any) {
+  try { const body={ ...n, status: Number(n.status)===0?1:0 }; const r=await http.put<ApiResult<any>>(`/v1/notices/${n.id}`,body); if(r.code!==0) throw new Error(r.message); await load() } catch(e){ err.value=e instanceof Error?e.message:'更新失败' }
+}
+function chooseImage(){ fileInput.value?.click() }
+async function onFile(e:Event){ const f=(e.target as HTMLInputElement).files?.[0]; if(!f) return; const fd=new FormData(); fd.append('file',f); try { const token=sessionStorage.getItem('somtop.accessToken')||''; const res=await fetch('/api/v1/files',{method:'POST',headers:{Authorization:`Bearer ${token}`},body:fd}); const j=await res.json(); if(j.code!==0) throw new Error(j.message); form.value.imgUrl=j.data.url; msg.value='图片已上传' } catch(e){ err.value=e instanceof Error?e.message:'上传失败' } ;(e.target as HTMLInputElement).value='' }
+function typeLabel(t:any){ return Number(t)===1?'活动角标':'普通公告' }
+function fmt(s:any){ return s?String(s).replace('T',' ').slice(0,19):'—' }
+onMounted(load)
+</script>
+
+<template>
+  <div>
+    <input ref="fileInput" type="file" accept="image/png,image/jpeg,image/webp" style="display:none" @change="onFile" />
+    <p v-if="msg" class="st-notice green" style="margin-bottom:10px">{{ msg }}</p><p v-if="err" class="st-notice red" style="margin-bottom:10px">{{ err }}</p>
+    <div class="st-panel">
+      <div class="st-panel-head"><h2>公告 / 活动</h2><div class="st-inline"><button class="st-btn ghost sm" @click="load">刷新</button><button class="st-btn primary sm" @click="open()">+ 新增活动</button></div></div>
+      <div class="st-table-wrap"><table class="st-table"><thead><tr><th>序号</th><th>配图</th><th>标题</th><th>类型</th><th>排序</th><th>生效</th><th>创建时间</th><th>过期时间</th><th>外部 URL</th><th>备注</th><th>操作</th></tr></thead><tbody>
+        <tr v-for="(n,i) in rows" :key="n.id"><td>{{ (i+1) }}</td><td><div class="notice-img"><img v-if="n.imgUrl" :src="n.imgUrl" alt="" /><span v-else>—</span></div></td><td><b>{{ n.title }}</b><div class="st-tiny">{{ (n.content || '').slice(0,40) }}</div></td><td>{{ typeLabel(n.type) }}</td><td>{{ n.sort }}</td><td><button class="switch" :class="{on:Number(n.status)===0}" @click="toggle(n)"><i></i></button><span class="st-tiny">{{ Number(n.status)===0?'生效':'停用' }}</span></td><td>{{ fmt(n.createdAt) }}</td><td>{{ fmt(n.expireTime) }}</td><td>{{ n.url || '—' }}</td><td>{{ n.remark || '—' }}</td><td><button class="st-btn link" @click="open(n)">修改</button><button class="st-btn link danger-text" @click="remove(n)">删除</button></td></tr>
+      </tbody></table><div v-if="!rows.length" class="st-empty" style="margin:12px">No Data</div></div>
+      <div class="st-pagination"><span>Total {{ rows.length }}</span><span>20/page</span></div>
+    </div>
+
+    <div v-if="modal" class="st-modal-bg" @click.self="modal=false"><div class="st-modal"><div class="st-panel-head"><h2>{{ editing?'修改公告':'新增公告' }}</h2><button class="st-btn ghost sm" @click="modal=false">关闭</button></div>
+      <div class="form-row"><label>标题</label><input v-model="form.title" class="st-input" maxlength="80" /></div>
+      <div class="form-grid"><div class="form-row"><label>公告类型</label><select v-model.number="form.type" class="st-select"><option :value="0">普通公告</option><option :value="1">活动角标</option></select></div><div class="form-row"><label>排序</label><input v-model.number="form.sort" class="st-input" type="number" /></div></div>
+      <div class="form-row"><label>过期时间</label><input v-model="form.expireTime" class="st-input" placeholder="YYYY-MM-DD HH:mm:ss，不填则长期有效" /></div>
+      <div class="form-row"><label>正文 1</label><textarea v-model="form.content" class="st-input" rows="3" style="height:70px;padding:8px;width:100%" /></div>
+      <div class="form-row"><label>正文 2</label><textarea v-model="form.content2" class="st-input" rows="2" style="height:52px;padding:8px;width:100%" /></div>
+      <div class="form-grid"><div class="form-row"><label>外部 URL</label><input v-model="form.url" class="st-input" /></div><div class="form-row"><label>备注</label><input v-model="form.remark" class="st-input" /></div></div>
+      <div class="form-row"><label>图片 URL</label><div class="st-inline"><input v-model="form.imgUrl" class="st-input" placeholder="图片 URL 或相对路径" /><button class="st-btn ghost sm" @click="chooseImage">上传</button></div><div v-if="form.imgUrl" class="preview"><img :src="form.imgUrl" alt="" /></div></div>
+      <div class="st-inline" style="margin:10px 0"><label class="st-tiny"><input v-model.number="form.status" type="checkbox" :true-value="0" :false-value="1" /> 生效</label></div>
+      <button class="st-btn primary" style="width:100%" @click="save">保存</button>
+    </div></div>
+  </div>
+</template>
+
+<style scoped>
+.notice-img{width:54px;height:38px;border:1px solid var(--st-border);border-radius:4px;background:#0b0b0b;display:grid;place-items:center;overflow:hidden;color:var(--st-muted-2);font-size:9px}.notice-img img{width:100%;height:100%;object-fit:cover}.switch{width:34px;height:18px;border-radius:99px;background:#2a2521;border:1px solid #3a332c;position:relative;padding:0;vertical-align:middle}.switch i{position:absolute;left:2px;top:2px;width:12px;height:12px;border-radius:50%;background:#897f73}.switch.on{background:#b52a32;border-color:#b52a32}.switch.on i{left:18px;background:#fff}.danger-text{color:#f08a8f!important}.form-row{margin-bottom:9px}.form-row label{display:block;font-size:10px;color:var(--st-muted);margin-bottom:4px}.form-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.preview{margin-top:6px}.preview img{max-height:90px;border-radius:5px;border:1px solid var(--st-border)}.st-modal-bg{position:fixed;inset:0;background:#000000d9;z-index:80;display:flex;align-items:center;justify-content:center;padding:20px}.st-modal{width:min(640px,100%);max-height:90vh;overflow:auto;background:#111;border:1px solid var(--st-border-2);border-radius:12px;padding:18px}@media(max-width:700px){.form-grid{grid-template-columns:1fr}}
+</style>

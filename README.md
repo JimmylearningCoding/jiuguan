@@ -188,7 +188,7 @@ curl http://localhost:8080/actuator/health
 # {"status":"UP"}
 ```
 
-Flyway 会自动执行 `V1`–`V16`，**不要手工建表**。
+Flyway 会自动执行 `V1`–`V17`，**不要手工建表**。
 
 ### 3. 前端
 
@@ -224,6 +224,7 @@ BASE_URL=http://127.0.0.1:8080 python3 scripts/redesign_smoke.py
 BASE_URL=http://127.0.0.1:8080 python3 scripts/super_admin_smoke.py
 BASE_URL=http://127.0.0.1:8080 python3 scripts/catalog_smoke.py
 BASE_URL=http://127.0.0.1:8080 python3 scripts/qr_sms_smoke.py
+BASE_URL=http://127.0.0.1:8080 python3 scripts/notice_smoke.py
 ```
 
 预期：
@@ -242,7 +243,8 @@ UI 配套 14
 超级管理员 10
 商品配置 12
 二维码/座位码 8
-合计 282 PASS
+公告管理 13
+合计 295 PASS
 ```
 
 > smoke 会写入演示数据；不要拿它跑生产库。
@@ -342,7 +344,7 @@ docker compose --env-file .env logs -f app
 jiuguan/
 ├── server/                 # Spring Boot 后端
 │   ├── src/main/java/com/somtop/
-│   ├── src/main/resources/db/migration/  # Flyway V1–V16
+│   ├── src/main/resources/db/migration/  # Flyway V1–V17
 │   ├── scripts/            # smoke 脚本
 │   └── Dockerfile
 ├── web/                    # npm workspaces
@@ -444,6 +446,7 @@ docker rm -f somtop-mysql-local somtop-redis-local
 - [四端 UI 重构记录](docs/UI_REDESIGN.md)
 - [商品配置模块复刻记录](docs/CATALOG_MODULE.md)
 - [二维码 / 座位码 / 真实短信](docs/QR_SMS.md)
+- [公告管理模块复刻记录](docs/NOTICE_MODULE.md)
 - [M9 实施报告](docs/M9_IMPLEMENTATION.md)
 - [M10 生产上线方案](docs/M10_PLAN.md)
 - [TSD 评审](docs/TSD_REVIEW.md)

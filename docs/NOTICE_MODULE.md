@@ -1,0 +1,144 @@
+# 公告管理模块复刻记录
+
+**对照**：`https://manager.somtop.tv/activity/notices`（只读查看）  
+**目标**：后台公告/活动配置与顾客端首页「店内活动」一致。
+
+## 一、线上页面
+
+```text
+公告管理
+├── 刷新
+├── 新增活动
+└── 表格
+    序号 / 配图 / 标题 / 类型 / 排序 / 生效 / 创建时间 /
+    过期时间 / 外部 URL / 备注 / 操作
+```
+
+新增/编辑弹窗：
+
+```text
+标题
+公告类型：普通公告 / 活动角标
+排序
+过期时间（不填长期有效）
+正文 1
+正文 2
+外部 URL
+备注
+图片 URL / 上传（PNG/JPEG/WebP，5MB）
+生效
+```
+
+线上字段语义：
+
+```text
+type:   0=普通公告，1=活动角标
+status: 0=生效，1=停用
+content/content2：正文 1/2
+url：外部 URL
+remark：运营备注
+imgUrl：配图
+```
+
+## 二、表模型
+
+已有 `mk_notice` 已包含：
+
+```text
+title / type / image_url / body1 / body2 /
+sort / enabled / expire_at / external_url
+```
+
+本次补充：
+
+```sql
+-- V17
+ALTER TABLE mk_notice ADD COLUMN remark VARCHAR(255) NULL;
+```
+
+不需要新表。
+
+## 三、后端接口
+
+```text
+GET    /api/v1/notices
+POST   /api/v1/notices
+PUT    /api/v1/notices/{id}
+DELETE /api/v1/notices/{id}
+```
+
+接口兼容两套字段：
+
+```text
+content  / body1 / body
+content2 / body2
+url      / externalUrl
+imgUrl   / imageUrl
+type     0/1 或 NORMAL/ACTIVITY
+status   0=生效 1=停用；兼容 enabled
+expireTime / expireAt
+```
+
+返回增加：
+
+```text
+typeLabel / statusLabel / createdAt / content/content2/url/remark/imgUrl
+```
+
+## 四、前端
+
+新增 `AdminNotices.vue`：
+
+- 列表：序号、配图、标题、类型、排序、生效、创建时间、过期时间、外部 URL、备注、操作
+- 新增/修改弹窗
+- 普通公告/活动角标切换
+- 生效开关
+- 正文 1/正文 2
+- 外部 URL、备注
+- 图片 URL + 上传
+- 过期时间
+- 删除确认
+
+## 五、顾客端
+
+顾客首页仍读取 `mk_notice`，只展示：
+
+```text
+enabled=1
+且未过期
+```
+
+新增/停用公告会直接影响顾客首页。
+
+## 六、验证
+
+```bash
+BASE_URL=http://127.0.0.1:8080 python3 server/scripts/notice_smoke.py
+```
+
+**13 项 PASS**：
+
+- 登录/列表
+- 字段完整
+- 新建
+- 活动角标
+- 生效状态
+- 正文 2
+- 备注
+- 外部 URL
+- 顾客首页可见
+- 停用
+- 顾客首页过滤
+- 删除
+
+全量 295 PASS（M1–M9 238 + UI 14 + 超级管理员 10 + 商品配置 12 + 二维码/座位码 8 + 公告 13）。
+
+## 七、差异/后续
+
+| 项 | 说明 |
+| --- | --- |
+| 图片存储 | 本地 `/uploads`，生产接 COS/OSS |
+| 富文本 | 当前纯文本正文；线上也是 textarea |
+| 活动角标 | 仅配置类型，未做角标颜色/样式扩展 |
+| 排序 | 支持排序值；未做拖拽 |
+| 发布/定时 | 通过生效 + 过期时间控制；未做定时任务 |
