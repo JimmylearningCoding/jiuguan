@@ -81,6 +81,7 @@ public class CatalogService {
     @Transactional
     public ItemVO createItem(ItemRequest req) {
         validateType(req.itemType());
+        validatePackage(req);
         ItemEntity item = new ItemEntity();
         item.tenantId = TenantContext.tenantId(); item.storeId = TenantContext.storeId();
         item.itemType = req.itemType(); item.categoryId = req.categoryId(); item.name = req.name(); item.unit = req.unit();
@@ -100,6 +101,7 @@ public class CatalogService {
         ItemEntity item = itemMapper.findOne(id, TenantContext.tenantId(), TenantContext.storeId());
         if (item == null) throw new BusinessException(ErrorCode.NOT_FOUND, "商品不存在");
         validateType(req.itemType());
+        validatePackage(req);
         item.itemType = req.itemType(); item.categoryId = req.categoryId(); item.name = req.name(); item.unit = req.unit();
         item.description = req.description(); item.iconUrl = req.iconUrl(); item.sort = req.sort() == null ? 0 : req.sort();
         if (req.sellStatus() != null) item.sellStatus = req.sellStatus();
@@ -189,6 +191,27 @@ public class CatalogService {
         if (!List.of("TICKET", "DRINK_CARD", "PRODUCT", "PACKAGE", "GIFT", "PHYSICAL", "FRAGMENT").contains(type)) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "非法商品类型");
         }
+    }
+
+    private void validatePackage(ItemRequest req) {
+        if (!"PACKAGE".equals(req.itemType())) return;
+        if (req.skus() == null || req.skus().size() != 1 || req.skus().get(0).cashPriceCent() == null
+                || req.skus().get(0).cashPriceCent() <= 0) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "套餐必须配置正数价格和单一规格");
+        }
+        if (req.components() == null || req.components().size() != 2) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "套餐必须配置游戏卡和酒卡");
+        }
+        boolean game = false, drink = false;
+        for (ComponentInput c : req.components()) {
+            if (c.quantity() == null || c.quantity() <= 0) throw new BusinessException(ErrorCode.BAD_REQUEST, "套餐卡数必须大于 0");
+            ItemEntity item = itemMapper.findOne(c.compItemId(), TenantContext.tenantId(), TenantContext.storeId());
+            if (item == null) throw new BusinessException(ErrorCode.BAD_REQUEST, "套餐道具不属于当前门店");
+            if ("GAME_CARD".equals(c.compType()) && "TICKET".equals(item.itemType)) game = true;
+            else if ("DRINK_CARD".equals(c.compType()) && "DRINK_CARD".equals(item.itemType)) drink = true;
+            else throw new BusinessException(ErrorCode.BAD_REQUEST, "套餐组件类型不正确");
+        }
+        if (!game || !drink) throw new BusinessException(ErrorCode.BAD_REQUEST, "套餐必须各含游戏卡和酒卡");
     }
 
     private ItemVO toVO(ItemEntity i) {

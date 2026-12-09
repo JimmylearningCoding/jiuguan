@@ -8,6 +8,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.Map;
+import java.util.List;
 
 @RestController
 @RequestMapping("/api/v1")
@@ -29,6 +30,17 @@ public class OrderController {
     public ApiResult<OrderDetailVO> create(@Valid @RequestBody CreateOrderRequest request,
                                            @RequestHeader(value = "Idempotency-Key", required = false) String idemKey) {
         return ApiResult.ok(orderService.createForStaff(request, idemKey));
+    }
+
+    @GetMapping("/orders/packages")
+    @PreAuthorize("@perm.has('order:create')")
+    public ApiResult<List<Map<String, Object>>> packages() { return ApiResult.ok(orderService.availablePackages()); }
+
+    @PostMapping("/orders/package-pos")
+    @PreAuthorize("@perm.has('order:create') and @perm.has('payment:create')")
+    public ApiResult<OrderDetailVO> confirmPackage(@Valid @RequestBody ConfirmPackageRequest request,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idemKey) {
+        return ApiResult.ok(orderService.confirmPackage(request, idemKey));
     }
 
     @GetMapping("/orders/{id}")

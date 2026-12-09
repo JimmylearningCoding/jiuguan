@@ -17,6 +17,8 @@ public final class OrderDtos {
     public record CreateOrderRequest(String playerSid, @NotEmpty List<ItemInput> items,
                                      String deliveryType, String deliveryPosition, String remark) {}
     public record PayRequest(@NotBlank String method, Long ticketItemId, Integer ticketQty, String remark) {}
+    public record ConfirmPackageRequest(@NotBlank String playerSid, @NotNull Long packageId,
+                                        @NotBlank String posMethod, @NotNull Boolean posReceived) {}
     public record RefundRequest(Long amountCent, @NotBlank String reason, String method, Long ticketItemId) {}
     public record CancelRequest(String reason) {}
 

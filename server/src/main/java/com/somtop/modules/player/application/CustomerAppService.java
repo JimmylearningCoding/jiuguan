@@ -65,8 +65,13 @@ public class CustomerAppService {
         if (snapshot != null) {
             try {
                 JsonNode card = objectMapper.readTree(snapshot.toString()).path("config").path("gameCard");
-                if (card.isObject()) battle.put("gameCard", Map.of("entryQty", card.path("entryQty").asInt(),
-                        "rebuyQty", card.path("rebuyQty").asInt(), "addOnQty", card.path("addOnQty").asInt()));
+                if (card.isObject()) {
+                    long itemId = card.path("itemId").asLong(0);
+                    battle.put("gameCard", Map.of("itemId", itemId, "entryQty", card.path("entryQty").asInt(),
+                            "rebuyQty", card.path("rebuyQty").asInt(), "addOnQty", card.path("addOnQty").asInt()));
+                    Long balance = jdbc.queryForObject("SELECT COALESCE(SUM(b.remaining),0) FROM as_item_batch b JOIN as_player p ON p.id=b.player_id AND p.tenant_id=b.tenant_id AND p.store_id=b.store_id WHERE p.customer_id=? AND p.deleted_at IS NULL AND b.tenant_id=? AND b.store_id=? AND b.item_id=? AND b.remaining>0 AND b.deleted_at IS NULL AND (b.expire_at IS NULL OR b.expire_at>NOW(3))", Long.class, TenantContext.userId(), TenantContext.tenantId(), TenantContext.storeId(), itemId);
+                    battle.put("entryCardBalance", balance == null ? 0 : balance);
+                }
             } catch (Exception ignored) { /* Older battles may have no usable snapshot. */ }
         }
         List<Map<String, Object>> tables = jdbc.queryForList("SELECT id,room_id AS roomId,table_name AS tableName,seat_count AS seatCount FROM bt_battle_table WHERE battle_id=? AND tenant_id=? AND store_id=? AND deleted_at IS NULL ORDER BY id", id, TenantContext.tenantId(), TenantContext.storeId());
@@ -174,6 +179,7 @@ public class CustomerAppService {
                 if (card.isIntegralNumber()) gameCardIds.add(card.asLong());
             } catch (Exception ignored) { /* Existing templates may have no game-card configuration. */ }
         }
+        gameCardIds.addAll(jdbc.queryForList("SELECT DISTINCT c.comp_item_id FROM it_component c JOIN it_item p ON p.id=c.package_item_id AND p.tenant_id=c.tenant_id AND p.store_id=c.store_id WHERE c.tenant_id=? AND c.store_id=? AND c.comp_type='GAME_CARD' AND c.deleted_at IS NULL AND p.deleted_at IS NULL", Long.class, TenantContext.tenantId(), TenantContext.storeId()));
         long gameCardQty = s.itemBatches().stream().filter(b -> gameCardIds.contains(b.itemId))
                 .mapToLong(b -> b.remaining == null ? 0 : b.remaining).sum();
         long drinkCardUnits = s.itemBatches().stream().filter(b -> "DRINK_CARD".equals(b.itemType))

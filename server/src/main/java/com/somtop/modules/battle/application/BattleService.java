@@ -195,12 +195,27 @@ public class BattleService {
 
     @Transactional
     public BattleDetailVO join(Long id, JoinRequest req) {
-        BattleEntity battle = lock(id);
-        if (battle.status != 0 && battle.status != 1) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "当前状态不可报名");
         PlayerEntity player = appPlayerMapper.findEntityBySid(TenantContext.tenantId(), TenantContext.storeId(), req.sid());
         if (player == null) throw new BusinessException(ErrorCode.NOT_FOUND, "玩家不存在");
+        return joinPlayer(id, player, false);
+    }
+
+    @Transactional
+    public void joinCustomer(Long id) {
+        PlayerEntity player = appPlayerMapper.findByCustomer(TenantContext.tenantId(), TenantContext.storeId(), TenantContext.userId());
+        if (player == null) throw new BusinessException(ErrorCode.NOT_FOUND, "玩家资产尚未开通");
+        joinPlayer(id, player, true);
+    }
+
+    private BattleDetailVO joinPlayer(Long id, PlayerEntity player, boolean selfService) {
+        BattleEntity battle = lock(id);
+        if (battle.status != 0 && battle.status != 1) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "当前状态不可报名");
         BattlePlayerEntity existing = playerMapper.find(TenantContext.tenantId(), TenantContext.storeId(), id, player.id);
         if (existing != null) return detail(id);
+        if (selfService && battle.openTime != null && LocalDateTime.now().isBefore(battle.openTime))
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "报名尚未开放");
+        if (selfService && battle.startTime != null && !LocalDateTime.now().isBefore(battle.startTime))
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "报名已截止");
 
         int capacity = tableMapper.listByBattle(TenantContext.tenantId(), TenantContext.storeId(), id).stream()
                 .mapToInt(t -> t.seatCount).sum();
@@ -210,7 +225,18 @@ public class BattleService {
 
         BattleConfig config = config(battle);
         String ticketStatus = "UNPAID";
-        if (config.ticketItemId() != null) {
+        JsonNode gameCard = parse(battle.snapshotJson).path("config").path("gameCard");
+        if (gameCard.isObject()) {
+            long itemId = gameCard.path("itemId").asLong(0);
+            int qty = gameCard.path("entryQty").asInt(0);
+            if (itemId <= 0 || qty <= 0) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "比赛游戏卡配置无效");
+            assetService.consumeItemForBiz(TenantContext.tenantId(), TenantContext.storeId(), player.id,
+                    itemId, qty, "BATTLE_JOIN", "BATTLE-" + id,
+                    "battle:" + id + ":join:" + player.id, "比赛报名扣游戏卡");
+            ticketStatus = "PAID";
+        } else if (selfService) {
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "该比赛尚未配置游戏卡报名");
+        } else if (config.ticketItemId() != null) {
             try {
                 assetService.consumeItemForBiz(TenantContext.tenantId(), TenantContext.storeId(), player.id,
                         config.ticketItemId(), config.ticketQtyOrDefault(), "BATTLE_JOIN", "BATTLE-" + id,

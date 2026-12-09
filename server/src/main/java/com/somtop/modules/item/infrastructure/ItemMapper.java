@@ -22,4 +22,8 @@ public interface ItemMapper extends BaseMapper<ItemEntity> {
     @InterceptorIgnore(tenantLine = "true")
     @Select("SELECT * FROM it_item WHERE id=#{id} AND tenant_id=#{tenantId} AND store_id=#{storeId} AND deleted_at IS NULL")
     ItemEntity findOne(@Param("id") Long id, @Param("tenantId") Long tenantId, @Param("storeId") Long storeId);
+
+    @InterceptorIgnore(tenantLine = "true")
+    @Select("SELECT * FROM it_item WHERE id=#{id} AND tenant_id=#{tenantId} AND store_id=#{storeId} AND deleted_at IS NULL FOR UPDATE")
+    ItemEntity lockOne(@Param("id") Long id, @Param("tenantId") Long tenantId, @Param("storeId") Long storeId);
 }

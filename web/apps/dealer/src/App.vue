@@ -6,7 +6,7 @@ const token = ref(sessionStorage.getItem('somtop.accessToken') || '')
 const account = ref({ tenantCode: 'somtop', username: localStorage.getItem('somtop.dealer.username') || '', password: '' })
 const rememberUsername = ref(localStorage.getItem('somtop.dealer.remember') === '1')
 const profile = ref<any>(null)
-const tab = ref<'matches' | 'orders' | 'players' | 'gifts' | 'overview'>('matches')
+const tab = ref<'matches' | 'orders' | 'players' | 'packages' | 'gifts' | 'overview'>('matches')
 const loading = ref(false)
 const error = ref('')
 const notice = ref('')
@@ -15,6 +15,12 @@ const templates = ref<any[]>([])
 const rooms = ref<any[]>([])
 const orders = ref<any[]>([])
 const players = ref<any[]>([])
+const packages = ref<any[]>([])
+const chosenPackage = ref<number>(0)
+const posMethod = ref<'POS_QR'|'POS_CARD'>('POS_QR')
+const posReceived = ref(false)
+const confirmingPackage = ref(false)
+const packageKey = ref('')
 const selected = ref<any>(null)
 const assets = ref<any>(null)
 const overview = ref<any>({})
@@ -47,7 +53,7 @@ function toggleRoom(roomId: number) {
     ? form.value.roomIds.filter(id => id !== roomId) : [...form.value.roomIds, roomId]
 }
 
-const tabTitle = computed(() => ({ matches: selected.value ? '比赛详情' : '比赛管理', orders: '酒水订单', players: assets.value ? '玩家资产' : '玩家管理', gifts: '礼包核销', overview: '经营概况' }[tab.value]))
+const tabTitle = computed(() => ({ matches: selected.value ? '比赛详情' : '比赛管理', orders: '酒水订单', players: assets.value ? '玩家资产' : '玩家管理', packages: 'POS 套餐', gifts: '礼包核销', overview: '经营概况' }[tab.value]))
 const currentStore = computed(() => (profile.value?.stores || []).find((s: any) => s.id === profile.value?.user?.storeId))
 const storeName = computed(() => currentStore.value?.name || '当前门店')
 const storeModal = ref(false)
@@ -62,6 +68,7 @@ const visibleTabs = computed(() => ({
   matches: permitted('dealer:battle'),
   orders: permitted('dealer:drink'),
   players: permitted('dealer:player'),
+  packages: permitted('player:view') && permitted('order:create') && permitted('payment:create'),
   gifts: permitted('dealer:gift-query') || permitted('dealer:gift-redeem'),
   overview: permitted('dealer:operation') || permitted('dealer:worklog')
 }))
@@ -117,6 +124,7 @@ function resetBusinessData() {
   matches.value = []; templates.value = []; rooms.value = []; orders.value = []; players.value = []
   gifts.value = []; workLogs.value = []; overview.value = {}; selected.value = null; assets.value = null
   redeemResult.value = null; redeemCode.value = ''; keyword.value = ''; createOpen.value = false
+  packages.value = []; chosenPackage.value = 0; posReceived.value = false; packageKey.value = ''
   form.value.templateId = 0; form.value.roomIds = []; form.value.name = ''
   const first = Object.entries(visibleTabs.value).find(([, visible]) => visible)?.[0] as typeof tab.value | undefined
   tab.value = first || 'matches'
@@ -137,7 +145,8 @@ async function boot() {
     const jobs: Promise<void>[] = []
     if (visibleTabs.value.matches) jobs.push(loadMatches())
     if (visibleTabs.value.orders) jobs.push(loadOrders())
-    if (visibleTabs.value.players) jobs.push(loadPlayers())
+    if (visibleTabs.value.players || visibleTabs.value.packages) jobs.push(loadPlayers())
+    if (visibleTabs.value.packages) jobs.push(loadPackages())
     if (visibleTabs.value.overview) jobs.push(loadOverview())
     await Promise.all(jobs)
     if ((profile.value?.stores || []).length > 1 && canSwitchStore.value && !currentStore.value) storeModal.value = true
@@ -177,7 +186,7 @@ async function refresh() {
   try {
     if (tab.value === 'matches') await loadMatches()
     else if (tab.value === 'orders') await loadOrders()
-    else if (tab.value === 'players') await loadPlayers()
+    else if (tab.value === 'players' || tab.value === 'packages') await loadPlayers()
     else if (tab.value === 'overview') await loadOverview()
     ok('已刷新')
   } catch (e) { fail(e) }
@@ -194,7 +203,8 @@ function goTab(t: typeof tab.value) {
   tab.value = t; selected.value = null; assets.value = null; error.value = ''
   if (t === 'matches') loadMatches().catch(fail)
   if (t === 'orders') loadOrders().catch(fail)
-  if (t === 'players') loadPlayers().catch(fail)
+  if (t === 'players' || t === 'packages') loadPlayers().catch(fail)
+  if (t === 'packages') loadPackages().catch(fail)
   if (t === 'overview') loadOverview().catch(fail)
   if (t === 'gifts') loadGifts().catch(fail)
 }
@@ -291,7 +301,19 @@ async function refundOrder(o: any) {
 }
 
 async function openPlayer(p: any) {
-  try { assets.value = await apiGet<any>(`/v1/players/${p.sid}/assets`); error.value = '' } catch (e) { fail(e) }
+  try { assets.value = await apiGet<any>(`/v1/players/${p.sid}/assets`); chosenPackage.value=0; posReceived.value=false; packageKey.value=''; if (permitted('order:create') && permitted('payment:create')) await loadPackages(); error.value = '' } catch (e) { fail(e) }
+}
+async function loadPackages() { packages.value = await apiGet<any[]>('/v1/orders/packages') }
+async function confirmPackage() {
+  if (confirmingPackage.value || !assets.value || !chosenPackage.value || !posReceived.value) { error.value='请核对顾客、套餐及 POS 已收款'; return }
+  if (!packageKey.value) packageKey.value = idem('package')
+  confirmingPackage.value = true
+  try {
+    const result = await apiPost<any>('/v1/orders/package-pos', {playerSid:assets.value.player.sid, packageId:chosenPackage.value, posMethod:posMethod.value, posReceived:true}, packageKey.value)
+    ok(`套餐已入账，订单 #${result.order.id}`); assets.value = await apiGet<any>(`/v1/players/${assets.value.player.sid}/assets`)
+    if (visibleTabs.value.orders) await loadOrders()
+    chosenPackage.value=0; posReceived.value=false; packageKey.value=''
+  } catch(e) { fail(e) } finally { confirmingPackage.value=false }
 }
 async function createPlayer() {
   const name = window.prompt('玩家名称'); if (!name) return
@@ -374,14 +396,27 @@ onMounted(async () => { if (token.value) await boot() })
       <div class="list"><div class="order" v-for="o in orders" :key="o.id"><div class="order-top"><b>#{{ o.id }} · {{ o.playerName }}</b><span class="pill">{{ orderStatus(o.status) }}</span></div><div class="order-meta">{{ o.itemCount }} 件 · 应收 {{ money(o.totalCent) }} · 已收 {{ money(o.paidCent) }} · 已退 {{ money(o.refundedCent) }}</div><div class="card-actions"><button v-if="o.status===0||o.status===1" class="h5-btn gold sm" @click="payOrder(o)">收款</button><button v-if="o.status===0||o.status===1" class="h5-btn ghost sm" @click="deliverOrder(o)">交付</button><button v-if="o.paidCent>o.refundedCent" class="h5-btn danger sm" @click="refundOrder(o)">退款</button></div></div><div v-if="!orders.length" class="empty">暂无订单</div></div>
     </template>
 
-    <template v-if="tab === 'players'">
-      <template v-if="!assets"><div class="search"><input v-model="keyword" placeholder="SID / 名称 / 手机号" @keyup.enter="loadPlayers" /><button @click="loadPlayers">搜索</button></div><button class="h5-btn gold" @click="createPlayer">＋ 新增玩家</button><div class="list"><div class="player-row clickable" v-for="p in players" :key="p.sid" @click="openPlayer(p)"><div><b>{{ p.name }}</b><small>{{ p.sid }} · {{ p.phone || '—' }}</small></div><div class="money"><b>{{ money(p.principalCent) }}</b><small>本金 · 赠金 {{ money(p.bonusCent) }}</small></div></div></div></template>
-      <template v-else><button class="back" @click="assets=null">‹ 返回玩家列表</button><div class="battle-head"><div><h2>{{ assets.player.name }}</h2><p>{{ assets.player.sid }}</p></div></div><div class="wallet"><div><small>本金</small><b>{{ money(assets.wallet.principalCent) }}</b></div><div><small>赠金</small><b>{{ money(assets.wallet.bonusCent) }}</b></div></div><div class="card-actions"><button class="h5-btn ghost sm" @click="adjustWallet">余额调整</button><button class="h5-btn ghost sm" @click="adjustItem">券卡调整</button></div><h3 class="sub">券卡批次</h3><div class="batch" v-for="b in assets.itemBatches" :key="b.id"><span>{{ b.itemName }}<small v-if="b.itemType==='DRINK_CARD'"> · {{ b.remaining }} Units</small></span><b>{{ b.itemType==='DRINK_CARD' ? (b.remaining/1000) : b.remaining }} {{ b.unit }}</b></div><h3 class="sub">欠费</h3><div class="batch" v-for="d in assets.debts" :key="d.id"><span>{{ d.bizType }} · {{ d.remark || '欠费' }}</span><b>{{ money(d.amountCent-d.paidCent) }}</b><button v-if="d.status===0" class="mini" @click="clearDebt(d)">清欠</button></div></template>
+    <template v-if="tab === 'players' || tab === 'packages'">
+      <template v-if="!assets"><div class="search"><input v-model="keyword" placeholder="SID / 名称 / 手机号" @keyup.enter="loadPlayers" /><button @click="loadPlayers">搜索</button></div><button v-if="tab === 'players'" class="h5-btn gold" @click="createPlayer">＋ 新增玩家</button><div class="list"><div class="player-row clickable" v-for="p in players" :key="p.sid" @click="openPlayer(p)"><div><b>{{ p.name }}</b><small>{{ p.sid }} · {{ p.phone || '—' }}</small></div><div class="money"><b>{{ money(p.principalCent) }}</b><small>本金 · 赠金 {{ money(p.bonusCent) }}</small></div></div></div></template>
+      <template v-else><button class="back" @click="assets=null">‹ 返回玩家列表</button><div class="battle-head"><div><h2>{{ assets.player.name }}</h2><p>{{ assets.player.sid }}</p></div></div><div v-if="tab === 'players'"><div class="wallet"><div><small>本金</small><b>{{ money(assets.wallet.principalCent) }}</b></div><div><small>赠金</small><b>{{ money(assets.wallet.bonusCent) }}</b></div></div><div class="card-actions"><button class="h5-btn ghost sm" @click="adjustWallet">余额调整</button><button class="h5-btn ghost sm" @click="adjustItem">券卡调整</button></div></div><h3 class="sub">券卡批次</h3><div class="batch" v-for="b in assets.itemBatches" :key="b.id"><span>{{ b.itemName }}<small v-if="b.itemType==='DRINK_CARD'"> · {{ b.remaining }} Units</small></span><b>{{ b.itemType==='DRINK_CARD' ? (b.remaining/1000) : b.remaining }} {{ b.unit }}</b></div><template v-if="tab === 'players'"><h3 class="sub">欠费</h3><div class="batch" v-for="d in assets.debts" :key="d.id"><span>{{ d.bizType }} · {{ d.remark || '欠费' }}</span><b>{{ money(d.amountCent-d.paidCent) }}</b><button v-if="d.status===0" class="mini" @click="clearDebt(d)">清欠</button></div></template></template>
+      <div v-if="assets && permitted('order:create') && permitted('payment:create')" class="st-h5-card">
+        <h3>确认 POS 套餐入账</h3>
+        <p class="muted">请核对顾客 {{ assets.player.name }}（{{ assets.player.sid }}）在 POS 的实收套餐；确认后创建订单并发游戏卡、酒卡。</p>
+        <select v-model.number="chosenPackage" class="st-select" @change="packageKey='';posReceived=false">
+          <option :value="0">选择实际购买的套餐</option>
+          <option v-for="p in packages" :key="p.id" :value="p.id">{{ p.name }} · {{ money(p.priceCent) }} · 游戏卡 {{ p.gameCardQty }} 张 / 酒卡 {{ p.drinkCardQty }} 张</option>
+        </select>
+        <select v-model="posMethod" class="st-select"><option value="POS_QR">POS 扫码</option><option value="POS_CARD">POS 刷卡</option></select>
+        <label class="muted"><input v-model="posReceived" type="checkbox" /> 已在 POS 收到该顾客对应套餐款项</label>
+        <button class="h5-btn gold" :disabled="confirmingPackage || !chosenPackage || !posReceived" @click="confirmPackage">{{ confirmingPackage ? '处理中…' : '确认订单及两类卡入账' }}</button>
+        <p v-if="!packages.length" class="muted">商家尚未配置可用的游戏卡/酒卡套餐</p>
+      </div>
     </template>
 
     <template v-if="tab === 'gifts'">
       <div class="st-h5-card"><h3>礼包核销</h3><p class="muted">输入顾客出示的礼包码，核销后券卡自动入账。</p><div class="search"><input v-model="redeemCode" placeholder="GIFT-XXXX" @keyup.enter="redeemGift" /><button @click="redeemGift">核销</button></div><div v-if="redeemResult" class="ok">已核销 {{ redeemResult.giftName }} · {{ redeemResult.code }}</div></div>
       <h3 class="sub">可发放礼包</h3><div class="batch" v-for="g in gifts" :key="g.id"><span>{{ g.name }}<small>{{ g.category }} · {{ g.description }}</small></span><b>{{ (g.contents||[]).length }} 项</b></div><div v-if="!gifts.length" class="empty">暂无礼包</div>
+
     </template>
 
     <template v-if="tab === 'overview'">
@@ -389,7 +424,7 @@ onMounted(async () => { if (token.value) await boot() })
       <h3 class="sub">我的工时</h3><div class="player-row" v-for="w in workLogs" :key="w.id"><div><b>{{ w.battleName }}</b><small>{{ w.createdAt }} · {{ w.minutes }} 分钟</small></div><span class="pill">{{ w.status===1?'已确认':'待确认' }}</span></div><div v-if="!workLogs.length" class="empty">暂无工时</div>
     </template>
 
-    <nav class="bottom" :style="{gridTemplateColumns:`repeat(${Object.values(visibleTabs).filter(Boolean).length + (canSwitchStore ? 1 : 0)},1fr)`}"><button v-if="visibleTabs.matches" :class="{on:tab==='matches'}" @click="goTab('matches')"><i>🏆</i>比赛</button><button v-if="visibleTabs.orders" :class="{on:tab==='orders'}" @click="goTab('orders')"><i>🍸</i>酒水</button><button v-if="visibleTabs.players" :class="{on:tab==='players'}" @click="goTab('players')"><i>👥</i>玩家</button><button v-if="visibleTabs.gifts" :class="{on:tab==='gifts'}" @click="goTab('gifts')"><i>🎁</i>礼包</button><button v-if="visibleTabs.overview" :class="{on:tab==='overview'}" @click="goTab('overview')"><i>📊</i>概况</button><button v-if="canSwitchStore" @click="storeModal=true"><i>🏪</i>换店</button></nav>
+    <nav class="bottom" :style="{gridTemplateColumns:`repeat(${Object.values(visibleTabs).filter(Boolean).length + (canSwitchStore ? 1 : 0)},1fr)`}"><button v-if="visibleTabs.matches" :class="{on:tab==='matches'}" @click="goTab('matches')"><i>🏆</i>比赛</button><button v-if="visibleTabs.orders" :class="{on:tab==='orders'}" @click="goTab('orders')"><i>🍸</i>酒水</button><button v-if="visibleTabs.players" :class="{on:tab==='players'}" @click="goTab('players')"><i>👥</i>玩家</button><button v-if="visibleTabs.packages" :class="{on:tab==='packages'}" @click="goTab('packages')"><i>🎫</i>套餐</button><button v-if="visibleTabs.gifts" :class="{on:tab==='gifts'}" @click="goTab('gifts')"><i>🎁</i>礼包</button><button v-if="visibleTabs.overview" :class="{on:tab==='overview'}" @click="goTab('overview')"><i>📊</i>概况</button><button v-if="canSwitchStore" @click="storeModal=true"><i>🏪</i>换店</button></nav>
 
     <div v-if="storeModal" class="modal-bg" @click.self="!switching && (storeModal=false)"><div class="modal"><div class="modal-head"><b>切换门店</b><button class="ghost" :disabled="switching" @click="storeModal=false">关闭</button></div><p class="muted">切换后重新签发会话并清空旧店数据。</p><button class="batch store-choice" :class="{current:s.id===profile?.user?.storeId}" v-for="s in (profile?.stores || []).filter((s:any)=>s.status!==0)" :key="s.id" :disabled="switching || s.id===profile?.user?.storeId" @click="changeStore(s.id)"><span>{{ s.name }}<small>ID {{ s.id }} · {{ s.address || '暂无地址' }}</small></span><b>{{ s.id===profile?.user?.storeId ? '当前门店' : (switching ? '切换中…' : '切换') }}</b></button><button class="primary" style="margin-top:12px" :disabled="switching" @click="doLogout">退出登录</button></div></div>
 
