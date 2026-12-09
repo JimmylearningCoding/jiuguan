@@ -78,3 +78,14 @@ body.st-theme-dealer .st-h5-card{background:#1f1d1a}
 .st-h5-watermark{position:fixed;inset:0;pointer-events:none;z-index:1;background-image:repeating-linear-gradient(-28deg,transparent 0 90px,rgba(201,170,110,.035) 90px 91px);opacity:.8}
 .st-h5-toast{position:fixed;left:50%;bottom:92px;transform:translateX(-50%);background:#1d1810;color:var(--st-accent-2);border:1px solid #5a4a30;padding:8px 14px;border-radius:999px;font-size:12px;z-index:40}
 @media(max-width:1000px){.st-sidebar{display:none}.st-main{margin-left:0}.st-topbar{left:0}.st-content{padding:16px}.st-metrics{grid-template-columns:1fr 1fr}.st-grid-2,.st-grid-3,.st-grid-4{grid-template-columns:1fr}}
+
+/* Grid children must align to the grid track, not the stacked-panel margin. */
+.dash-grid > .st-panel,
+.toggle-row > .st-panel,
+.st-grid-2 > .st-panel,
+.st-grid-3 > .st-panel,
+.two-col > .st-panel,
+.home-grid > .st-panel,
+.rule-grid > .st-panel {
+  margin-top: 0;
+}
