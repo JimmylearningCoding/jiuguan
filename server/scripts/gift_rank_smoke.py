@@ -30,6 +30,10 @@ def main():
  finally:
   s,x=call(a,'PATCH',f"/api/v1/gifts/{g['id']}/status",{'enabled':True},t); check('gift restore',s==200,str(x))
  s,x=call(a,'GET','/api/v1/gifts/reward-products',t=t); check('reward items',s==200 and isinstance(x['data'],list),str(x)[:300])
+ s,x=call(a,'GET','/api/v1/gifts/holdings?page=1&pageSize=20',t=t); check('holdings',s==200 and 'rows' in x['data'] and all(k in x['data']['rows'][0] for k in ['sid','giftName','activeQuantity','openedQuantity','expiredQuantity']) if x['data'].get('rows') else True,str(x)[:400])
+ s,x=call(a,'GET','/api/v1/gifts/records?page=1&pageSize=20',t=t); check('records',s==200 and 'rows' in x['data'] and all(k in x['data']['rows'][0] for k in ['sid','giftName','action','quantity','createdAt']) if x['data'].get('rows') else True,str(x)[:400])
+ s,x=call(a,'GET','/api/v1/gifts/records?action=%E8%8E%B7%E5%BE%97&page=1&pageSize=20',t=t); check('records action filter',s==200 and all(r['action']=='获得' for r in x['data']['rows']),str(x)[:400])
+ s,x=call(a,'GET','/api/v1/gifts',t=t); check('gift categories',s==200 and any(g.get('category')=='MATCH' for g in x['data']),str(x)[:300])
  s,x=call(a,'GET','/api/v1/rank/system',t=t); check('rank system',s==200 and x['data'].get('currentSeason'),str(x)[:300]); cur=x['data']['currentSeason']; check('rank tiers',isinstance(cur.get('tiers'),list) and len(cur['tiers'])>0,str(cur)[:300]); check('template rules',isinstance(cur.get('templateRules'),list) and len(cur['templateRules'])>0,str(cur.get('templateRules'))[:300])
  print(f'\nALL PASS: {passed} assertions'); return 0
 if __name__=='__main__':

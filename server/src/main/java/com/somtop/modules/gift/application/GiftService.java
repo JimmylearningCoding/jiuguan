@@ -173,6 +173,58 @@ public class GiftService {
                 "FROM mk_gift_voucher v JOIN mk_gift g ON g.id=v.gift_id WHERE v.tenant_id=? AND v.store_id=? AND v.player_id=? AND v.deleted_at IS NULL ORDER BY v.id DESC", tenantId(), storeId(), player.id);
     }
 
+
+    public Map<String, Object> holdings(int page, int pageSize, String playerSid, Long giftId, Integer status) {
+        int p = Math.max(1, page), size = Math.min(100, Math.max(1, pageSize));
+        StringBuilder where = new StringBuilder(" WHERE v.tenant_id=? AND v.store_id=? AND v.deleted_at IS NULL ");
+        List<Object> args = new ArrayList<>(List.of(tenantId(), storeId()));
+        if (playerSid != null && !playerSid.isBlank()) { where.append(" AND p.sid=? "); args.add(playerSid); }
+        if (giftId != null) { where.append(" AND v.gift_id=? "); args.add(giftId); }
+        if (status != null) { where.append(" AND v.status=? "); args.add(status); }
+        String base = "FROM mk_gift_voucher v JOIN mk_gift g ON g.id=v.gift_id JOIN as_player p ON p.id=v.player_id " + where;
+        Long total = jdbc.queryForObject("SELECT COUNT(DISTINCT CONCAT(p.id,':',g.id)) " + base, Long.class, args.toArray());
+        List<Map<String, Object>> rows = jdbc.queryForList("SELECT p.id AS playerId,p.sid,p.name AS playerName,g.id AS giftId,g.name AS giftName,g.unit," +
+                "SUM(CASE WHEN v.status=0 THEN 1 ELSE 0 END) AS activeQuantity," +
+                "SUM(CASE WHEN v.status=1 THEN 1 ELSE 0 END) AS openedQuantity," +
+                "SUM(CASE WHEN v.status=2 THEN 1 ELSE 0 END) AS expiredQuantity," +
+                "SUM(CASE WHEN v.status=3 THEN 1 ELSE 0 END) AS voidedQuantity," +
+                "COUNT(v.id) AS totalQuantity,MIN(v.created_at) AS firstAt,MAX(v.expire_at) AS expireAt " +
+                base + " GROUP BY p.id,p.sid,p.name,g.id,g.name,g.unit ORDER BY MAX(v.id) DESC LIMIT ?,?",
+                append(args, (p - 1) * size, size).toArray());
+        return Map.of("rows", rows, "total", total == null ? 0 : total, "page", p, "pageSize", size);
+    }
+
+    public Map<String, Object> records(int page, int pageSize, String playerSid, Long giftId, String action, String from, String to) {
+        int p = Math.max(1, page), size = Math.min(100, Math.max(1, pageSize));
+        StringBuilder filter = new StringBuilder();
+        List<Object> args = new ArrayList<>();
+        if (playerSid != null && !playerSid.isBlank()) { filter.append(" AND p.sid=? "); args.add(playerSid); }
+        if (giftId != null) { filter.append(" AND g.id=? "); args.add(giftId); }
+        if (action != null && !action.isBlank()) { filter.append(" AND x.action=? "); args.add(action); }
+        if (from != null && !from.isBlank()) { filter.append(" AND x.createdAt>=? "); args.add(from + " 00:00:00"); }
+        if (to != null && !to.isBlank()) { filter.append(" AND x.createdAt<=? "); args.add(to + " 23:59:59"); }
+        String sql = "SELECT x.* FROM (" +
+                "SELECT v.id AS recordId,p.sid,p.name AS playerName,g.id AS giftId,g.name AS giftName,g.unit,'获得' AS action,1 AS quantity,v.status,v.expire_at AS expireAt,v.created_at AS createdAt,u.nickname AS operatorName,'礼包发放' AS remark " +
+                "FROM mk_gift_voucher v JOIN mk_gift g ON g.id=v.gift_id JOIN as_player p ON p.id=v.player_id LEFT JOIN id_user u ON u.id=v.created_by WHERE v.tenant_id=? AND v.store_id=? AND v.deleted_at IS NULL " +
+                "UNION ALL " +
+                "SELECT r.id AS recordId,p.sid,p.name AS playerName,g.id AS giftId,g.name AS giftName,g.unit,'核销' AS action,-r.quantity AS quantity,v.status,v.expire_at AS expireAt,r.redeemed_at AS createdAt,u.nickname AS operatorName,'礼包核销' AS remark " +
+                "FROM mk_gift_redeem r JOIN mk_gift_voucher v ON v.id=r.voucher_id JOIN mk_gift g ON g.id=v.gift_id JOIN as_player p ON p.id=v.player_id LEFT JOIN id_user u ON u.id=r.operator_id WHERE r.tenant_id=? AND r.store_id=? AND r.deleted_at IS NULL" +
+                ") x WHERE 1=1 " + filter + " ORDER BY x.createdAt DESC LIMIT ?,?";
+        List<Object> all = new ArrayList<>(List.of(tenantId(), storeId(), tenantId(), storeId()));
+        all.addAll(args); all.add((p - 1) * size); all.add(size);
+        List<Map<String, Object>> rows = jdbc.queryForList(sql, all.toArray());
+        String countSql = "SELECT COUNT(1) FROM (" +
+                "SELECT v.id AS recordId,p.sid,g.id AS giftId,'获得' AS action,v.created_at AS createdAt FROM mk_gift_voucher v JOIN mk_gift g ON g.id=v.gift_id JOIN as_player p ON p.id=v.player_id WHERE v.tenant_id=? AND v.store_id=? AND v.deleted_at IS NULL " +
+                "UNION ALL SELECT r.id,p.sid,g.id,'核销',r.redeemed_at FROM mk_gift_redeem r JOIN mk_gift_voucher v ON v.id=r.voucher_id JOIN mk_gift g ON g.id=v.gift_id JOIN as_player p ON p.id=v.player_id WHERE r.tenant_id=? AND r.store_id=? AND r.deleted_at IS NULL) x WHERE 1=1 " + filter;
+        List<Object> countArgs = new ArrayList<>(List.of(tenantId(), storeId(), tenantId(), storeId())); countArgs.addAll(args);
+        Long total = jdbc.queryForObject(countSql, Long.class, countArgs.toArray());
+        return Map.of("rows", rows, "total", total == null ? 0 : total, "page", p, "pageSize", size);
+    }
+
+    private List<Object> append(List<Object> src, Object... extra) {
+        List<Object> list = new ArrayList<>(src); Collections.addAll(list, extra); return list;
+    }
+
     private List<Map<String, Object>> contents(Long giftId) {
         return jdbc.queryForList("SELECT id AS contentId,reward_type AS rewardType,reward_item_id AS rewardItemId,quantity,expire_days AS expireDays FROM mk_gift_content WHERE tenant_id=? AND store_id=? AND gift_id=? AND deleted_at IS NULL ORDER BY id", tenantId(), storeId(), giftId);
     }

@@ -50,6 +50,28 @@ public class GiftController {
     @PreAuthorize("@perm.has('gift:view')")
     public ApiResult<List<Map<String, Object>>> rewardProducts() { return ApiResult.ok(service.rewardProducts()); }
 
+    @GetMapping("/holdings")
+    @PreAuthorize("@perm.has('gift:view')")
+    public ApiResult<Map<String, Object>> holdings(@RequestParam(required = false) String playerSid,
+                                                   @RequestParam(required = false) Long giftId,
+                                                   @RequestParam(required = false) Integer status,
+                                                   @RequestParam(defaultValue = "1") int page,
+                                                   @RequestParam(defaultValue = "20") int pageSize) {
+        return ApiResult.ok(service.holdings(page, pageSize, playerSid, giftId, status));
+    }
+
+    @GetMapping("/records")
+    @PreAuthorize("@perm.has('gift:view')")
+    public ApiResult<Map<String, Object>> records(@RequestParam(required = false) String playerSid,
+                                                  @RequestParam(required = false) Long giftId,
+                                                  @RequestParam(required = false) String action,
+                                                  @RequestParam(required = false) String from,
+                                                  @RequestParam(required = false) String to,
+                                                  @RequestParam(defaultValue = "1") int page,
+                                                  @RequestParam(defaultValue = "20") int pageSize) {
+        return ApiResult.ok(service.records(page, pageSize, playerSid, giftId, action, from, to));
+    }
+
     @GetMapping("/vouchers")
     @PreAuthorize("@perm.has('gift:view')")
     public ApiResult<List<Map<String, Object>>> vouchers(@RequestParam String playerSid,

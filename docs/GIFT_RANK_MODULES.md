@@ -71,6 +71,8 @@ POST  /api/v1/gifts
 PUT   /api/v1/gifts/{id}
 PATCH /api/v1/gifts/{id}/status
 GET   /api/v1/gifts/reward-products
+GET   /api/v1/gifts/holdings
+GET   /api/v1/gifts/records
 GET   /api/v1/gifts/vouchers?playerSid=
 POST  /api/v1/gifts/{id}/issue
 POST  /api/v1/gifts/redeem
@@ -171,7 +173,7 @@ GET  /api/v1/rank/reward-logs
 BASE_URL=http://127.0.0.1:8080 python3 server/scripts/gift_rank_smoke.py
 ```
 
-10 项 PASS：
+14 项 PASS：
 
 - 登录
 - 礼包列表
@@ -180,6 +182,10 @@ BASE_URL=http://127.0.0.1:8080 python3 server/scripts/gift_rank_smoke.py
 - 停用持久化
 - 恢复启用
 - 奖励物品
+- 持有明细
+- 变动记录
+- 变动类型筛选
+- 分类字段
 - 段位系统
 - 段位列表
 - 模板积分规则
@@ -192,7 +198,7 @@ BASE_URL=http://127.0.0.1:8080 python3 server/scripts/gift_rank_smoke.py
 - 模板积分规则加载
 - 段位奖励读写
 
-全量 **322 PASS**。
+全量 **326 PASS**。
 
 ## 四、差异/后续
 
@@ -200,7 +206,7 @@ BASE_URL=http://127.0.0.1:8080 python3 server/scripts/gift_rank_smoke.py
 | --- | --- |
 | 碎片 | 线上是独立 itemType=8；当前礼包模块以礼包/奖励物品为主，碎片独立页暂未展开 |
 | 奖励物品 CRUD | 展示库存/状态；新增/编辑库存后续补 |
-| 礼包持有明细/变动记录 | 已有凭证/核销接口，完整台账页后续补 |
+| 礼包持有明细/变动记录 | 已完成：按玩家/礼包聚合 + 发放/核销流水 |
 | 段位头像/头像框 | 支持 URL，未做图片裁剪/上传组件 |
 | 门店连续规则 | config_json 保留并读取；UI 未完整展开奖励/扣分配置 |
 | 赛季继承 | 数据字段保留；UI 暂未提供继承比例编辑 |
