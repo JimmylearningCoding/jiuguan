@@ -7,7 +7,8 @@ const err = ref('')
 const rank = ref<any>({})
 const screenOpen = ref(false)
 const screenTitle = ref('')
-const qrSeed = ref(7)
+const qrObjectUrl = ref('')
+const qrBlob = ref<Blob | null>(null)
 const screenRows = computed(() => screenTitle.value.includes('酒卡') ? (rank.value.cardRankings || []) : (rank.value.rankings || []))
 async function load() {
   err.value = ''
@@ -27,14 +28,27 @@ async function changeLogo() {
   const url = window.prompt('门店 Logo 图片 URL（可先上传到 /uploads）', d.value.store?.logoUrl || ''); if (url === null) return
   try { const r = await http.put<ApiResult<any>>('/v1/admin/store-logo', { logoUrl: url }); if (r.code !== 0) throw new Error(r.message); d.value.store.logoUrl = url; msg.value = 'Logo 已更新'; setTimeout(() => msg.value = '', 1600) } catch (e) { err.value = e instanceof Error ? e.message : '保存失败' }
 }
-function downloadQr() {
-  const cells: string[] = []
-  for (let y = 0; y < 21; y++) for (let x = 0; x < 21; x++) if (((x * 7 + y * 13 + x * y + qrSeed.value) % 11) < 5) cells.push(`<rect x="${x * 10}" y="${y * 10}" width="10" height="10"/>`)
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="210" height="210" viewBox="0 0 210 210"><rect width="210" height="210" fill="#fff"/><g fill="#000">${cells.join('')}</g></svg>`
-  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' })); a.download = 'somtop-store-qr.svg'; a.click(); URL.revokeObjectURL(a.href)
+async function loadQr() {
+  try {
+    const token = sessionStorage.getItem('somtop.accessToken') || ''
+    const res = await fetch('/api/v1/admin/qrcodes/store', { headers: { Authorization: `Bearer ${token}` } })
+    if (!res.ok) throw new Error('二维码生成失败')
+    qrBlob.value = await res.blob()
+    if (qrObjectUrl.value) URL.revokeObjectURL(qrObjectUrl.value)
+    qrObjectUrl.value = URL.createObjectURL(qrBlob.value)
+  } catch (e) { err.value = e instanceof Error ? e.message : '二维码生成失败' }
 }
+function downloadQr() {
+  if (!qrBlob.value) { loadQr(); return }
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(qrBlob.value)
+  a.download = 'somtop-store-qr.png'
+  a.click()
+  URL.revokeObjectURL(a.href)
+}
+
 function money(c: number | undefined) { return '¥' + ((c || 0) / 100).toFixed(2) }
-onMounted(load)
+onMounted(async () => { await load(); await loadQr() })
 </script>
 
 <template>
@@ -67,9 +81,9 @@ onMounted(load)
 
       <div class="st-panel qr-panel">
         <div class="st-panel-head"><div class="st-kicker">门店二维码</div><span class="st-tiny">H5 版</span></div>
-        <div class="qr-box"><div class="qr-grid"><i v-for="n in 441" :key="n" :class="{on: ((n*7+n*n+qrSeed)%11)<5}"></i></div></div>
+        <div class="qr-box"><img v-if="qrObjectUrl" :src="qrObjectUrl" alt="门店二维码" class="qr-img" /><div v-else class="st-tiny" style="color:#666;padding:30px">生成中…</div></div>
         <div class="st-tiny" style="text-align:center;margin-top:8px">扫码进入当前门店</div>
-        <div class="st-inline" style="justify-content:center;margin-top:8px"><button class="st-btn ghost sm" @click="qrSeed++">重新生成</button><button class="st-btn ghost sm" @click="downloadQr">下载</button></div>
+        <div class="st-inline" style="justify-content:center;margin-top:8px"><button class="st-btn ghost sm" @click="loadQr">重新生成</button><button class="st-btn ghost sm" @click="downloadQr">下载</button></div>
       </div>
 
       <div class="st-panel mode-panel">
@@ -96,5 +110,5 @@ onMounted(load)
 </template>
 
 <style scoped>
-.dash-actions{display:flex;gap:8px;justify-content:flex-end;margin-bottom:10px}.screen-bg{position:fixed;inset:0;background:#000000d9;z-index:80;display:flex;align-items:center;justify-content:center;padding:24px}.screen-modal{width:min(900px,100%);max-height:80vh;overflow:auto;background:#111;border:1px solid var(--st-border-2);border-radius:12px;padding:18px}.screen-modal .st-table td{font-size:18px;padding:14px 10px}.dash-grid{display:grid;grid-template-columns:1.25fr .7fr 1fr .65fr;gap:10px;margin-bottom:12px}.store-panel{min-height:220px}.store-panel h2{font-size:24px;margin:8px 0 2px}.store-panel p{font-size:12px;margin:0}.store-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:16px}.store-stats div{background:#0b0b0b;border:1px solid var(--st-border);border-radius:7px;padding:8px}.store-stats span{display:block;font-size:9px;color:var(--st-muted-2)}.store-stats b{display:block;font-size:15px;margin-top:2px}.logo-panel,.qr-panel,.mode-panel{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px}.logo-box{width:150px;height:120px;background:#000;border:1px solid #222;display:flex;flex-direction:column;align-items:center;justify-content:center;color:#c98287}.brand-mark{width:38px;height:38px;border-radius:50%;border:1px solid #c9aa6e;display:grid;place-items:center;color:#c9aa6e;font-family:Georgia,serif;font-size:22px;margin-bottom:4px}.qr-box{background:#fff;padding:8px;border-radius:2px}.qr-grid{width:132px;height:132px;display:grid;grid-template-columns:repeat(21,1fr);grid-template-rows:repeat(21,1fr)}.qr-grid i{background:#fff}.qr-grid i.on{background:#000}.trophy{width:56px;height:56px;border-radius:10px;background:#1d1810;border:1px solid #5a4a30;display:grid;place-items:center;font-size:26px}.toggle-row{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}.toggle{display:flex;align-items:center;justify-content:space-between;gap:18px}.toggle b{font-size:12px}.toggle p{font-size:10px;color:var(--st-muted);margin:4px 0 0}.switch{width:38px;height:20px;border-radius:99px;background:#2a2521;border:1px solid #3a332c;position:relative;flex:none;padding:0}.switch i{position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#897f73;transition:.2s}.switch.on{background:#b52a32;border-color:#b52a32}.switch.on i{left:20px;background:#fff}.rebuy-panel p{font-size:10px;color:var(--st-muted);margin:4px 0}.rebuy-val{display:inline-grid;place-items:center;min-width:48px;height:30px;border:1px solid var(--st-border);border-radius:5px;background:#0b0b0b}.banner-empty{border:1px dashed var(--st-border-2);border-radius:7px;padding:26px;text-align:center;color:var(--st-muted);font-size:11px}@media(max-width:1200px){.dash-actions{display:flex;gap:8px;justify-content:flex-end;margin-bottom:10px}.screen-bg{position:fixed;inset:0;background:#000000d9;z-index:80;display:flex;align-items:center;justify-content:center;padding:24px}.screen-modal{width:min(900px,100%);max-height:80vh;overflow:auto;background:#111;border:1px solid var(--st-border-2);border-radius:12px;padding:18px}.screen-modal .st-table td{font-size:18px;padding:14px 10px}.dash-grid{grid-template-columns:1fr 1fr}}@media(max-width:800px){.dash-grid,.toggle-row{grid-template-columns:1fr}}
+.dash-actions{display:flex;gap:8px;justify-content:flex-end;margin-bottom:10px}.screen-bg{position:fixed;inset:0;background:#000000d9;z-index:80;display:flex;align-items:center;justify-content:center;padding:24px}.screen-modal{width:min(900px,100%);max-height:80vh;overflow:auto;background:#111;border:1px solid var(--st-border-2);border-radius:12px;padding:18px}.screen-modal .st-table td{font-size:18px;padding:14px 10px}.dash-grid{display:grid;grid-template-columns:1.25fr .7fr 1fr .65fr;gap:10px;margin-bottom:12px}.store-panel{min-height:220px}.store-panel h2{font-size:24px;margin:8px 0 2px}.store-panel p{font-size:12px;margin:0}.store-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:16px}.store-stats div{background:#0b0b0b;border:1px solid var(--st-border);border-radius:7px;padding:8px}.store-stats span{display:block;font-size:9px;color:var(--st-muted-2)}.store-stats b{display:block;font-size:15px;margin-top:2px}.logo-panel,.qr-panel,.mode-panel{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px}.logo-box{width:150px;height:120px;background:#000;border:1px solid #222;display:flex;flex-direction:column;align-items:center;justify-content:center;color:#c98287}.brand-mark{width:38px;height:38px;border-radius:50%;border:1px solid #c9aa6e;display:grid;place-items:center;color:#c9aa6e;font-family:Georgia,serif;font-size:22px;margin-bottom:4px}.qr-box{background:#fff;padding:8px;border-radius:2px;min-width:148px;min-height:148px;display:grid;place-items:center}.qr-img{width:132px;height:132px;display:block}.trophy{width:56px;height:56px;border-radius:10px;background:#1d1810;border:1px solid #5a4a30;display:grid;place-items:center;font-size:26px}.toggle-row{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}.toggle{display:flex;align-items:center;justify-content:space-between;gap:18px}.toggle b{font-size:12px}.toggle p{font-size:10px;color:var(--st-muted);margin:4px 0 0}.switch{width:38px;height:20px;border-radius:99px;background:#2a2521;border:1px solid #3a332c;position:relative;flex:none;padding:0}.switch i{position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#897f73;transition:.2s}.switch.on{background:#b52a32;border-color:#b52a32}.switch.on i{left:20px;background:#fff}.rebuy-panel p{font-size:10px;color:var(--st-muted);margin:4px 0}.rebuy-val{display:inline-grid;place-items:center;min-width:48px;height:30px;border:1px solid var(--st-border);border-radius:5px;background:#0b0b0b}.banner-empty{border:1px dashed var(--st-border-2);border-radius:7px;padding:26px;text-align:center;color:var(--st-muted);font-size:11px}@media(max-width:1200px){.dash-actions{display:flex;gap:8px;justify-content:flex-end;margin-bottom:10px}.screen-bg{position:fixed;inset:0;background:#000000d9;z-index:80;display:flex;align-items:center;justify-content:center;padding:24px}.screen-modal{width:min(900px,100%);max-height:80vh;overflow:auto;background:#111;border:1px solid var(--st-border-2);border-radius:12px;padding:18px}.screen-modal .st-table td{font-size:18px;padding:14px 10px}.dash-grid{grid-template-columns:1fr 1fr}}@media(max-width:800px){.dash-grid,.toggle-row{grid-template-columns:1fr}}
 </style>

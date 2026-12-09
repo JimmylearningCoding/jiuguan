@@ -6,6 +6,7 @@ import com.somtop.common.context.TenantContext;
 import com.somtop.common.exception.BusinessException;
 import com.somtop.modules.battle.domain.WorkLogView;
 import com.somtop.modules.battle.infrastructure.WorkLogMapper;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
@@ -18,11 +19,14 @@ public class AdminDashboardService {
     private final JdbcTemplate jdbc;
     private final ObjectMapper objectMapper;
     private final WorkLogMapper workLogMapper;
+    private final String h5BaseUrl;
 
-    public AdminDashboardService(JdbcTemplate jdbc, ObjectMapper objectMapper, WorkLogMapper workLogMapper) {
+    public AdminDashboardService(JdbcTemplate jdbc, ObjectMapper objectMapper, WorkLogMapper workLogMapper,
+                                 @Value("${somtop.h5.base-url:http://localhost:5276}") String h5BaseUrl) {
         this.jdbc = jdbc;
         this.objectMapper = objectMapper;
         this.workLogMapper = workLogMapper;
+        this.h5BaseUrl = h5BaseUrl.replaceAll("/$", "");
     }
 
     public List<WorkLogView> workLogs() {
@@ -51,7 +55,7 @@ public class AdminDashboardService {
         result.put("debtCent", debt);
         result.put("store", store);
         result.put("settings", settings);
-        result.put("h5Url", "http://localhost:5276/?storeId=" + storeId);
+        result.put("h5Url", h5BaseUrl + "/?storeId=" + storeId);
         return result;
     }
 

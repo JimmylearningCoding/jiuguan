@@ -5,7 +5,8 @@ import { customerLogin, customerLogout, customerMe, customerSms, http, type ApiR
 const token = ref(sessionStorage.getItem('somtop.accessToken') || '')
 const phone = ref('13800000000')
 const code = ref('123456')
-const storeId = ref(11)
+const initialParams = new URLSearchParams(location.search)
+const storeId = ref(Number(initialParams.get('storeId') || 11))
 const debugCode = ref('')
 const loading = ref(false)
 const error = ref('')
@@ -43,7 +44,7 @@ const progress = computed(() => {
   return Math.min(100, Math.max(0, Math.round(((rankData.value.score - base) / span) * 100)))
 })
 
-function ok(msg: string) { notice.value = msg; error.value = ''; setTimeout(() => { notice.value = '' }, 1800) }
+function ok(msg: string) { notice.value = msg; error.value = ''; setTimeout(() => { notice.value = '' }, 4000) }
 function fail(e: unknown) { error.value = e instanceof Error ? e.message : '操作失败' }
 function money(c: number | undefined | null) { return '¥' + ((c || 0) / 100).toFixed(2) }
 function statusText(s: number) { return ({ 0: '待收款', 1: '配送中', 2: '已完成', 3: '已关闭', 4: '已退款' } as any)[s] || '—' }
@@ -76,6 +77,9 @@ async function boot() {
   try {
     me.value = await customerMe()
     await Promise.all([loadHome(), loadRankings(), loadRank(), loadOrders(), loadCatalog(), loadAssets()])
+    const roomId = Number(initialParams.get('roomId') || 0)
+    const seatNo = Number(initialParams.get('seatNo') || 0)
+    if (roomId && seatNo) await querySeat(roomId, seatNo)
   } catch (e) { fail(e) } finally { loading.value = false }
 }
 async function loadHome() { home.value = await get<any>('/v1/customer/home') }
@@ -176,6 +180,8 @@ onMounted(async () => { if (token.value) await boot() })
 
   <div v-else class="c-app">
     <div class="c-wm">SOMTOP · {{ me?.nickname || '顾客' }}</div>
+    <div v-if="notice" class="c-toast">{{ notice }}</div>
+    <div v-if="error" class="c-error">{{ error }}</div>
     <template v-if="tab==='home'">
       <div class="c-hero"><img src="/somtop-hero.png" alt="SOMTOP" /><button class="store-pill" @click="tab='profile'">{{ currentStore.name || '听花酒馆（桥南店）' }} ⇄</button></div>
       <div class="c-card member">
@@ -235,7 +241,7 @@ onMounted(async () => { if (token.value) await boot() })
 
 <style scoped>
 .c-login{min-height:100vh;background:#050505;position:relative;z-index:1;padding-bottom:30px}.c-login-hero{height:280px;overflow:hidden;position:relative}.c-login-hero img{width:100%;height:100%;object-fit:cover}.c-login-hero:after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,transparent 50%,#050505 100%)}.c-login-card{margin:-70px 18px 0;position:relative;z-index:2;background:linear-gradient(160deg,#1c0d0f,#0b0b0b);border:1px solid #4a2024;border-radius:16px;padding:20px}.c-login-card h1{font-size:30px;margin:6px 0 3px}.c-login-card>p{font-size:11px;color:#b8aaa0;margin:0 0 12px}.c-field{margin-bottom:10px}.c-field>span{display:block;font-size:10px;color:#9a9288;margin-bottom:4px}.c-field input{width:100%;height:42px;border-radius:9px;border:1px solid #3a2a2b;background:#171514;color:#f4ede1;padding:0 11px;font-size:13px;outline:none}.c-field.code>div{display:flex;gap:7px}.c-field.code input{flex:1}.c-field.code button{border:1px solid #5a4a30;background:#1d1810;color:#d5ad74;border-radius:8px;padding:0 11px;font-size:11px;white-space:nowrap}.c-primary{width:100%;min-height:44px;border:0;border-radius:9px;background:#ce4048;color:#fff;font-size:14px;font-weight:700;margin-top:8px}.c-primary.ghost{background:transparent;border:1px solid #5a4a30;color:#d5ad74}.debug{color:#d5ad74!important;font-size:11px}.error{color:#e0565f;font-size:11px}.privacy{font-size:9px;line-height:1.6;color:#6f6860;margin-top:9px}
-.c-app{max-width:430px;margin:0 auto;min-height:100vh;padding:0 14px 86px;position:relative;background:#080808;overflow:hidden}.c-wm{position:fixed;inset:0;pointer-events:none;z-index:0;display:flex;align-items:center;justify-content:center;transform:rotate(-28deg);font-size:20px;color:rgba(206,64,72,.035);white-space:nowrap}.c-app>*:not(.c-wm){position:relative;z-index:1}
+.c-app{max-width:430px;margin:0 auto;min-height:100vh;padding:0 14px 86px;position:relative;background:#080808;overflow:hidden}.c-toast{position:fixed;left:50%;bottom:88px;transform:translateX(-50%);z-index:60;background:#1d1810;border:1px solid #d5ad74;color:#f1cf78;border-radius:999px;padding:8px 14px;font-size:11px;max-width:90%;text-align:center}.c-error{position:fixed;left:50%;top:14px;transform:translateX(-50%);z-index:60;background:#2a1012;border:1px solid #6d262c;color:#f0a5a9;border-radius:8px;padding:7px 12px;font-size:11px;max-width:90%}.c-wm{position:fixed;inset:0;pointer-events:none;z-index:0;display:flex;align-items:center;justify-content:center;transform:rotate(-28deg);font-size:20px;color:rgba(206,64,72,.035);white-space:nowrap}.c-app>*:not(.c-wm){position:relative;z-index:1}
 .c-hero{margin:0 -14px;height:280px;position:relative;overflow:hidden}.c-hero img{width:100%;height:100%;object-fit:cover}.c-hero:after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,transparent 50%,#080808 100%)}.store-pill{position:absolute;left:14px;bottom:16px;z-index:2;background:rgba(10,10,10,.7);border:1px solid #ce4048;color:#f1cf78;border-radius:999px;padding:5px 10px;font-size:10px}
 .c-card{background:#151414;border:1px solid #f5ebdb14;border-radius:12px;padding:14px;margin-bottom:10px}.member{display:flex;justify-content:space-between;gap:10px;margin-top:-16px}.member h2{font-size:18px;margin:3px 0;display:flex;align-items:center;gap:6px}.member h2 span{font-size:9px;color:#d5ad74;border:1px solid #5a4a30;border-radius:999px;padding:2px 6px}.member p{font-size:10px;color:#9a9288;margin:0}.member-balance{text-align:right}.member-balance small{display:block;font-size:9px;color:#9a9288}.member-balance b{display:block;font-size:20px;color:#f1cf78}.member-balance span{font-size:8px;color:#6f6860}
 .c-quick{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px}.quick-card{min-height:96px;position:relative;text-align:left;background:linear-gradient(140deg,#1c0e10,#0d0b0b);border:1px solid #4a2024;border-radius:12px;padding:12px;overflow:hidden}.quick-card b{font-size:14px;color:#f4ede1}.quick-card p{font-size:9px;color:#9a9288;margin:4px 0 0}.suit{position:absolute;right:-4px;bottom:-18px;font-size:62px;color:#ce4048;opacity:.4}.suit.gold{color:#d5ad74}.c-section{display:flex;justify-content:space-between;align-items:center;margin:14px 0 7px}.c-section h3{font-size:14px;margin:0;color:#ce4048}.c-section span{font-size:10px;color:#9a9288}
