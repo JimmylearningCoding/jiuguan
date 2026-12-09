@@ -27,10 +27,6 @@ public class CustomerAppController {
     @PreAuthorize("@perm.has('customer:self')")
     public ApiResult<Map<String, Object>> home() { return ApiResult.ok(service.home()); }
 
-    @GetMapping("/stores")
-    @PreAuthorize("@perm.has('customer:self')")
-    public ApiResult<List<Map<String, Object>>> stores() { return ApiResult.ok(service.stores()); }
-
     @GetMapping("/battles")
     @PreAuthorize("@perm.has('customer:self')")
     public ApiResult<List<Map<String, Object>>> battles() { return ApiResult.ok(service.battles()); }

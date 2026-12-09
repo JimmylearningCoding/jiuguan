@@ -62,6 +62,19 @@ public class AuthController {
         return ApiResult.ok(null);
     }
 
+    @PostMapping("/switch-store")
+    public ApiResult<LoginResponse> switchStore(@Valid @RequestBody SwitchStoreRequest request,
+                                                @AuthenticationPrincipal JwtUser principal,
+                                                @CookieValue(value = "somtop_refresh", required = false) String refreshToken,
+                                                @RequestHeader(value = "Authorization", required = false) String authorization,
+                                                HttpServletResponse response) {
+        AuthService.SessionResult result = authService.switchStore(principal, request.storeId());
+        authService.logout(refreshToken);
+        if (authorization != null && authorization.startsWith("Bearer ")) blacklist.revoke(authorization.substring(7));
+        response.addHeader(HttpHeaders.SET_COOKIE, cookies.refresh(result.refreshToken(), Duration.ofDays(7)).toString());
+        return ApiResult.ok(result.response());
+    }
+
     @GetMapping("/me")
     public ApiResult<MeResponse> me(@AuthenticationPrincipal JwtUser principal) {
         return ApiResult.ok(authService.me(principal));

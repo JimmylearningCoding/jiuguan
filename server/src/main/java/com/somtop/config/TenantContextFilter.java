@@ -19,7 +19,7 @@ import java.io.IOException;
 
 /**
  * 解析租户/门店上下文；平台 Token 不允许直接进门店接口。
- * 普通员工可用 X-Store-Id 切店，但必须存在有效 membership；
+ * 管理后台可用 X-Store-Id 切店，但必须存在有效 membership；荷官/顾客必须走换店重签发接口；
  * 超级管理员 impersonate Token 带 act claim，可进任意门店，操作需审计。
  */
 @Component
@@ -73,8 +73,10 @@ public class TenantContextFilter extends OncePerRequestFilter {
                 }
                 boolean impersonated = user.actorId() != null;
                 boolean customer = "customer".equals(user.audience());
-                if (customer && !storeId.equals(user.storeId())) {
-                    deny(response, HttpServletResponse.SC_FORBIDDEN, "customer cannot switch store");
+                boolean dealer = "dealer".equals(user.audience());
+                if ((customer || dealer) && !storeId.equals(user.storeId())) {
+                    deny(response, HttpServletResponse.SC_FORBIDDEN,
+                            customer ? "customer must use switch-store endpoint" : "dealer must use switch-store endpoint");
                     return;
                 }
                 if (!impersonated && !customer

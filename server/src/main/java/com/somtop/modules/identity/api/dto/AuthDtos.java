@@ -2,6 +2,7 @@ package com.somtop.modules.identity.api.dto;
 
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 
 import java.util.List;
 import java.util.Map;
@@ -12,6 +13,7 @@ public final class AuthDtos {
     public record StaffLoginRequest(String tenantCode, @NotBlank String username, @NotBlank String password, Long storeId, String terminal) {}
     public record PlatformLoginRequest(@NotBlank String username, @NotBlank String password, String mfaCode) {}
     public record RefreshRequest(String refreshToken) {}
+    public record SwitchStoreRequest(@NotNull Long storeId) {}
     public record StoreVO(Long id, String name, String address, Integer status) {}
     public record LoginResponse(String accessToken, long expiresIn, Map<String, Object> user,
                                 Map<String, Object> tenant, List<StoreVO> stores,
@@ -34,7 +36,10 @@ public final class AuthDtos {
                              String result, String ip, String createdAt) {}
     public record ImpersonateRequest(@NotBlank String reason) {}
     public record ImpersonateResponse(String accessToken, long expiresIn, StoreVO store) {}
-    public record CustomerSmsRequest(@NotNull Long storeId, @NotBlank String phone) {}
-    public record CustomerLoginRequest(@NotNull Long storeId, @NotBlank String phone, @NotBlank String code) {}
+    public record CustomerSmsRequest(@NotNull Long storeId,
+                                     @NotBlank @Pattern(regexp = "^1\\d{10}$", message = "手机号格式不正确") String phone) {}
+    public record CustomerLoginRequest(@NotNull Long storeId,
+                                       @NotBlank @Pattern(regexp = "^1\\d{10}$", message = "手机号格式不正确") String phone,
+                                       @NotBlank @Pattern(regexp = "^\\d{6}$", message = "验证码须为 6 位数字") String code) {}
     public record CustomerVO(Long id, String phone, String nickname) {}
 }

@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { http, login, logout, me, type ApiResult } from '@somtop/api-client'
+import { http, login, logout, me, switchStore, type ApiResult } from '@somtop/api-client'
 import DateTimePicker from '@somtop/ui/src/DateTimePicker.vue'
 
 const token = ref(sessionStorage.getItem('somtop.accessToken') || '')
-const account = ref({ tenantCode: 'somtop', username: 'dealer', password: 'dealer123' })
+const account = ref({ tenantCode: 'somtop', username: localStorage.getItem('somtop.dealer.username') || '', password: '' })
+const rememberUsername = ref(localStorage.getItem('somtop.dealer.remember') === '1')
 const profile = ref<any>(null)
 const tab = ref<'matches' | 'orders' | 'players' | 'gifts' | 'overview'>('matches')
 const loading = ref(false)
@@ -39,11 +40,38 @@ const initialTimes = defaultTimes()
 const form = ref({ templateId: 0, roomId: 0, name: '', openTime: initialTimes.open, startTime: initialTimes.start })
 
 const tabTitle = computed(() => ({ matches: selected.value ? '比赛详情' : '比赛管理', orders: '酒水订单', players: assets.value ? '玩家资产' : '玩家管理', gifts: '礼包核销', overview: '经营概况' }[tab.value]))
-const storeName = computed(() => profile.value?.stores?.[0]?.name || '听花酒馆（桥南店）')
+const currentStore = computed(() => (profile.value?.stores || []).find((s: any) => s.id === profile.value?.user?.storeId))
+const storeName = computed(() => currentStore.value?.name || '当前门店')
 const storeModal = ref(false)
+const switching = ref(false)
+const permissions = computed(() => new Set<string>(profile.value?.permissions || []))
+function permitted(key: string) {
+  if (permissions.value.has('*:*:*') || permissions.value.has(key)) return true
+  const [group, action] = key.split(':')
+  return permissions.value.has(`${group}:*`) || permissions.value.has(`*:${action}`)
+}
+const visibleTabs = computed(() => ({
+  matches: permitted('dealer:battle'),
+  orders: permitted('dealer:drink'),
+  players: permitted('dealer:player'),
+  gifts: permitted('dealer:gift-query') || permitted('dealer:gift-redeem'),
+  overview: permitted('dealer:operation') || permitted('dealer:worklog')
+}))
+const canSwitchStore = computed(() => permitted('dealer:switch-store'))
 
 function ok(msg: string) { notice.value = msg; error.value = ''; setTimeout(() => { notice.value = '' }, 1800) }
-function fail(e: unknown) { error.value = e instanceof Error ? e.message : '操作失败' }
+function clearSession() {
+  sessionStorage.removeItem('somtop.accessToken')
+  sessionStorage.removeItem('somtop.storeId')
+  token.value = ''; profile.value = null
+  resetBusinessData()
+}
+function fail(e: unknown) {
+  const status = (e as any)?.response?.status
+  const message = (e as any)?.response?.data?.message
+  if (status === 401) { clearSession(); error.value = '登录已过期，请重新登录'; return }
+  error.value = message || (e instanceof Error ? e.message : '操作失败')
+}
 
 async function apiGet<T>(path: string): Promise<T> {
   const res = await http.get<ApiResult<T>>(path)
@@ -60,24 +88,66 @@ function idem(prefix: string) { return `${prefix}:${Date.now()}:${Math.random().
 
 async function doLogin() {
   error.value = ''
+  if (!account.value.username.trim() || !account.value.password) { error.value = '请输入账号和密码'; return }
   try {
-    await login(account.value.username, account.value.password, false, account.value.tenantCode, 'dealer')
+    await login(account.value.username.trim(), account.value.password, false, account.value.tenantCode, 'dealer')
+    if (rememberUsername.value) {
+      localStorage.setItem('somtop.dealer.username', account.value.username.trim())
+      localStorage.setItem('somtop.dealer.remember', '1')
+    } else {
+      localStorage.removeItem('somtop.dealer.username')
+      localStorage.removeItem('somtop.dealer.remember')
+    }
+    account.value.password = ''
     token.value = sessionStorage.getItem('somtop.accessToken') || ''
     await boot()
   } catch (e) { fail(e) }
 }
-async function doLogout() { await logout(); token.value = ''; profile.value = null; selected.value = null; assets.value = null }
+async function doLogout() { try { await logout() } finally { clearSession(); storeModal.value = false } }
+
+function resetBusinessData() {
+  matches.value = []; templates.value = []; rooms.value = []; orders.value = []; players.value = []
+  gifts.value = []; workLogs.value = []; overview.value = {}; selected.value = null; assets.value = null
+  redeemResult.value = null; redeemCode.value = ''; keyword.value = ''; createOpen.value = false
+  form.value.templateId = 0; form.value.roomId = 0; form.value.name = ''
+  const first = Object.entries(visibleTabs.value).find(([, visible]) => visible)?.[0] as typeof tab.value | undefined
+  tab.value = first || 'matches'
+}
 
 async function boot() {
   loading.value = true; error.value = ''
   try {
     profile.value = await me()
-    const [t, r] = await Promise.all([apiGet<any[]>('/v1/battle-templates'), apiGet<any[]>('/v1/rooms')])
-    templates.value = t; rooms.value = r
-    if (!form.value.templateId && t[0]) form.value.templateId = t[0].id
-    if (!form.value.roomId && r[0]) form.value.roomId = r[0].id
-    await Promise.all([loadMatches(), loadOrders(), loadPlayers(), loadOverview()])
+    if (profile.value?.user?.audience !== 'dealer') { clearSession(); throw new Error('当前会话不是荷官端会话，请重新登录') }
+    if (!Object.values(visibleTabs.value).some(Boolean)) { clearSession(); throw new Error('当前门店没有可用的荷官端权限') }
+    if (!visibleTabs.value[tab.value]) resetBusinessData()
+    if (visibleTabs.value.matches) {
+      const [t, r] = await Promise.all([apiGet<any[]>('/v1/battle-templates'), apiGet<any[]>('/v1/rooms')])
+      templates.value = t; rooms.value = r
+      if (!form.value.templateId && t[0]) form.value.templateId = t[0].id
+      if (!form.value.roomId && r[0]) form.value.roomId = r[0].id
+    }
+    const jobs: Promise<void>[] = []
+    if (visibleTabs.value.matches) jobs.push(loadMatches())
+    if (visibleTabs.value.orders) jobs.push(loadOrders())
+    if (visibleTabs.value.players) jobs.push(loadPlayers())
+    if (visibleTabs.value.overview) jobs.push(loadOverview())
+    await Promise.all(jobs)
+    if ((profile.value?.stores || []).length > 1 && canSwitchStore.value && !currentStore.value) storeModal.value = true
   } catch (e) { fail(e) } finally { loading.value = false }
+}
+
+async function changeStore(storeId: number) {
+  if (switching.value || storeId === profile.value?.user?.storeId) { storeModal.value = false; return }
+  switching.value = true; error.value = ''
+  try {
+    await switchStore(storeId)
+    token.value = sessionStorage.getItem('somtop.accessToken') || ''
+    resetBusinessData()
+    storeModal.value = false
+    await boot()
+    ok('已切换门店，业务数据已刷新')
+  } catch (e) { fail(e) } finally { switching.value = false }
 }
 
 async function loadMatches() {
@@ -113,6 +183,7 @@ async function redeemGift() {
 }
 
 function goTab(t: typeof tab.value) {
+  if (!visibleTabs.value[t]) { error.value = '当前账号没有此页面权限'; return }
   tab.value = t; selected.value = null; assets.value = null; error.value = ''
   if (t === 'matches') loadMatches().catch(fail)
   if (t === 'orders') loadOrders().catch(fail)
@@ -243,18 +314,21 @@ onMounted(async () => { if (token.value) await boot() })
 <template>
   <div v-if="!token" class="login">
     <div class="login-brand"><div class="brand-mark">S</div><div><b>SOMTOP</b><small>DEALER CONSOLE</small></div></div>
-    <div class="st-kicker">SOMTOP · DEALER</div><h1>荷官端</h1><p>听花酒馆 · 现场终审 · 弱网可用</p>
-    <input v-model="account.tenantCode" placeholder="租户码" /><input v-model="account.username" placeholder="账号" /><input v-model="account.password" type="password" placeholder="密码" />
-    <p v-if="error" class="error">{{ error }}</p><button class="primary" @click="doLogin">登录</button>
-    <small>演示：dealer / dealer123 · 租户 somtop</small>
+    <div class="st-kicker">SOMTOP · DEALER</div><h1>上头管理端</h1><p>听花酒馆 · 荷官现场工作台</p>
+    <input v-model="account.username" autocomplete="username" placeholder="请输入账号" @keyup.enter="doLogin" />
+    <input v-model="account.password" autocomplete="current-password" type="password" placeholder="请输入密码" @keyup.enter="doLogin" />
+    <label class="remember"><input v-model="rememberUsername" type="checkbox" />记住用户名（不保存密码）</label>
+    <p v-if="error" class="error">{{ error }}</p><button class="primary" :disabled="loading" @click="doLogin">{{ loading ? '登录中…' : '登录' }}</button>
   </div>
 
   <div v-else class="h5">
-    <div class="wm">听花酒馆（桥南店） · {{ profile?.user?.displayName || '荷官' }} · {{ profile?.user?.username || 'dealer' }}</div>
+    <div class="wm">{{ storeName }} · {{ profile?.user?.displayName || '荷官' }} · {{ profile?.user?.username || '' }}</div>
     <header class="h5-head">
       <div><h1>{{ tab==='matches' && !selected ? storeName : tabTitle }}</h1><p v-if="tab==='matches' && !selected">管理未开始和进行中比赛，已完成或已删除比赛请去 GM 后台查看</p><p v-else>{{ storeName }}</p></div>
-      
+      <button class="head-btn" @click="doLogout">退出</button>
     </header>
+    <p v-if="error" class="error session-error">{{ error }}</p>
+    <p v-if="notice" class="ok session-error">{{ notice }}</p>
 
     <template v-if="tab === 'matches'">
       <template v-if="!selected">
@@ -302,9 +376,9 @@ onMounted(async () => { if (token.value) await boot() })
       <h3 class="sub">我的工时</h3><div class="player-row" v-for="w in workLogs" :key="w.id"><div><b>{{ w.battleName }}</b><small>{{ w.createdAt }} · {{ w.minutes }} 分钟</small></div><span class="pill">{{ w.status===1?'已确认':'待确认' }}</span></div><div v-if="!workLogs.length" class="empty">暂无工时</div>
     </template>
 
-    <nav class="bottom"><button :class="{on:tab==='matches'}" @click="goTab('matches')"><i>🏆</i>比赛</button><button :class="{on:tab==='orders'}" @click="goTab('orders')"><i>🍸</i>酒水</button><button :class="{on:tab==='players'}" @click="goTab('players')"><i>👥</i>玩家</button><button :class="{on:tab==='gifts'}" @click="goTab('gifts')"><i>🎁</i>礼包</button><button :class="{on:tab==='overview'}" @click="goTab('overview')"><i>📊</i>概况</button><button @click="storeModal=true"><i>🏪</i>换店</button></nav>
+    <nav class="bottom" :style="{gridTemplateColumns:`repeat(${Object.values(visibleTabs).filter(Boolean).length + (canSwitchStore ? 1 : 0)},1fr)`}"><button v-if="visibleTabs.matches" :class="{on:tab==='matches'}" @click="goTab('matches')"><i>🏆</i>比赛</button><button v-if="visibleTabs.orders" :class="{on:tab==='orders'}" @click="goTab('orders')"><i>🍸</i>酒水</button><button v-if="visibleTabs.players" :class="{on:tab==='players'}" @click="goTab('players')"><i>👥</i>玩家</button><button v-if="visibleTabs.gifts" :class="{on:tab==='gifts'}" @click="goTab('gifts')"><i>🎁</i>礼包</button><button v-if="visibleTabs.overview" :class="{on:tab==='overview'}" @click="goTab('overview')"><i>📊</i>概况</button><button v-if="canSwitchStore" @click="storeModal=true"><i>🏪</i>换店</button></nav>
 
-    <div v-if="storeModal" class="modal-bg" @click.self="storeModal=false"><div class="modal"><div class="modal-head"><b>切换门店</b><button class="ghost" @click="storeModal=false">关闭</button></div><div class="batch" v-for="s in profile?.stores || []" :key="s.id"><span>{{ s.name }}<small>{{ s.address }}</small></span><b>{{ s.id }}</b></div><button class="primary" style="margin-top:12px" @click="doLogout">退出并重新登录</button></div></div>
+    <div v-if="storeModal" class="modal-bg" @click.self="!switching && (storeModal=false)"><div class="modal"><div class="modal-head"><b>切换门店</b><button class="ghost" :disabled="switching" @click="storeModal=false">关闭</button></div><p class="muted">切换后重新签发会话并清空旧店数据。</p><button class="batch store-choice" :class="{current:s.id===profile?.user?.storeId}" v-for="s in (profile?.stores || []).filter((s:any)=>s.status!==0)" :key="s.id" :disabled="switching || s.id===profile?.user?.storeId" @click="changeStore(s.id)"><span>{{ s.name }}<small>ID {{ s.id }} · {{ s.address || '暂无地址' }}</small></span><b>{{ s.id===profile?.user?.storeId ? '当前门店' : (switching ? '切换中…' : '切换') }}</b></button><button class="primary" style="margin-top:12px" :disabled="switching" @click="doLogout">退出登录</button></div></div>
 
     <div v-if="createOpen" class="modal-bg" @click.self="createOpen=false"><div class="modal"><div class="modal-head"><b>创建比赛</b><span>步骤 {{ step }}/5</span></div><div class="steps"><i v-for="n in 5" :key="n" :class="{on:n<=step}"></i></div><div v-if="step===1"><p class="label">选择比赛类型</p><select v-model.number="form.templateId"><option v-for="t in templates" :key="t.id" :value="t.id">{{ t.name }}</option></select></div><div v-if="step===2"><p class="label">选用牌桌</p><select v-model.number="form.roomId"><option v-for="r in rooms" :key="r.id" :value="r.id">{{ r.name }} · {{ r.seatCount }} 座</option></select></div><div v-if="step===3"><p class="label">比赛名称</p><input v-model="form.name" placeholder="例如：听雨赛" /></div><div v-if="step===4"><p class="label">开放报名时间</p><DateTimePicker v-model="form.openTime" mode="datetime" placeholder="选择开放报名时间" /><p class="label" style="margin-top:8px">正式开局时间</p><DateTimePicker v-model="form.startTime" mode="datetime" placeholder="选择正式开局时间" /><p class="muted" style="margin-top:4px">点击时间框选择日期和时间，无需手动输入格式</p></div><div v-if="step===5" class="confirm"><p>类型：{{ templates.find(t=>t.id===form.templateId)?.name }}</p><p>牌桌：{{ rooms.find(r=>r.id===form.roomId)?.name }}</p><p>名称：{{ form.name }}</p><p>开放：{{ form.openTime.replace('T',' ') }}</p><p>开局：{{ form.startTime.replace('T',' ') }}</p></div><p v-if="error" class="error">{{ error }}</p><div class="modal-actions"><button v-if="step>1" @click="step--">上一步</button><button v-if="step<5" class="primary" @click="nextStep">下一步</button><button v-else class="primary" @click="submitCreate">提交</button></div></div></div>
   </div>
@@ -313,7 +387,7 @@ onMounted(async () => { if (token.value) await boot() })
 <style scoped>
 .login{min-height:100vh;padding:70px 24px;background:radial-gradient(70% 50% at 50% 0%,#221b10,#0b0b0c 70%);position:relative;z-index:1}
 .login-brand{display:flex;align-items:center;gap:10px;margin-bottom:24px}.brand-mark{width:34px;height:34px;border-radius:50%;border:1px solid #c9aa6e;display:grid;place-items:center;color:#c9aa6e;font-family:Georgia,serif;font-size:19px;background:radial-gradient(circle at 35% 30%,rgba(201,170,110,.35),transparent 65%)}.login-brand b{display:block;font-size:12px;letter-spacing:.14em}.login-brand small{display:block;font-family:var(--st-mono);font-size:8px;letter-spacing:.18em;color:var(--st-muted-2)}
-h1{font-size:32px;margin:8px 0 4px}.login p{color:var(--st-muted);font-size:12px}.login input{display:block;width:100%;margin:10px 0;padding:12px;background:#141416;color:var(--st-text);border:1px solid #343438;border-radius:8px;outline:none}.login .primary{width:100%;margin-top:8px;padding:13px;border:0;border-radius:8px;background:#c9aa6e;color:#1b150b;font-weight:800}.login small{display:block;color:#6f6961;margin-top:12px;font-size:10px}.error{color:#e0565f;font-size:11px}
+h1{font-size:32px;margin:8px 0 4px}.login p{color:var(--st-muted);font-size:12px}.login input{display:block;width:100%;margin:10px 0;padding:12px;background:#141416;color:var(--st-text);border:1px solid #343438;border-radius:8px;outline:none}.login .primary{width:100%;margin-top:8px;padding:13px;border:0;border-radius:8px;background:#c9aa6e;color:#1b150b;font-weight:800}.login small{display:block;color:#6f6961;margin-top:12px;font-size:10px}.remember{display:flex;align-items:center;gap:8px;color:var(--st-muted);font-size:11px;margin:12px 0}.login .remember input{display:inline-block;width:16px;height:16px;margin:0;padding:0;accent-color:#c9aa6e}.error{color:#e0565f;font-size:11px}.session-error{padding:8px 10px;background:#2a1012;border:1px solid #5c2025;border-radius:7px}.store-choice{width:100%;color:var(--st-text);text-align:left;cursor:pointer}.store-choice.current{border-color:#c9aa6e}.store-choice:disabled{cursor:default;opacity:.75}
 .h5{max-width:430px;margin:0 auto;min-height:100vh;padding:18px 16px 92px;position:relative;overflow:hidden}.wm{position:fixed;inset:0;z-index:0;pointer-events:none;display:flex;align-items:center;justify-content:center;font-size:18px;color:rgba(201,170,110,.035);transform:rotate(-28deg);white-space:nowrap}.h5>*:not(.wm){position:relative;z-index:1}
 .h5-head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:14px}.h5-head h1{font-size:23px;margin:0;line-height:1.2}.h5-head p{font-size:11px;color:var(--st-muted);margin:4px 0 0;line-height:1.5}.head-btn{background:transparent;border:1px solid #3d3d3d;color:#cfc7bb;border-radius:6px;padding:7px 10px;font-size:11px}
 .hero-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:12px 0}.h5-btn{display:flex;align-items:center;justify-content:center;min-height:44px;border-radius:9px;border:1px solid #c9aa6e;background:#c9aa6e;color:#1b150b;font-size:13px;font-weight:700;padding:0 10px}.h5-btn.gold{background:#c9aa6e;border-color:#c9aa6e;color:#1b150b}.h5-btn.ghost{background:transparent;border-color:#3d3d3d;color:#cfc7bb}.h5-btn.danger{background:transparent;border-color:#6d262c;color:#f08a8f}.h5-btn.sm{min-height:36px;font-size:11px}.h5-btn.primary{background:#c9aa6e;border-color:#c9aa6e;color:#1b150b}

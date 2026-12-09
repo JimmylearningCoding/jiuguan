@@ -1,0 +1,100 @@
+package com.somtop.modules.identity.application;
+
+import com.somtop.common.exception.BusinessException;
+import com.somtop.common.security.JwtService;
+import com.somtop.common.security.JwtUser;
+import com.somtop.common.security.RefreshTokenService;
+import com.somtop.modules.identity.domain.CustomerEntity;
+import com.somtop.modules.identity.infrastructure.CustomerMapper;
+import com.somtop.modules.tenant.domain.StoreEntity;
+import com.somtop.modules.tenant.infrastructure.StoreMapper;
+import com.somtop.modules.tenant.infrastructure.TenantMapper;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+import java.util.Set;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+@ExtendWith(MockitoExtension.class)
+class CustomerAuthServiceTest {
+    @Mock StoreMapper storeMapper;
+    @Mock TenantMapper tenantMapper;
+    @Mock CustomerMapper customerMapper;
+    @Mock SmsCodeService smsCodeService;
+    @Mock JwtService jwtService;
+    @Mock RefreshTokenService refreshTokenService;
+    CustomerAuthService service;
+
+    @BeforeEach
+    void setUp() {
+        service = new CustomerAuthService(storeMapper, tenantMapper, customerMapper, smsCodeService, jwtService, refreshTokenService);
+    }
+
+    @Test
+    void customerCanSwitchWithinSameTenant() {
+        JwtUser principal = new JwtUser("9", 1L, 11L, "customer", Set.of("customer:self"), null, "old-jti");
+        CustomerEntity customer = new CustomerEntity(); customer.id = 9L; customer.tenantId = 1L; customer.phone = "13800000000"; customer.status = 1;
+        StoreEntity target = new StoreEntity(); target.id = 12L; target.tenantId = 1L; target.status = 1;
+        when(customerMapper.selectById(9L)).thenReturn(customer);
+        when(storeMapper.findByIdIgnoreTenant(12L)).thenReturn(target);
+        when(jwtService.issue(eq("9"), eq(1L), eq(12L), eq("customer"), anySet(), isNull(), eq(1800L))).thenReturn("new-access");
+        when(refreshTokenService.issue(eq("9"), eq(1L), eq(12L), eq("customer"), any())).thenReturn("new-refresh");
+
+        var result = service.switchStore(principal, 12L);
+
+        assertEquals("new-access", result.accessToken());
+        verify(jwtService).issue("9", 1L, 12L, "customer", Set.of("customer:self"), null, 1800L);
+    }
+
+    @Test
+    void customerCannotSwitchAcrossTenants() {
+        JwtUser principal = new JwtUser("9", 1L, 11L, "customer", Set.of("customer:self"), null, "old-jti");
+        CustomerEntity customer = new CustomerEntity(); customer.id = 9L; customer.tenantId = 1L; customer.status = 1;
+        StoreEntity target = new StoreEntity(); target.id = 22L; target.tenantId = 2L; target.status = 1;
+        when(customerMapper.selectById(9L)).thenReturn(customer);
+        when(storeMapper.findByIdIgnoreTenant(22L)).thenReturn(target);
+
+        assertThrows(BusinessException.class, () -> service.switchStore(principal, 22L));
+        verifyNoInteractions(jwtService, refreshTokenService);
+    }
+
+    @Test
+    void refreshRotatesCustomerSessionForSameStore() {
+        CustomerEntity customer = new CustomerEntity();
+        customer.id = 9L; customer.tenantId = 1L; customer.phone = "13800000000";
+        customer.nickname = "顾客"; customer.status = 1;
+        StoreEntity store = new StoreEntity(); store.id = 11L; store.tenantId = 1L; store.status = 1;
+        when(refreshTokenService.consume("old")).thenReturn(new RefreshTokenService.Session("9", 1L, 11L, "customer"));
+        when(customerMapper.selectById(9L)).thenReturn(customer);
+        when(storeMapper.findByIdIgnoreTenant(11L)).thenReturn(store);
+        when(jwtService.issue(eq("9"), eq(1L), eq(11L), eq("customer"), anySet(), isNull(), eq(1800L))).thenReturn("access");
+        when(refreshTokenService.issue(eq("9"), eq(1L), eq(11L), eq("customer"), any())).thenReturn("next");
+
+        var result = service.refresh("old");
+
+        assertEquals("access", result.accessToken());
+        assertEquals("next", result.refreshToken());
+        verify(refreshTokenService).consume("old");
+    }
+
+    @Test
+    void refreshRejectsStaffCookieWithoutIssuingCustomerToken() {
+        when(refreshTokenService.consume("staff")).thenReturn(new RefreshTokenService.Session("9", 1L, 11L, "dealer"));
+        assertThrows(BusinessException.class, () -> service.refresh("staff"));
+        verifyNoInteractions(jwtService, customerMapper, storeMapper);
+    }
+
+    @Test
+    void staffTokenCannotReadCustomerIdentityEvenIfNumericIdMatches() {
+        JwtUser staff = new JwtUser("9", 1L, 11L, "dealer", Set.of("dealer:battle"), null, "jti");
+        assertThrows(BusinessException.class, () -> service.me(staff));
+        verifyNoInteractions(customerMapper);
+    }
+}

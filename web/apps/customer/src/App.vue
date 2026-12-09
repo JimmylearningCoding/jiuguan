@@ -1,16 +1,26 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
-import { customerLogin, customerLogout, customerMe, customerSms, http, type ApiResult } from '@somtop/api-client'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { customerLogin, customerLogout, customerMe, customerSms, customerStores, customerSwitchStore, http, type ApiResult } from '@somtop/api-client'
 
 const token = ref(sessionStorage.getItem('somtop.accessToken') || '')
-const phone = ref('13800000000')
-const code = ref('123456')
+const phone = ref('')
+const code = ref('')
 const initialParams = new URLSearchParams(location.search)
-const storeId = ref(Number(initialParams.get('storeId') || 11))
+const sourceStoreId = Number(initialParams.get('storeId') || 0)
+const storeId = ref(sourceStoreId || Number(localStorage.getItem('somtop.customer.storeId') || 0))
+const stores = ref<any[]>([])
+const storeModal = ref(false)
+const switching = ref(false)
 const debugCode = ref('')
 const loading = ref(false)
 const error = ref('')
 const notice = ref('')
+const privacyOpen = ref(localStorage.getItem('somtop.customer.privacy') !== 'accepted')
+const privacyAccepted = ref(localStorage.getItem('somtop.customer.privacy') === 'accepted')
+const smsSeconds = ref(0)
+let smsTimer: ReturnType<typeof setInterval> | undefined
+const seatIntent = ref<{ storeId: number; roomId: number; seatNo: number } | null>(null)
+const seatResult = ref<any>(null)
 const tab = ref<'home' | 'ranking' | 'rank' | 'order' | 'profile'>('home')
 
 const me = ref<any>(null)
@@ -45,7 +55,18 @@ const progress = computed(() => {
 })
 
 function ok(msg: string) { notice.value = msg; error.value = ''; setTimeout(() => { notice.value = '' }, 4000) }
-function fail(e: unknown) { error.value = e instanceof Error ? e.message : '操作失败' }
+function clearSession() {
+  sessionStorage.removeItem('somtop.accessToken')
+  sessionStorage.removeItem('somtop.storeId')
+  token.value = ''; me.value = null
+  resetPrivateData()
+}
+function fail(e: unknown) {
+  const status = (e as any)?.response?.status
+  const message = (e as any)?.response?.data?.message
+  if (status === 401) { clearSession(); error.value = '登录已过期，请重新登录'; return }
+  error.value = message || (e instanceof Error ? e.message : '操作失败')
+}
 function money(c: number | undefined | null) { return '¥' + ((c || 0) / 100).toFixed(2) }
 function statusText(s: number) { return ({ 0: '待收款', 1: '配送中', 2: '已完成', 3: '已关闭', 4: '已退款' } as any)[s] || '—' }
 function giftStatus(s: number) { return ({ 0: '可用', 1: '已核销', 2: '已过期', 3: '已作废' } as any)[s] || '—' }
@@ -62,24 +83,93 @@ async function post<T>(path: string, body: any = {}): Promise<T> {
   return res.data
 }
 
+function acceptPrivacy() {
+  localStorage.setItem('somtop.customer.privacy', 'accepted')
+  privacyAccepted.value = true; privacyOpen.value = false; error.value = ''
+}
+function rejectPrivacy() {
+  localStorage.removeItem('somtop.customer.privacy')
+  privacyAccepted.value = false; privacyOpen.value = false
+  error.value = '同意隐私提示后才能使用手机号登录'
+}
+function startSmsCountdown() {
+  smsSeconds.value = 60
+  if (smsTimer) clearInterval(smsTimer)
+  smsTimer = setInterval(() => {
+    smsSeconds.value--
+    if (smsSeconds.value <= 0 && smsTimer) { clearInterval(smsTimer); smsTimer = undefined }
+  }, 1000)
+}
 async function sendCode() {
   error.value = ''
-  try { const r: any = await customerSms(storeId.value, phone.value); debugCode.value = r.debugCode || ''; ok(r.debugCode ? '验证码已发送：' + r.debugCode : '验证码已发送'); if (r.debugCode) code.value = r.debugCode } catch (e) { fail(e) }
+  if (!privacyAccepted.value) { privacyOpen.value = true; return }
+  if (!storeId.value) { error.value = '请选择门店'; return }
+  if (!/^1\d{10}$/.test(phone.value)) { error.value = '请输入正确的 11 位手机号'; return }
+  if (smsSeconds.value > 0) return
+  try {
+    const r: any = await customerSms(storeId.value, phone.value)
+    debugCode.value = r.debugCode || ''
+    startSmsCountdown()
+    ok('验证码已发送，5 分钟内有效')
+  } catch (e) { fail(e) }
 }
 async function doLogin() {
   error.value = ''
-  try { await customerLogin(storeId.value, phone.value, code.value); token.value = sessionStorage.getItem('somtop.accessToken') || ''; await boot() } catch (e) { fail(e) }
+  if (!privacyAccepted.value) { privacyOpen.value = true; return }
+  if (!storeId.value || !/^1\d{10}$/.test(phone.value) || !/^\d{6}$/.test(code.value)) { error.value = '请填写门店、手机号和 6 位验证码'; return }
+  try {
+    await customerLogin(storeId.value, phone.value, code.value)
+    token.value = sessionStorage.getItem('somtop.accessToken') || ''
+    localStorage.setItem('somtop.customer.storeId', String(storeId.value))
+    code.value = ''; debugCode.value = ''
+    await boot()
+  } catch (e) { fail(e) }
 }
-async function doLogout() { await customerLogout(); token.value = ''; me.value = null; battleDetail.value = null }
+async function doLogout() { try { await customerLogout() } finally { clearSession(); storeModal.value = false; seatResult.value = null; error.value = ''; notice.value = '' } }
+
+function resetPrivateData() {
+  home.value = {}; rankings.value = []; rankData.value = {}; orders.value = []; catalog.value = { categories: [], items: [] }
+  cart.value = []; assets.value = null; debts.value = []; gifts.value = []
+  battleDetail.value = null; battleOpen.value = false; seatResult.value = null
+  tab.value = 'home'
+}
+async function loadStores() {
+  const list = await customerStores(token.value ? undefined : (sourceStoreId || undefined))
+  stores.value = list || []
+  if (!token.value && !stores.value.some(s => s.id === storeId.value)) storeId.value = stores.value[0]?.id || 0
+}
+async function changeStore(id: number) {
+  if (switching.value || id === storeId.value) { storeModal.value = false; return }
+  switching.value = true; error.value = ''
+  try {
+    if (token.value) {
+      await customerSwitchStore(id)
+      token.value = sessionStorage.getItem('somtop.accessToken') || ''
+      resetPrivateData()
+      if (seatIntent.value?.storeId !== id) seatIntent.value = null
+    }
+    storeId.value = id
+    localStorage.setItem('somtop.customer.storeId', String(id))
+    storeModal.value = false
+    await loadStores()
+    if (token.value) { await boot(); ok('已切换门店，数据已刷新') }
+  } catch (e) { fail(e) } finally { switching.value = false }
+}
 
 async function boot() {
   loading.value = true; error.value = ''
   try {
     me.value = await customerMe()
-    await Promise.all([loadHome(), loadRankings(), loadRank(), loadOrders(), loadCatalog(), loadAssets()])
+    if (me.value?.audience !== 'customer') { clearSession(); throw new Error('当前会话不是顾客端会话，请重新登录') }
+    storeId.value = Number(me.value.storeId)
+    localStorage.setItem('somtop.customer.storeId', String(storeId.value))
+    await Promise.all([loadHome(), loadRankings(), loadRank(), loadOrders(), loadCatalog(), loadAssets(), loadStores()])
     const roomId = Number(initialParams.get('roomId') || 0)
     const seatNo = Number(initialParams.get('seatNo') || 0)
-    if (roomId && seatNo) await querySeat(roomId, seatNo)
+    if (sourceStoreId === storeId.value && roomId && seatNo) {
+      seatIntent.value = { storeId: sourceStoreId, roomId, seatNo }
+      await querySeat(roomId, seatNo)
+    }
   } catch (e) { fail(e) } finally { loading.value = false }
 }
 async function loadHome() { home.value = await get<any>('/v1/customer/home') }
@@ -98,8 +188,14 @@ async function changeRanking(t: 'rank' | 'card') { rankingType.value = t; await 
 async function changePeriod(p: 'all' | 'week' | 'month') { rankingPeriod.value = p; await loadRankings() }
 function openFirstBattle() { if (home.value.battles?.length) openBattle(home.value.battles[0]); else error.value = '暂无进行中的比赛' }
 async function openBattle(b: any) { try { battleDetail.value = await get<any>(`/v1/customer/battles/${b.id}`); battleOpen.value = true } catch (e) { fail(e) } }
-async function querySeat(roomId: number, seatNo: number) {
-  try { const r: any = await get<any>(`/v1/customer/seat?roomId=${roomId}&seatNo=${seatNo}`); if (!r.found) error.value = '未找到进行中的比赛'; else ok(r.occupied ? `座位已占用：${r.name}` : `座位 ${seatNo} 空闲，可呼叫荷官`) } catch (e) { fail(e) }
+async function querySeat(roomId: number, seatNo: number, targetStoreId = storeId.value) {
+  try {
+    if (targetStoreId !== storeId.value) { error.value = '二维码属于其他门店，请先切换门店'; return }
+    seatIntent.value = { storeId: targetStoreId, roomId, seatNo }
+    const r: any = await get<any>(`/v1/customer/seat?roomId=${roomId}&seatNo=${seatNo}`)
+    seatResult.value = { ...r, roomId, seatNo }
+    if (!r.found) error.value = '未找到当前门店可落座的比赛'
+  } catch (e) { fail(e) }
 }
 async function scanSeat() {
   const roomId = Number(window.prompt('桌号 roomId', '1')); if (!roomId) return
@@ -125,9 +221,15 @@ async function scanCamera() {
       const codes = await detector.detect(video)
       if (codes.length) {
         const raw = String(codes[0].rawValue || '')
-        let room = 0, seat = 0
-        try { const j = JSON.parse(raw); room = Number(j.roomId); seat = Number(j.seatNo) } catch { const m = raw.match(/(?:roomId|room)[=:](\d+).*?(?:seatNo|seat)[=:](\d+)/i); if (m) { room = Number(m[1]); seat = Number(m[2]) } }
-        if (room && seat) { await querySeat(room, seat); return }
+        let room = 0, seat = 0, store = storeId.value
+        try {
+          const j = JSON.parse(raw); room = Number(j.roomId); seat = Number(j.seatNo); store = Number(j.storeId || storeId.value)
+        } catch {
+          const m = raw.match(/(?:roomId|room)[=:](\d+).*?(?:seatNo|seat)[=:](\d+)/i)
+          const s = raw.match(/(?:storeId|store)[=:](\d+)/i)
+          if (m) { room = Number(m[1]); seat = Number(m[2]); store = s ? Number(s[1]) : storeId.value }
+        }
+        if (room && seat) { await querySeat(room, seat, store); return }
         error.value = '二维码格式不正确'
       }
     }
@@ -159,7 +261,10 @@ async function updateProfile() {
   try { await http.patch<ApiResult<any>>('/v1/customer/profile', { nickname }); await loadAssets(); ok('资料已更新') } catch (e) { fail(e) }
 }
 
-onMounted(async () => { if (token.value) await boot() })
+onMounted(async () => {
+  try { await loadStores(); if (token.value) await boot() } catch (e) { fail(e) }
+})
+onBeforeUnmount(() => { if (smsTimer) clearInterval(smsTimer) })
 </script>
 
 <template>
@@ -169,13 +274,14 @@ onMounted(async () => { if (token.value) await boot() })
       <div class="st-kicker" style="color:#c98287">WELCOME TO SOMTOP</div>
       <h1>登录 / 注册</h1>
       <p>加入 SOMTOP 俱乐部，开启专属体验</p>
-      <div class="c-field"><span>门店</span><input v-model.number="storeId" type="number" placeholder="门店 ID" /></div>
-      <div class="c-field"><span>手机号</span><input v-model="phone" placeholder="请输入手机号" /></div>
-      <div class="c-field code"><span>验证码</span><div><input v-model="code" placeholder="请输入验证码" /><button @click="sendCode">获取验证码</button></div></div>
-      <p v-if="debugCode" class="debug">本地验证码：{{ debugCode }}</p><p v-if="error" class="error">{{ error }}</p>
-      <button class="c-primary" @click="doLogin">手机号登录</button>
-      <div class="privacy">用户隐私保护提示：手机号用于短信验证码登录；头像和昵称仅在主动填写后用于会员身份、排行榜与座位信息展示。</div>
+      <div class="c-field"><span>门店</span><select v-model.number="storeId"><option v-for="s in stores" :key="s.id" :value="s.id">{{ s.name }}</option></select></div>
+      <div class="c-field"><span>手机号</span><input v-model="phone" inputmode="tel" autocomplete="tel" maxlength="11" placeholder="请输入手机号" /></div>
+      <div class="c-field code"><span>验证码</span><div><input v-model="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="请输入验证码" /><button :disabled="smsSeconds>0" @click="sendCode">{{ smsSeconds>0 ? `${smsSeconds}s 后重发` : '获取验证码' }}</button></div></div>
+      <p v-if="debugCode" class="debug">本地联调验证码：{{ debugCode }}</p><p v-if="error" class="error">{{ error }}</p>
+      <button class="c-primary" :disabled="loading" @click="doLogin">{{ loading ? '登录中…' : '手机号登录' }}</button>
+      <div class="privacy">手机号仅用于短信验证码登录；头像和昵称仅在主动填写后用于会员身份、排行榜与座位信息展示。<button class="privacy-link" @click="privacyOpen=true">查看隐私提示</button></div>
     </div>
+    <div v-if="privacyOpen" class="privacy-bg"><div class="privacy-modal"><h2>用户隐私保护提示</h2><p>手机号用于短信验证码登录，头像文件和昵称仅在您主动选择或填写后用于展示会员身份、排行榜与比赛座位信息。请确认并同意后继续使用。</p><div><button class="c-primary ghost" @click="rejectPrivacy">拒绝</button><button class="c-primary" @click="acceptPrivacy">同意</button></div></div></div>
   </div>
 
   <div v-else class="c-app">
@@ -183,7 +289,7 @@ onMounted(async () => { if (token.value) await boot() })
     <div v-if="notice" class="c-toast">{{ notice }}</div>
     <div v-if="error" class="c-error">{{ error }}</div>
     <template v-if="tab==='home'">
-      <div class="c-hero"><img src="/somtop-hero.png" alt="SOMTOP" /><button class="store-pill" @click="tab='profile'">{{ currentStore.name || '听花酒馆（桥南店）' }} ⇄</button></div>
+      <div class="c-hero"><img src="/somtop-hero.png" alt="SOMTOP" /><button class="store-pill" @click="storeModal=true">{{ currentStore.name || '当前门店' }} ⇄</button></div>
       <div class="c-card member">
         <div class="member-info"><div class="st-kicker" style="color:#c98287">MEMBER CLUB</div><h2>{{ me?.nickname || '会员' }} <span>{{ rankData.tier?.name || '未定级' }}</span></h2><p>赠金 {{ money(myAssets.bonusCent) }} · {{ rankData.score || 0 }} 段位分</p></div>
         <div class="member-balance"><small>会员资产</small><b>{{ money(myAssets.principalCent) }}</b><span>SID {{ me?.sid || myAssets.sid || '—' }}</span></div>
@@ -226,7 +332,7 @@ onMounted(async () => { if (token.value) await boot() })
 
     <template v-if="tab==='profile'">
       <div class="c-title">个人中心</div>
-      <div class="store-line">📍 当前门店 <b>{{ currentStore.name || '听花酒馆（桥南店）' }}</b></div>
+      <div class="store-line">📍 当前门店 <b>{{ currentStore.name || '当前门店' }}</b><button class="privacy-link" @click="storeModal=true">切换门店</button></div>
       <div class="c-card profile-card"><div class="profile-top"><div class="avatar">{{ (me?.nickname || '顾').slice(0,1) }}</div><div><h3>{{ me?.nickname || '顾客' }}</h3><p class="muted">{{ me?.phone }} · SID {{ myAssets.sid || '—' }}</p></div><span class="tag gold">会员</span></div><div class="c-stats"><div><small>本金</small><b>{{ money(myAssets.principalCent) }}</b></div><div><small>赠金</small><b>{{ money(myAssets.bonusCent) }}</b></div><div><small>段位</small><b>{{ rankData.tier?.name || '未定级' }}</b></div></div></div>
       <div class="c-section"><h3>我的礼包</h3><span>{{ gifts.length }} 个</span></div><div class="c-card"><div class="c-row" v-for="g in gifts" :key="g.id"><span>{{ g.giftName }}<small class="st-tiny">{{ g.code }}</small></span><b>{{ giftStatus(g.status) }}</b></div><div v-if="!gifts.length" class="c-empty">暂无礼包</div></div>
       <div class="c-section"><h3>欠费</h3><span>{{ debts.length }} 笔</span></div><div class="c-card"><div class="c-row" v-for="d in debts" :key="d.id"><span>{{ d.bizType }} · {{ d.remark || '欠费' }}</span><b>{{ money(d.amountCent-d.paidCent) }}</b></div><div v-if="!debts.length" class="c-empty">无欠费</div></div>
@@ -235,12 +341,14 @@ onMounted(async () => { if (token.value) await boot() })
 
     <nav class="c-bottom"><button :class="{on:tab==='home'}" @click="tab='home';loadHome()"><i>⌂</i>首页</button><button :class="{on:tab==='ranking'}" @click="tab='ranking';changePeriod(rankingPeriod)"><i>♛</i>荣誉榜</button><button :class="{on:tab==='rank'}" @click="tab='rank';loadRank()"><i>◈</i>段位</button><button :class="{on:tab==='order'}" @click="tab='order';loadOrders()"><i>▤</i>服务</button><button :class="{on:tab==='profile'}" @click="tab='profile';loadAssets()"><i>◉</i>我的</button></nav>
 
-    <div v-if="battleOpen" class="c-modal-bg" @click.self="battleOpen=false"><div class="c-modal"><div class="c-row"><h3>{{ battleDetail?.battle?.name }}</h3><button class="st-btn ghost sm" @click="battleOpen=false">关闭</button></div><p class="muted">{{ battleDetail?.battle?.roomName }} · {{ battleStatus(battleDetail?.battle?.status) }}</p><div class="c-table" v-for="t in battleDetail?.tables || []" :key="t.id"><b>{{ t.tableName }}</b><div class="seats"><span v-for="n in t.seatCount" :key="n" :class="{on:(battleDetail.players||[]).find((p:any)=>p.tableId===t.id&&p.seatNo===n)}">{{ (battleDetail.players||[]).find((p:any)=>p.tableId===t.id&&p.seatNo===n)?.name || n }}</span></div></div><button class="c-primary" style="margin-top:10px" @click="scanCamera">扫码落座</button></div></div>
+    <div v-if="battleOpen" class="c-modal-bg" @click.self="battleOpen=false"><div class="c-modal"><div class="c-row"><h3>{{ battleDetail?.battle?.name }}</h3><button class="st-btn ghost sm" @click="battleOpen=false">关闭</button></div><p class="muted">{{ battleDetail?.battle?.roomName }} · {{ battleStatus(battleDetail?.battle?.status) }}</p><div class="c-table" v-for="t in battleDetail?.tables || []" :key="t.id"><b>{{ t.tableName }}</b><div class="seats"><span v-for="n in t.seatCount" :key="n" :class="{on:(battleDetail.players||[]).find((p:any)=>p.tableId===t.id&&p.seatNo===n)}">{{ (battleDetail.players||[]).find((p:any)=>p.tableId===t.id&&p.seatNo===n)?.name || n }}</span></div></div><button class="c-primary" style="margin-top:10px" @click="scanCamera">扫码确认座位</button></div></div>
+    <div v-if="storeModal" class="c-modal-bg" @click.self="!switching && (storeModal=false)"><div class="c-modal"><div class="c-row"><h3>选择门店</h3><button class="st-btn ghost sm" :disabled="switching" @click="storeModal=false">关闭</button></div><p class="muted">切换后将重新签发会话，并清空旧店比赛、购物车、资产和订单页面数据。</p><button class="store-option" :class="{current:s.id===storeId}" v-for="s in stores" :key="s.id" :disabled="switching" @click="changeStore(s.id)"><span><b>{{ s.name }}</b><small>{{ s.address || '暂无地址' }} · ID {{ s.id }}</small></span><strong>{{ s.id===storeId ? '当前门店' : '选择' }}</strong></button><div v-if="!stores.length" class="c-empty">暂无门店，请联系工作人员</div></div></div>
+    <div v-if="seatResult" class="c-modal-bg" @click.self="seatResult=null"><div class="c-modal"><div class="c-row"><h3>座位确认</h3><button class="st-btn ghost sm" @click="seatResult=null">关闭</button></div><template v-if="seatResult.found"><p class="seat-place">{{ seatResult.battleName }}</p><p class="muted">{{ seatResult.tableName }} · {{ seatResult.seatNo }} 号座</p><p :class="seatResult.occupied ? 'error' : 'debug'">{{ seatResult.occupied ? `座位已占用：${seatResult.name}` : '目标座位当前空闲' }}</p><p class="muted">已保留扫码来源并完成登录回跳。实际落座将在后续报名与开放落座流程中办理。</p></template><p v-else class="error">未找到当前门店可落座的比赛，请联系工作人员。</p></div></div>
   </div>
 </template>
 
 <style scoped>
-.c-login{min-height:100vh;background:#050505;position:relative;z-index:1;padding-bottom:30px}.c-login-hero{height:280px;overflow:hidden;position:relative}.c-login-hero img{width:100%;height:100%;object-fit:cover}.c-login-hero:after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,transparent 50%,#050505 100%)}.c-login-card{margin:-70px 18px 0;position:relative;z-index:2;background:linear-gradient(160deg,#1c0d0f,#0b0b0b);border:1px solid #4a2024;border-radius:16px;padding:20px}.c-login-card h1{font-size:30px;margin:6px 0 3px}.c-login-card>p{font-size:11px;color:#b8aaa0;margin:0 0 12px}.c-field{margin-bottom:10px}.c-field>span{display:block;font-size:10px;color:#9a9288;margin-bottom:4px}.c-field input{width:100%;height:42px;border-radius:9px;border:1px solid #3a2a2b;background:#171514;color:#f4ede1;padding:0 11px;font-size:13px;outline:none}.c-field.code>div{display:flex;gap:7px}.c-field.code input{flex:1}.c-field.code button{border:1px solid #5a4a30;background:#1d1810;color:#d5ad74;border-radius:8px;padding:0 11px;font-size:11px;white-space:nowrap}.c-primary{width:100%;min-height:44px;border:0;border-radius:9px;background:#ce4048;color:#fff;font-size:14px;font-weight:700;margin-top:8px}.c-primary.ghost{background:transparent;border:1px solid #5a4a30;color:#d5ad74}.debug{color:#d5ad74!important;font-size:11px}.error{color:#e0565f;font-size:11px}.privacy{font-size:9px;line-height:1.6;color:#6f6860;margin-top:9px}
+.c-login{min-height:100vh;background:#050505;position:relative;z-index:1;padding-bottom:30px}.c-login-hero{height:280px;overflow:hidden;position:relative}.c-login-hero img{width:100%;height:100%;object-fit:cover}.c-login-hero:after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,transparent 50%,#050505 100%)}.c-login-card{margin:-70px 18px 0;position:relative;z-index:2;background:linear-gradient(160deg,#1c0d0f,#0b0b0b);border:1px solid #4a2024;border-radius:16px;padding:20px}.c-login-card h1{font-size:30px;margin:6px 0 3px}.c-login-card>p{font-size:11px;color:#b8aaa0;margin:0 0 12px}.c-field{margin-bottom:10px}.c-field>span{display:block;font-size:10px;color:#9a9288;margin-bottom:4px}.c-field input,.c-field select{width:100%;height:42px;border-radius:9px;border:1px solid #3a2a2b;background:#171514;color:#f4ede1;padding:0 11px;font-size:13px;outline:none}.c-field.code>div{display:flex;gap:7px}.c-field.code input{flex:1;min-width:0}.c-field.code button{border:1px solid #5a4a30;background:#1d1810;color:#d5ad74;border-radius:8px;padding:0 11px;font-size:11px;white-space:nowrap}.c-field.code button:disabled{opacity:.55}.c-primary{width:100%;min-height:44px;border:0;border-radius:9px;background:#ce4048;color:#fff;font-size:14px;font-weight:700;margin-top:8px}.c-primary.ghost{background:transparent;border:1px solid #5a4a30;color:#d5ad74}.debug{color:#d5ad74!important;font-size:11px}.error{color:#e0565f;font-size:11px}.privacy{font-size:9px;line-height:1.6;color:#6f6860;margin-top:9px}.privacy-link{border:0;background:transparent;color:#d5ad74;font-size:10px;padding:0 0 0 8px}.privacy-bg{position:fixed;inset:0;z-index:80;background:rgba(0,0,0,.88);display:grid;place-items:center;padding:24px}.privacy-modal{width:100%;max-width:360px;background:#151414;border:1px solid #4a2024;border-radius:14px;padding:20px}.privacy-modal h2{font-size:19px;text-align:center}.privacy-modal p{font-size:13px;line-height:1.8;color:#d8d0c4}.privacy-modal>div{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:16px}
 .c-app{max-width:430px;margin:0 auto;min-height:100vh;padding:0 14px 86px;position:relative;background:#080808;overflow:hidden}.c-toast{position:fixed;left:50%;bottom:88px;transform:translateX(-50%);z-index:60;background:#1d1810;border:1px solid #d5ad74;color:#f1cf78;border-radius:999px;padding:8px 14px;font-size:11px;max-width:90%;text-align:center}.c-error{position:fixed;left:50%;top:14px;transform:translateX(-50%);z-index:60;background:#2a1012;border:1px solid #6d262c;color:#f0a5a9;border-radius:8px;padding:7px 12px;font-size:11px;max-width:90%}.c-wm{position:fixed;inset:0;pointer-events:none;z-index:0;display:flex;align-items:center;justify-content:center;transform:rotate(-28deg);font-size:20px;color:rgba(206,64,72,.035);white-space:nowrap}.c-app>*:not(.c-wm){position:relative;z-index:1}
 .c-hero{margin:0 -14px;height:280px;position:relative;overflow:hidden}.c-hero img{width:100%;height:100%;object-fit:cover}.c-hero:after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,transparent 50%,#080808 100%)}.store-pill{position:absolute;left:14px;bottom:16px;z-index:2;background:rgba(10,10,10,.7);border:1px solid #ce4048;color:#f1cf78;border-radius:999px;padding:5px 10px;font-size:10px}
 .c-card{background:#151414;border:1px solid #f5ebdb14;border-radius:12px;padding:14px;margin-bottom:10px}.member{display:flex;justify-content:space-between;gap:10px;margin-top:-16px}.member h2{font-size:18px;margin:3px 0;display:flex;align-items:center;gap:6px}.member h2 span{font-size:9px;color:#d5ad74;border:1px solid #5a4a30;border-radius:999px;padding:2px 6px}.member p{font-size:10px;color:#9a9288;margin:0}.member-balance{text-align:right}.member-balance small{display:block;font-size:9px;color:#9a9288}.member-balance b{display:block;font-size:20px;color:#f1cf78}.member-balance span{font-size:8px;color:#6f6860}
@@ -252,5 +360,5 @@ onMounted(async () => { if (token.value) await boot() })
 .c-tabs{display:flex;gap:2px;border-bottom:1px solid #2b2b2f;margin:12px 0}.c-tabs span{padding:8px 8px;font-size:10px;color:#9a9288;border-bottom:2px solid transparent}.c-tabs span.on{color:#f4ede1;border-bottom-color:#ce4048}.c-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 0;border-bottom:1px solid #ffffff0a;font-size:11px;color:#d8d0c4}.c-row:last-child{border-bottom:0}.c-row h3{font-size:13px;margin:0}.c-row b{color:#f1cf78}.c-row b.plus{color:#7fc79a}.add{width:24px;height:24px;border-radius:50%;border:0;background:#ce4048;color:#fff;font-weight:800}.mini{background:#b52a32;border:0;color:#fff;border-radius:4px;padding:3px 6px;font-size:9px}
 .store-line{font-size:11px;color:#9a9288;margin-bottom:10px}.store-line b{color:#d5ad74}.profile-top{display:flex;align-items:center;gap:9px}.avatar{width:44px;height:44px;border-radius:50%;background:linear-gradient(135deg,#ce4048,#2a1114);display:grid;place-items:center;font-size:16px;font-weight:700;color:#fff}.profile-top h3{font-size:14px;margin:0}.profile-top .tag{margin-left:auto}.c-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:7px;margin-top:11px}.c-stats div{background:#0e0d0d;border:1px solid #2b2b2f;border-radius:7px;padding:8px}.c-stats small{display:block;font-size:8px;color:#9a9288}.c-stats b{display:block;font-size:13px;margin-top:2px;color:#f1cf78}
 .c-bottom{position:fixed;left:50%;bottom:0;transform:translateX(-50%);width:100%;max-width:430px;height:72px;background:#101012;border-top:1px solid #ffffff12;display:grid;grid-template-columns:repeat(5,1fr);align-items:center;padding-bottom:4px;z-index:10}.c-bottom button{border:0;background:transparent;color:#8a857c;display:flex;flex-direction:column;align-items:center;gap:2px;font-size:9px}.c-bottom button i{width:20px;height:20px;border:1px solid currentColor;border-radius:6px;display:grid;place-items:center;font-size:10px;font-style:normal}.c-bottom button.on{color:#ce4048}.c-bottom button.on i{border-color:#ce4048;background:rgba(206,64,72,.14)}
-.c-modal-bg{position:fixed;inset:0;background:rgba(0,0,0,.78);backdrop-filter:blur(4px);display:flex;align-items:flex-end;justify-content:center;z-index:30}.c-modal{width:100%;max-width:430px;background:#141416;border-radius:16px 16px 0 0;border-top:1px solid #5a4a30;padding:16px;max-height:80vh;overflow:auto}.c-table{margin-top:8px;padding:8px;background:#0b0b0b;border:1px solid #2b2b2f;border-radius:7px}.seats{display:grid;grid-template-columns:repeat(9,1fr);gap:3px;margin-top:6px}.seats span{background:#141416;border:1px solid #2b2b2f;border-radius:3px;text-align:center;font-size:7px;padding:4px 1px;overflow:hidden;text-overflow:ellipsis}.seats span.on{background:#2a1b14;border-color:#d5ad74;color:#d5ad74}
+.c-modal-bg{position:fixed;inset:0;background:rgba(0,0,0,.78);backdrop-filter:blur(4px);display:flex;align-items:flex-end;justify-content:center;z-index:30}.c-modal{width:100%;max-width:430px;background:#141416;border-radius:16px 16px 0 0;border-top:1px solid #5a4a30;padding:16px;max-height:80vh;overflow:auto}.c-table{margin-top:8px;padding:8px;background:#0b0b0b;border:1px solid #2b2b2f;border-radius:7px}.seats{display:grid;grid-template-columns:repeat(9,1fr);gap:3px;margin-top:6px}.seats span{background:#141416;border:1px solid #2b2b2f;border-radius:3px;text-align:center;font-size:7px;padding:4px 1px;overflow:hidden;text-overflow:ellipsis}.seats span.on{background:#2a1b14;border-color:#d5ad74;color:#d5ad74}.store-option{display:flex;width:100%;align-items:center;justify-content:space-between;text-align:left;gap:10px;padding:13px;margin:8px 0;background:#0b0b0b;border:1px solid #4a2024;border-radius:10px;color:#f4ede1}.store-option.current{border-color:#d5ad74}.store-option small{display:block;color:#9a9288;margin-top:5px;font-size:10px}.store-option strong{color:#d5ad74;font-size:11px;white-space:nowrap}.seat-place{font-size:18px;color:#f1cf78;font-weight:700}
 </style>

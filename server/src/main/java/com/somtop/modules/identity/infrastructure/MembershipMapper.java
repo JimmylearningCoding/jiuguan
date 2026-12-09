@@ -37,8 +37,11 @@ public interface MembershipMapper extends BaseMapper<MembershipEntity> {
     @InterceptorIgnore(tenantLine = "true")
     @Select("SELECT DISTINCT rp.permission_key FROM id_role_permission rp " +
             "JOIN id_membership m ON m.role_id=rp.role_id AND m.tenant_id=rp.tenant_id AND m.store_id=rp.store_id " +
-            "WHERE m.tenant_id=#{tenantId} AND m.user_id=#{userId} AND m.status=1 AND m.deleted_at IS NULL")
-    List<String> listPermissions(@Param("tenantId") Long tenantId, @Param("userId") Long userId);
+            "JOIN id_role r ON r.id=m.role_id AND r.status=1 " +
+            "WHERE m.tenant_id=#{tenantId} AND m.store_id=#{storeId} AND m.user_id=#{userId} " +
+            "AND m.status=1 AND m.deleted_at IS NULL")
+    List<String> listPermissions(@Param("tenantId") Long tenantId, @Param("storeId") Long storeId,
+                                 @Param("userId") Long userId);
 
     @InterceptorIgnore(tenantLine = "true")
     @Select("SELECT u.id, u.username, u.nickname, u.phone, u.status, u.created_at AS createdAt, " +
