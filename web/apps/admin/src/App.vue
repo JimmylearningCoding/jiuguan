@@ -27,7 +27,7 @@ const assetSid = ref('')
 const templateRequest = ref<any>(null)
 function openTemplateEvent(e:any){ templateRequest.value=e.detail||{}; view.value='battle-settings' }
 function openRankEvent(){ view.value='rank' }
-const roleLabel = computed(() => ({ OWNER:'老板', MANAGER:'店长', SUPER_ADMIN:'超级管理员', DEALER:'荷官' } as any)[user.value?.user?.role] || user.value?.user?.role || '—')
+const roleLabel = computed(() => ({ OWNER:'老板', MANAGER:'店长', SUPER_ADMIN:'平台超级管理员', DEALER:'荷官' } as any)[user.value?.user?.role] || user.value?.user?.role || '—')
 const titleMap: any = { dashboard:'运营总览', players:'玩家列表', assets:'玩家资产', notices:'公告管理', 'battle-settings':'比赛配置', battles:'比赛记录', seats:'座位管理', gifts:'礼包管理', rank:'段位系统', 'groupbuy-settings':'团购核销设置', 'groupbuy-ledger':'团购核销台账', 'bar-orders':'吧台订单', orders:'全部订单', 'item-definitions':'商品配置', catalog:'酒卡与酒水套餐', 'payment-settings':'收款配置', 'payment-ledger':'收款记录', 'business-data':'经营数据汇总', finance:'财务对账', exports:'报表导出', worklogs:'工时明细', users:'用户列表', roles:'角色列表' }
 const subtitle: any = { dashboard:'实时业务状态', players:'玩家信息、月榜成绩和参赛表现', assets:'余额 / 酒卡 / 券 / 礼包 / 欠费 / 流水', notices:'顾客端首页「店内活动」配置', 'battle-settings':'模板：基本信息、入场与复活、名次奖励', battles:'建赛、报名、座位、结算、工时统一入口', seats:'牌桌/卡座、座位码', gifts:'礼包、奖励物品、库存与核销规则', rank:'赛季、段位、积分规则与段位礼包', 'groupbuy-settings':'团购核销设置', 'groupbuy-ledger':'团购核销台账', 'bar-orders':'进行中/已完成/已关闭、交付、退款', orders:'商品订单状态与支付拆分核对', 'item-definitions':'品类、商品、规格、售价与售卖开关', catalog:'酒水券、套餐档位、首页套餐展示', 'payment-settings':'线下收款方式、充值档位、赠金', 'payment-ledger':'收款/退款记录', 'business-data':'实收、消费、余额、券/卡、欠费', finance:'收款 / 退款 / 日结 / 导出', exports:'Excel/CSV 导出', worklogs:'荷官工时、编辑、总和校验', users:'员工账号、角色、状态', roles:'后台/荷官端权限' }
 const nav = [

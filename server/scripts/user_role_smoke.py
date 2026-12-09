@@ -24,6 +24,10 @@ def main():
  s,x=call(a,'POST','/api/v1/auth/login',{'tenantCode':'somtop','username':'hzmm','password':'34341234'}); check('login',s==200,str(x)); t=x['data']['accessToken']
  s,x=call(a,'GET','/api/v1/users',t=t); check('user list',s==200 and len(x['data'])>0,str(x)[:300]); u0=x['data'][0]; check('user fields',all(k in u0 for k in ['roleName','loginIp','loginDate','membershipId']),str(u0)[:300])
  s,x=call(a,'GET','/api/v1/roles',t=t); check('role list',s==200 and len(x['data'])>0,str(x)[:300]); check('role fields',all(k in x['data'][0] for k in ['roleName','terminal','permissions','status']),str(x['data'][0])[:300])
+ check('platform super hidden',all(r.get('roleKey')!='SUPER_ADMIN' for r in x['data']),str([r.get('roleKey') for r in x['data']]))
+ owner=next((r for r in x['data'] if r.get('roleKey')=='OWNER'),{})
+ check('owner has both terminals',any(k.startswith('dealer:') for k in owner.get('permissions',[])) and any(not k.startswith('dealer:') for k in owner.get('permissions',[])),str(owner.get('permissions'))[:300])
+ check('dealer terminal perms',any(k=='dealer:worklog' for r in x['data'] for k in r.get('permissions',[])),'')
  manager=next((r for r in x['data'] if r['terminal']=='ADMIN' and r['roleKey'] not in ('OWNER','SUPER_ADMIN')),x['data'][0])
  s,x=call(a,'POST','/api/v1/users',{'username':'smoke_'+str(suffix),'password':'Test1234!','nickname':'用户冒烟','phone':'13900000001','roleId':manager['id']},t); check('create user',s==200,str(x)[:300]); uid=x['data']['id']
  s,x=call(a,'GET','/api/v1/users',t=t); row=next((r for r in x['data'] if r['id']==uid),None); check('new user visible',row is not None and row.get('roleId')==manager['id'],str(row)[:300])

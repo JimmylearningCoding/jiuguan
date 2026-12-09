@@ -259,8 +259,8 @@ UI 配套 14
 经营数据汇总 9
 报表导出 11
 工时明细 8
-用户/角色 14
-合计 379 PASS
+用户/角色 17
+合计 382 PASS
 ```
 
 > smoke 会写入演示数据；不要拿它跑生产库。
@@ -360,7 +360,7 @@ docker compose --env-file .env logs -f app
 jiuguan/
 ├── server/                 # Spring Boot 后端
 │   ├── src/main/java/com/somtop/
-│   ├── src/main/resources/db/migration/  # Flyway V1–V22
+│   ├── src/main/resources/db/migration/  # Flyway V1–V24
 │   ├── scripts/            # smoke 脚本
 │   └── Dockerfile
 ├── web/                    # npm workspaces

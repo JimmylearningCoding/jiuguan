@@ -35,6 +35,7 @@ public class RoleService {
 
     public List<RoleVO> list() {
         return roleMapper.listByStore(TenantContext.tenantId(), TenantContext.storeId()).stream()
+                .filter(r -> !"SUPER_ADMIN".equals(r.roleKey))
                 .map(r -> new RoleVO(r.id, r.roleKey, r.roleName, r.terminal, roleMapper.listPermissions(r.id), r.status, r.isBuiltin))
                 .toList();
     }
