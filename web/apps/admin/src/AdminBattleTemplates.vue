@@ -1,8 +1,11 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { http, type ApiResult } from '@somtop/api-client'
 
+const props = defineProps<{ request?: any }>()
+const emit = defineEmits<{ (e:'consumed'): void }>()
 const templates = ref<any[]>([])
+const rankMode = ref(false); const returnToRank = ref(false)
 const items = ref<any[]>([])
 const tab = ref<'active'|'disabled'>('active')
 const editor = ref(false)
@@ -20,6 +23,8 @@ const typeOptions = [
 ]
 const rows = computed(() => templates.value.filter(t => Number(t.status) === (tab.value === 'active' ? 1 : 0)))
 const ticketOptions = computed(() => items.value.filter(i => ['TICKET','DRINK_CARD','PRODUCT','PACKAGE'].includes(i.itemType)))
+const packageOptions = computed(() => items.value.filter(i => i.itemType === 'PACKAGE'))
+const drinkCardOptions = computed(() => items.value.filter(i => i.itemType === 'DRINK_CARD'))
 const currentType = computed(() => typeOptions.find(t => t.value === form.value.battleType) || typeOptions[0])
 const isLeague = computed(() => form.value.battleType === 'LEAGUE')
 const ranks = computed(() => {
@@ -43,6 +48,7 @@ async function load(){
     if (t.code!==0) throw new Error(t.message)
     templates.value = t.data || []
     if (c.code===0) items.value = c.data.items || []
+    try { const rs = await http.get<ApiResult<any>>('/v1/rank/system'); rankMode.value = rs.code===0 && rs.data?.store?.currentMode==='RANK' } catch { rankMode.value=false }
   } catch(e){ err.value=e instanceof Error?e.message:'加载失败' }
 }
 function blankConfig(){
@@ -65,6 +71,12 @@ function normalize(t:any){
   c.entryTicket.deductOrder = c.entryTicket.deductOrder || []
   c.rebuyOptions = c.rebuyOptions || []
   c.rewardsByRank = c.rewardsByRank || []
+  if (!c.rewardsByRank.length && Array.isArray(c.rankRewards)) {
+    const by:any = {}
+    for (const r of c.rankRewards) { const k=Number(r.rank)||1; by[k]=by[k]||{rank:k,score:0,packageAmount:0,packageItemId:null,drinkCardQuantity:0,items:[]}; by[k].items.push({itemId:r.itemId,count:r.qty||1,expireDays:r.expireDays||0}) }
+    c.rewardsByRank=Object.values(by)
+  }
+  if (!c.rewardRanks && Array.isArray(c.rankRewards) && c.rankRewards.length) c.rewardRanks=Math.max(...c.rankRewards.map((r:any)=>Number(r.rank)||1))
   c.chipConfig = c.chipConfig || { name:'标准筹码', initial:c.startingChips || 20000, rebuyTiers:[], rebuyTip:'' }
   c.rewardRanks = Number(c.rewardRanks || 0)
   return { ...c, enabled: Number(t.status)===1 }
@@ -74,8 +86,8 @@ function openNew(){
   form.value = { name:'', battleType:'LEAGUE', tableMode:'SINGLE', status:1, modelId:null, code:'', config:blankConfig() }
   editor.value=true
 }
-function openEdit(t:any){
-  editId.value=t.id; step.value='basic'
+function openEdit(t:any, startStep:'basic'|'admission'|'rewards'='basic'){
+  editId.value=t.id; step.value=startStep
   form.value = { name:t.name, battleType:String(t.battleType||'LEAGUE').toUpperCase(), tableMode:String(t.tableMode||'SINGLE').toUpperCase(), status:Number(t.status)||0, modelId:t.modelId, code:t.code, config:normalize(t) }
   editor.value=true
 }
@@ -90,10 +102,12 @@ function addRebuy(){ cfg.value.rebuyOptions.push({itemId:ticketOptions.value[0]?
 function removeRebuy(i:number){ cfg.value.rebuyOptions.splice(i,1) }
 function rankRow(rank:number){
   let r=cfg.value.rewardsByRank.find((x:any)=>Number(x.rank)===rank)
-  if(!r){ r={rank,score:0,packageAmount:0,items:[]}; cfg.value.rewardsByRank.push(r) }
+  if(!r){ r={rank,score:0,packageAmount:0,packageItemId:null,drinkCardQuantity:0,items:[]}; cfg.value.rewardsByRank.push(r) }
   return r
 }
-function addRankItem(r:any){ r.items.push({itemId:ticketOptions.value[0]?.id||0,count:1}) }
+function adjust(obj:any,key:string,delta:number,min=0){ obj[key]=Math.max(min,Number(obj[key]||0)+delta) }
+function addRankItem(r:any){ r.items=r.items||[]; r.items.push({itemId:ticketOptions.value[0]?.id||0,count:1,expireDays:0}) }
+function removeRank(rank:number){ cfg.value.rewardRanks=Math.max(0,(Number(cfg.value.rewardRanks)||0)-1); cfg.value.rewardsByRank=(cfg.value.rewardsByRank||[]).filter((x:any)=>Number(x.rank)!==rank) }
 function removeRankItem(r:any,i:number){ r.items.splice(i,1) }
 async function save(){
   if(!form.value.name.trim()){ err.value='请填写模板名称'; return }
@@ -106,7 +120,12 @@ async function save(){
   c.rebuyItemId = c.rebuyOptions?.[0]?.itemId || null
   c.rebuyQty = c.rebuyOptions?.[0]?.count || 1
   c.startingChips = c.chipConfig?.initial || 20000
-  c.rankRewards = (c.rewardsByRank||[]).flatMap((r:any)=>(r.items||[]).slice(0,1).map((it:any)=>({rank:r.rank,itemId:it.itemId,qty:it.count,expireDays:30})))
+  c.rankRewards = (c.rewardsByRank||[]).flatMap((r:any) => {
+    const rewards = (r.items||[]).map((it:any)=>({rank:r.rank,itemId:it.itemId,qty:it.count,expireDays:it.expireDays||0}))
+    if (r.packageItemId) rewards.push({rank:r.rank,itemId:r.packageItemId,qty:1,expireDays:0})
+    if (Number(r.drinkCardQuantity)>0 && drinkCardOptions.value[0]) rewards.push({rank:r.rank,itemId:drinkCardOptions.value[0].id,qty:Number(r.drinkCardQuantity),expireDays:0})
+    return rewards
+  })
   const body:any = { name:form.value.name.trim(), code:form.value.code||null, modelId:form.value.modelId||null,
     battleType:form.value.battleType, tableMode:form.value.tableMode, status:form.value.status, config:c }
   saving.value=true; err.value=''
@@ -123,7 +142,15 @@ async function toggle(t:any){
 async function initDefaults(){
   try { const r=await http.post<ApiResult<any>>('/v1/battle-templates/initialize-defaults'); if(r.code!==0) throw new Error(r.message); msg.value='默认模板已补齐'; await load() } catch(e){ err.value=e instanceof Error?e.message:'初始化失败' }
 }
-onMounted(load)
+function openRequest(){
+  if(!props.request?.id) return
+  const t=templates.value.find((x:any)=>Number(x.id)===Number(props.request.id))
+  if(t){ returnToRank.value=props.request.from==='rank'; openEdit(t,props.request.tab==='rewards'?'rewards':'basic'); emit('consumed') }
+}
+function back(){ if(returnToRank.value){ window.dispatchEvent(new CustomEvent('somtop:open-rank-system')) } else { editor.value=false } }
+function goRankSystem(){ window.dispatchEvent(new CustomEvent('somtop:open-rank-system')) }
+watch(()=>props.request,()=>{ if(editor.value) return; openRequest() },{deep:true})
+onMounted(async()=>{ await load(); openRequest() })
 </script>
 
 <template>
@@ -138,7 +165,7 @@ onMounted(load)
     </div>
 
     <div v-if="editor" class="editor-bg"><div class="editor">
-      <div class="editor-head"><div><button class="st-btn ghost sm" @click="editor=false">← 返回</button><h2>{{ editId?'编辑比赛模板':'新建比赛模板' }}</h2><span class="st-tiny">{{ editId?form.name:'创建新的建赛、Rebuy 和结算模板' }}</span></div><button class="st-btn primary" :disabled="saving" @click="save">{{ saving?'保存中…':'保存模板' }}</button></div>
+      <div class="editor-head"><div><button class="st-btn ghost sm" @click="back">← 返回</button><h2>{{ editId?'编辑比赛模板':'新建比赛模板' }}</h2><span class="st-tiny">{{ editId?form.name:'创建新的建赛、Rebuy 和结算模板' }}</span></div><button class="st-btn primary" :disabled="saving" @click="save">{{ saving?'保存中…':'保存模板' }}</button></div>
       <div class="editor-tabs"><button :class="{on:step==='basic'}" @click="step='basic'">基本信息</button><button :class="{on:step==='admission'}" @click="step='admission'">入场与复活</button><button :class="{on:step==='rewards'}" @click="step='rewards'">名次奖励</button></div>
       <div v-if="step==='basic'" class="editor-body">
         <div class="form-grid"><div class="form-row"><label>模板状态</label><div class="st-inline"><button class="switch" :class="{on:form.status===1}" @click="form.status=form.status===1?0:1"><i></i></button><span class="st-tiny">{{ form.status===1?'已启用':'已关闭' }}</span></div></div><div class="form-row"><label>模板编号</label><input class="st-input readonly" :value="form.modelId || '保存后自动生成'" readonly /></div></div>
@@ -159,12 +186,14 @@ onMounted(load)
         <div class="form-row"><label>Rebuy 提示</label><input v-model="cfg.chipConfig.rebuyTip" class="st-input"/></div>
       </div>
       <div v-if="step==='rewards'" class="editor-body">
-        <div class="hint">奖励名次在基本信息中设置；套餐、酒卡和其他道具按名次配置。名次段位分可在段位系统配置。</div>
+        <div v-if="rankMode" class="rank-banner"><div>当前为段位模式，排位积分配置将不起作用。名次对应的段位积分请前往段位系统进行配置；名次套餐、酒卡及其他道具奖励仍然生效。</div><button class="st-btn ghost sm" @click="goRankSystem">前往段位积分配置 →</button></div>
+        <div class="reward-intro">奖励名次在基本信息中统一设置。套餐奖励、酒卡和其他道具均按每个名次单独配置。</div>
         <div v-for="rank in ranks" :key="rank" class="rank-card">
-          <div class="rank-head"><b>第 {{ rank }} 名</b><span class="st-tiny">奖励项</span></div>
-          <div class="form-grid"><div class="form-row"><label>段位分</label><input v-model.number="rankRow(rank).score" type="number" min="0" class="st-input"/></div><div class="form-row"><label>套餐奖励金额（可选）</label><input v-model.number="rankRow(rank).packageAmount" type="number" min="0" class="st-input"/></div></div>
-          <div v-for="(it,i) in rankRow(rank).items" :key="i" class="row-line"><select v-model.number="it.itemId" class="st-select"><option v-for="x in itemOptions()" :key="x.id" :value="x.id">{{ x.name }}</option></select><input v-model.number="it.count" type="number" min="1" class="st-input tiny"/><button class="st-btn link danger-text" @click="removeRankItem(rankRow(rank),i)">删除</button></div>
-          <button class="st-btn ghost sm" @click="addRankItem(rankRow(rank))">+ 增加奖励项</button>
+          <div class="rank-head"><b>第 {{ rank }} 名</b><button class="st-btn link danger-text" @click="removeRank(rank)">删除</button></div>
+          <div class="reward-grid"><div class="form-row"><label>排位积分</label><div class="stepper"><button type="button" @click="adjust(rankRow(rank),'score',-1)">−</button><input v-model.number="rankRow(rank).score" type="number" min="0"/><button type="button" @click="adjust(rankRow(rank),'score',1)">+</button></div></div><div class="form-row"><label>套餐奖励</label><select v-model.number="rankRow(rank).packageItemId" class="st-select"><option :value="null">不发放套餐奖励</option><option v-for="p in packageOptions" :key="p.id" :value="p.id">{{ p.name }}</option></select></div><div class="form-row"><label>酒卡(张)</label><div class="stepper"><button type="button" @click="adjust(rankRow(rank),'drinkCardQuantity',-1)">−</button><input v-model.number="rankRow(rank).drinkCardQuantity" type="number" min="0" step="0.5"/><button type="button" @click="adjust(rankRow(rank),'drinkCardQuantity',1)">+</button></div></div></div>
+          <div class="other-head"><b>其他道具</b><button class="st-btn link" @click="addRankItem(rankRow(rank))">+ 添加道具</button></div>
+          <div v-for="(it,i) in rankRow(rank).items" :key="i" class="reward-item-row"><div class="form-row"><label>道具</label><select v-model.number="it.itemId" class="st-select"><option v-for="x in itemOptions()" :key="x.id" :value="x.id">{{ x.name }}（#{{ x.id }}）</option></select></div><div class="form-row tiny-field"><label>数量</label><div class="stepper"><button type="button" @click="adjust(it,'count',-1,1)">−</button><input v-model.number="it.count" type="number" min="1"/><button type="button" @click="adjust(it,'count',1,1)">+</button></div></div><button type="button" class="unlimited" :class="{on:!it.expireDays}" @click="it.expireDays = it.expireDays ? 0 : 30"><i></i> 无限期</button><button class="st-btn link danger-text" @click="removeRankItem(rankRow(rank),i)">删除</button></div>
+          <div v-if="!rankRow(rank).items?.length" class="st-tiny">暂无其他道具</div>
         </div>
         <div v-if="!ranks.length" class="st-empty">未配置奖励名次，请先在基本信息填写奖励名次。</div>
       </div>
@@ -173,5 +202,5 @@ onMounted(load)
 </template>
 
 <style scoped>
-.tabs{display:flex;gap:4px;border-bottom:1px solid var(--st-border);margin-bottom:12px}.tabs button{border:0;background:transparent;color:var(--st-muted);padding:8px 14px;border-bottom:2px solid transparent;font-size:12px}.tabs button.on{color:var(--st-text);border-bottom-color:var(--st-accent)}.tabs b{font-size:10px;margin-left:4px;color:var(--st-muted-2)}.danger-text{color:#f08a8f!important}.st-mono{font-family:var(--st-font-mono,monospace)}.editor-bg{position:fixed;inset:0;background:#000;z-index:70;overflow:auto}.editor{max-width:1080px;margin:0 auto;padding:18px 20px 50px}.editor-head{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:1px solid var(--st-border);padding-bottom:12px;margin-bottom:12px;gap:12px}.editor-head h2{font-size:20px;margin:8px 0 3px}.editor-tabs{display:flex;gap:4px;border-bottom:1px solid var(--st-border);margin-bottom:14px}.editor-tabs button{border:0;background:transparent;color:var(--st-muted);padding:8px 14px;border-bottom:2px solid transparent;font-size:12px}.editor-tabs button.on{color:var(--st-text);border-bottom-color:var(--st-accent)}.editor-body{max-width:900px}.form-row{margin-bottom:10px}.form-row label{display:block;font-size:10px;color:var(--st-muted);margin-bottom:4px}.form-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.st-input.readonly{color:var(--st-muted);background:#0a0a0a}.row-line{display:flex;gap:6px;align-items:center;margin-bottom:6px}.row-line .st-input{flex:1}.row-line .st-select{flex:1.4}.row-line .tiny{width:80px;flex:none}.idx{width:16px;color:var(--st-muted-2);font-size:10px}.section-title{font-size:11px;color:var(--st-gold,#c9aa6e);margin:14px 0 8px;border-left:2px solid var(--st-gold,#c9aa6e);padding-left:7px}.hint{font-size:10px;color:var(--st-muted);background:#0d0d0d;border:1px dashed var(--st-border);padding:8px;border-radius:5px;margin-top:12px;line-height:1.7}.rank-card{border:1px solid var(--st-border);border-radius:7px;padding:10px;margin-bottom:8px;background:#0d0d0d}.rank-head{display:flex;justify-content:space-between;margin-bottom:7px}.switch{width:34px;height:18px;border-radius:99px;background:#2a2521;border:1px solid #3a332c;position:relative;padding:0}.switch i{position:absolute;left:2px;top:2px;width:12px;height:12px;border-radius:50%;background:#897f73}.switch.on{background:#b52a32;border-color:#b52a32}.switch.on i{left:18px;background:#fff}@media(max-width:800px){.form-grid{grid-template-columns:1fr}.editor{padding:12px}.row-line{flex-wrap:wrap}}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--st-border);margin-bottom:12px}.tabs button{border:0;background:transparent;color:var(--st-muted);padding:8px 14px;border-bottom:2px solid transparent;font-size:12px}.tabs button.on{color:var(--st-text);border-bottom-color:var(--st-accent)}.tabs b{font-size:10px;margin-left:4px;color:var(--st-muted-2)}.danger-text{color:#f08a8f!important}.st-mono{font-family:var(--st-font-mono,monospace)}.editor-bg{position:fixed;inset:0;background:#000;z-index:70;overflow:auto}.editor{max-width:1080px;margin:0 auto;padding:18px 20px 50px}.editor-head{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:1px solid var(--st-border);padding-bottom:12px;margin-bottom:12px;gap:12px}.editor-head h2{font-size:20px;margin:8px 0 3px}.editor-tabs{display:flex;gap:4px;border-bottom:1px solid var(--st-border);margin-bottom:14px}.editor-tabs button{border:0;background:transparent;color:var(--st-muted);padding:8px 14px;border-bottom:2px solid transparent;font-size:12px}.editor-tabs button.on{color:var(--st-text);border-bottom-color:var(--st-accent)}.editor-body{max-width:900px}.form-row{margin-bottom:10px}.form-row label{display:block;font-size:10px;color:var(--st-muted);margin-bottom:4px}.form-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.st-input.readonly{color:var(--st-muted);background:#0a0a0a}.row-line{display:flex;gap:6px;align-items:center;margin-bottom:6px}.row-line .st-input{flex:1}.row-line .st-select{flex:1.4}.row-line .tiny{width:80px;flex:none}.idx{width:16px;color:var(--st-muted-2);font-size:10px}.section-title{font-size:11px;color:var(--st-gold,#c9aa6e);margin:14px 0 8px;border-left:2px solid var(--st-gold,#c9aa6e);padding-left:7px}.hint{font-size:10px;color:var(--st-muted);background:#0d0d0d;border:1px dashed var(--st-border);padding:8px;border-radius:5px;margin-top:12px;line-height:1.7}.rank-card{border:1px solid var(--st-border);border-radius:7px;padding:10px;margin-bottom:8px;background:#0d0d0d}.rank-head{display:flex;justify-content:space-between;margin-bottom:7px}.switch{width:34px;height:18px;border-radius:99px;background:#2a2521;border:1px solid #3a332c;position:relative;padding:0}.switch i{position:absolute;left:2px;top:2px;width:12px;height:12px;border-radius:50%;background:#897f73}.switch.on{background:#b52a32;border-color:#b52a32}.switch.on i{left:18px;background:#fff}.rank-banner{display:flex;justify-content:space-between;gap:14px;align-items:center;background:#1d0f10;border:1px solid #5b2025;color:#e8a2a2;border-radius:5px;padding:10px;font-size:11px;line-height:1.7;margin-bottom:10px}.reward-intro{font-size:11px;color:#b08a8a;margin-bottom:10px}.rank-card{border:1px solid var(--st-border);border-radius:6px;padding:10px;margin-bottom:8px;background:#0d0d0d}.rank-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}.reward-grid{display:grid;grid-template-columns:1fr 1.5fr 1fr;gap:10px}.other-head{display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--st-border);margin-top:6px;padding-top:8px;font-size:11px}.reward-item-row{display:grid;grid-template-columns:2fr .6fr .7fr auto;gap:8px;align-items:end;margin-top:6px}.reward-item-row .form-row{margin-bottom:0}.tiny-field{width:80px}.unlimited{font-size:10px;color:var(--st-muted);display:flex;align-items:center;gap:5px;padding:5px 7px;border:1px solid var(--st-border);background:#0b0b0b;border-radius:4px;cursor:pointer}.unlimited i{width:14px;height:14px;border-radius:50%;background:#635a50;display:block}.unlimited.on{color:#f1cf78;border-color:#7d6535}.unlimited.on i{background:#e6b96d}.stepper{display:flex;align-items:center}.stepper button{width:30px;height:34px;border:1px solid var(--st-border);background:#0b0b0b;color:var(--st-muted);cursor:pointer}.stepper input{width:70px;height:34px;border:1px solid var(--st-border);border-left:0;border-right:0;background:#0b0b0b;color:var(--st-text);text-align:center;font-size:13px}.danger-text{color:#f08a8f!important}@media(max-width:800px){.reward-grid{grid-template-columns:1fr}.reward-item-row{grid-template-columns:1fr}.rank-banner{flex-direction:column;align-items:flex-start}}@media(max-width:800px){.form-grid{grid-template-columns:1fr}.editor{padding:12px}.row-line{flex-wrap:wrap}}
 </style>
