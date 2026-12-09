@@ -1,0 +1,19 @@
+package com.somtop.modules.battle.domain;
+
+import java.time.LocalDateTime;
+
+public class BattlePlayerView {
+    public Long id;
+    public Long playerId;
+    public String sid;
+    public String name;
+    public String phone;
+    public Long tableId;
+    public Integer seatNo;
+    public Integer status;
+    public Integer rebuyCount;
+    public Integer rankNo;
+    public Integer score;
+    public String ticketStatus;
+    public LocalDateTime joinedAt;
+}

@@ -1,0 +1,43 @@
+package com.somtop.modules.battle.api.dto;
+
+import com.fasterxml.jackson.annotation.JsonFormat;
+import com.fasterxml.jackson.databind.JsonNode;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotEmpty;
+import jakarta.validation.constraints.NotNull;
+
+import java.time.LocalDateTime;
+import java.util.List;
+
+public final class BattleDtos {
+    private BattleDtos() {}
+
+    public record TemplateRequest(@NotBlank String name, @NotBlank String code, @NotBlank String battleType,
+                                  @NotBlank String tableMode, JsonNode config) {}
+    public record TemplateVO(Long id, String name, String code, String battleType, String tableMode,
+                             Integer status, Integer version, JsonNode config) {}
+    public record RoomRequest(@NotBlank String name, Integer seatCount, Integer status) {}
+    public record RoomVO(Long id, String name, Integer seatCount, Integer status) {}
+    public record BoothRequest(@NotBlank String name, Integer sort, Integer status) {}
+    public record BoothVO(Long id, String name, Integer sort, Integer status) {}
+
+    public record CreateBattleRequest(@NotNull Long templateId, @NotEmpty List<Long> roomIds,
+                                      @NotBlank String name, @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss") LocalDateTime openTime,
+                                      @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss") LocalDateTime startTime,
+                                      String remark) {}
+    public record BattleVO(Long id, String name, Integer status, String templateName, String roomName,
+                           LocalDateTime openTime, LocalDateTime startTime, Integer playerCount, Integer tableCount) {}
+    public record BattleTableVO(Long id, Long roomId, String tableName, Integer seatCount) {}
+    public record PlayerVO(Long id, Long playerId, String sid, String name, String phone,
+                           Long tableId, Integer seatNo, Integer status, Integer rebuyCount,
+                           Integer rankNo, Integer score, String ticketStatus) {}
+    public record BattleDetailVO(BattleVO battle, List<BattleTableVO> tables, List<PlayerVO> players,
+                                 JsonNode config, List<Long> roomIds) {}
+    public record JoinRequest(@NotBlank String sid, Long tableId, Integer seatNo) {}
+    public record SeatRequest(@NotNull Long tableId, @NotNull Integer seatNo) {}
+    public record RebuyRequest(@NotBlank String sid, String payMethod) {}
+    public record RankInput(@NotBlank String sid, @NotNull Integer rank, Integer score) {}
+    public record SettlementRequest(@NotEmpty List<RankInput> players) {}
+    public record VoidRequest(@NotBlank String reason, Boolean confirm) {}
+    public record WorkLogVO(Long id, Long battleId, Long dealerId, Integer minutes, Integer status) {}
+}

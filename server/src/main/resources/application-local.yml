@@ -1,0 +1,16 @@
+somtop:
+  demo:
+    username: admin
+    password: admin123
+    platform-username: platform
+    platform-password: platform123
+  mfa:
+    local-bypass: true
+    local-code: "123456"
+  sms:
+    fixed-code: "123456"
+    expose-code: true
+  security:
+    cookie-secure: false
+  jwt:
+    secret: local-dev-secret-change-me-32-bytes-minimum

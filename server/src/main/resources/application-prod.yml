@@ -1,0 +1,17 @@
+spring:
+  flyway:
+    clean-disabled: true
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus
+  endpoint:
+    health:
+      show-details: never
+
+logging:
+  level:
+    root: INFO
+    com.somtop: INFO

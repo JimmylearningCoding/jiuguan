@@ -1,0 +1,10 @@
+{
+  "name": "SOMTOP 上头酒馆",
+  "short_name": "上头酒馆",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b0b0c",
+  "theme_color": "#b52a32",
+  "orientation": "portrait",
+  "icons": []
+}

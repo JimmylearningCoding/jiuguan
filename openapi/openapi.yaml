@@ -1,0 +1,137 @@
+openapi: 3.0.3
+info:
+  title: SOMTOP Replica API
+  version: 1.0.0
+  description: |
+    SOMTOP 复刻系统 API 契约（摘要版）。
+    门店 API 前缀 /api/v1；平台 API 前缀 /api/platform/v1。
+    金额单位：分；酒卡单位：Units（1000=1 张）。
+servers:
+  - url: https://manager.example.com/api
+    description: 门店 API（管理后台/荷官/顾客共用）
+  - url: https://platform.example.com/api
+    description: 平台运营 API
+security:
+  - bearerAuth: []
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    ApiResult:
+      type: object
+      properties:
+        code: { type: integer, example: 0 }
+        message: { type: string, example: ok }
+        data: { nullable: true }
+        requestId: { type: string }
+    LoginRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username: { type: string }
+        password: { type: string, format: password }
+    BattleCreateRequest:
+      type: object
+      required: [templateId, roomIds, name]
+      properties:
+        templateId: { type: integer, format: int64 }
+        roomIds:
+          type: array
+          items: { type: integer, format: int64 }
+        name: { type: string }
+        freeJoin: { type: boolean, default: false }
+        openTime: { type: string, format: date-time }
+        startTime: { type: string, format: date-time }
+        remark: { type: string }
+        idempotencyKey: { type: string }
+paths:
+  /v1/auth/login:
+    post:
+      summary: 员工登录
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LoginRequest' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiResult' }
+  /v1/auth/me:
+    get:
+      summary: 当前用户/租户/门店/权限
+      responses:
+        '200': { description: OK }
+  /v1/battles:
+    get:
+      summary: 比赛列表
+      parameters:
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: pageSize, in: query, schema: { type: integer, default: 20 } }
+        - { name: status, in: query, schema: { type: integer } }
+      responses:
+        '200': { description: OK }
+    post:
+      summary: 建赛
+      parameters:
+        - { name: Idempotency-Key, in: header, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BattleCreateRequest' }
+      responses:
+        '200': { description: OK }
+  /v1/battles/{id}/rebuy:
+    post:
+      summary: Rebuy
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+        - { name: Idempotency-Key, in: header, required: true, schema: { type: string } }
+      responses:
+        '200': { description: OK }
+  /v1/battles/{id}/settlement:
+    post:
+      summary: 结算
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+        - { name: Idempotency-Key, in: header, required: true, schema: { type: string } }
+      responses:
+        '200': { description: OK }
+  /v1/orders:
+    post:
+      summary: 现场点单/线下收款
+      parameters:
+        - { name: Idempotency-Key, in: header, required: true, schema: { type: string } }
+      responses:
+        '200': { description: OK }
+  /v1/payments/{id}/refund:
+    post:
+      summary: 退款登记（荷官直接操作）
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+        - { name: Idempotency-Key, in: header, required: true, schema: { type: string } }
+      responses:
+        '200': { description: OK }
+  /platform/v1/stores/{id}/impersonate:
+    post:
+      summary: 超级管理员进入门店后台（写审计）
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+      responses:
+        '200': { description: OK }
+  /platform/v1/onboarding/commit:
+    post:
+      summary: 开店向导提交
+      security:
+        - bearerAuth: []
+      responses:
+        '200': { description: OK }

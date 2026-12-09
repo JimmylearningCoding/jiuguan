@@ -1,0 +1,32 @@
+# Java
+server/target/
+*.class
+*.log
+hs_err_pid*
+
+# Node
+web/node_modules/
+web/apps/*/dist/
+web/packages/*/dist/
+web/.vite/
+npm-debug.log*
+
+# Env / secrets
+.env
+deploy/.env
+deploy/nginx/certs/
+deploy/backup/
+mysql/data/
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+
+# Runtime artifacts
+.run/
+server/uploads/
+web/apps/*/tsconfig.tsbuildinfo
+web/packages/*/tsconfig.tsbuildinfo
+web/apps/*/node_modules/
+web/apps/*/node_modules/.vite/

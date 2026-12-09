@@ -1,0 +1,20 @@
+package com.somtop.modules.order.domain;
+
+import java.time.LocalDateTime;
+
+public class OrderView {
+    public Long id;
+    public Long playerId;
+    public String sid;
+    public String playerName;
+    public Integer status;
+    public Long totalCent;
+    public Long paidCent;
+    public Long refundedCent;
+    public String deliveryType;
+    public String deliveryPosition;
+    public String remark;
+    public Integer itemCount;
+    public LocalDateTime createdAt;
+    public LocalDateTime completedAt;
+}

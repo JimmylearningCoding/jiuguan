@@ -1,0 +1,77 @@
+package com.somtop.modules.order.api;
+
+import com.somtop.common.api.ApiResult;
+import com.somtop.modules.order.api.dto.OrderDtos.*;
+import com.somtop.modules.order.application.OrderService;
+import jakarta.validation.Valid;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.Map;
+
+@RestController
+@RequestMapping("/api/v1")
+public class OrderController {
+    private final OrderService orderService;
+    public OrderController(OrderService orderService) { this.orderService = orderService; }
+
+    @GetMapping("/orders")
+    @PreAuthorize("@perm.has('order:view')")
+    public ApiResult<PageResponse> list(@RequestParam(required = false) Integer status,
+                                        @RequestParam(required = false) String keyword,
+                                        @RequestParam(defaultValue = "1") int page,
+                                        @RequestParam(defaultValue = "20") int pageSize) {
+        return ApiResult.ok(orderService.page(status, keyword, page, pageSize));
+    }
+
+    @PostMapping("/orders")
+    @PreAuthorize("@perm.has('order:create')")
+    public ApiResult<OrderDetailVO> create(@Valid @RequestBody CreateOrderRequest request,
+                                           @RequestHeader(value = "Idempotency-Key", required = false) String idemKey) {
+        return ApiResult.ok(orderService.createForStaff(request, idemKey));
+    }
+
+    @GetMapping("/orders/{id}")
+    @PreAuthorize("@perm.has('order:view')")
+    public ApiResult<OrderDetailVO> detail(@PathVariable Long id) { return ApiResult.ok(orderService.detail(id)); }
+
+    @PostMapping("/orders/{id}/pay")
+    @PreAuthorize("@perm.has('payment:create')")
+    public ApiResult<OrderDetailVO> pay(@PathVariable Long id, @Valid @RequestBody PayRequest request,
+                                        @RequestHeader(value = "Idempotency-Key", required = false) String idemKey) {
+        return ApiResult.ok(orderService.pay(id, request, idemKey));
+    }
+
+    @PostMapping("/orders/{id}/deliver")
+    @PreAuthorize("@perm.has('order:deliver')")
+    public ApiResult<OrderDetailVO> deliver(@PathVariable Long id) { return ApiResult.ok(orderService.deliver(id)); }
+
+    @PostMapping("/orders/{id}/cancel")
+    @PreAuthorize("@perm.has('order:cancel')")
+    public ApiResult<OrderDetailVO> cancel(@PathVariable Long id, @RequestBody(required = false) CancelRequest request,
+                                           @RequestHeader(value = "Idempotency-Key", required = false) String idemKey) {
+        return ApiResult.ok(orderService.cancel(id, request == null ? null : request.reason(), idemKey));
+    }
+
+    @PostMapping("/orders/{id}/refund")
+    @PreAuthorize("@perm.has('payment:refund')")
+    public ApiResult<OrderDetailVO> refund(@PathVariable Long id, @Valid @RequestBody RefundRequest request,
+                                           @RequestHeader(value = "Idempotency-Key", required = false) String idemKey) {
+        return ApiResult.ok(orderService.refund(id, request, idemKey));
+    }
+
+    @GetMapping("/payments/ledger")
+    @PreAuthorize("@perm.has('payment:view')")
+    public ApiResult<LedgerResponse> ledger(@RequestParam(required = false) String method,
+                                            @RequestParam(required = false) String date,
+                                            @RequestParam(defaultValue = "1") int page,
+                                            @RequestParam(defaultValue = "20") int pageSize) {
+        return ApiResult.ok(orderService.ledger(method, date, page, pageSize));
+    }
+
+    @GetMapping("/payments/summary")
+    @PreAuthorize("@perm.has('payment:view')")
+    public ApiResult<Map<String, Object>> summary(@RequestParam(required = false) String date) {
+        return ApiResult.ok(orderService.summary(date));
+    }
+}

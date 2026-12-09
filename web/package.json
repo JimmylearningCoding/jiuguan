@@ -1,0 +1,20 @@
+{
+  "name": "somtop-web",
+  "private": true,
+  "version": "0.1.0",
+  "workspaces": ["apps/*", "packages/*"],
+  "scripts": {
+    "dev:admin": "npm run dev -w @somtop/admin",
+    "dev:platform": "npm run dev -w @somtop/platform",
+    "dev:dealer": "npm run dev -w @somtop/dealer",
+    "dev:customer": "npm run dev -w @somtop/customer",
+    "build:admin": "npm run build -w @somtop/admin",
+    "build:platform": "npm run build -w @somtop/platform",
+    "build:dealer": "npm run build -w @somtop/dealer",
+    "build:customer": "npm run build -w @somtop/customer",
+    "typecheck": "npm run typecheck --workspaces --if-present"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.3"
+  }
+}

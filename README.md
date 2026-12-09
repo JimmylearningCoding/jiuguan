@@ -1,0 +1,419 @@
+# SOMTOP「上头酒馆」复刻工程
+
+Java 17 + Spring Boot 3.3 + Vue 3 的 SOMTOP 四端复刻系统：管理后台、平台运营、荷官 H5、顾客 H5。  
+本 README 面向**第一次拿到代码、需要在本地部署运行**的同学。
+
+- 代码仓库：<https://github.com/JimmylearningCoding/jiuguan>
+- 设计规范：`design-spec/index.html`（随项目资料包提供，不在本仓库内）
+- 生产上线方案：[docs/M10_PLAN.md](docs/M10_PLAN.md)（未实施）
+- 四端 UI 重构记录：[docs/UI_REDESIGN.md](docs/UI_REDESIGN.md)
+
+> 当前是本地开发/演示环境，**不要直接暴露公网**。演示账号、本地 MFA 绕过、短信 debugCode 都必须在生产关闭。
+
+## 一、技术栈
+
+| 层 | 技术 |
+| --- | --- |
+| 后端 | Java 17、Spring Boot 3.3.5、Spring Security 6、MyBatis-Plus、Flyway |
+| 数据库 | MySQL 8.0 |
+| 缓存 | Redis 7 |
+| 前端 | Vue 3、Vite、TypeScript、Element Plus / Vant（H5 部分自绘） |
+| 部署 | 单机 Docker Compose + Nginx（生产模式）；本地开发用 Docker + Vite |
+
+## 二、环境要求
+
+请先确认本机有：
+
+```bash
+java -version      # 17
+mvn -v             # 3.9+
+node -v            # 20+（建议 20/22 LTS）
+npm -v             # 10+
+docker -v          # Docker Desktop / Colima
+docker compose version
+python3 --version  # 可选，运行 smoke 脚本
+```
+
+macOS 安装建议：
+
+```bash
+brew install --cask temurin@17
+brew install maven node docker
+# 或使用 Docker Desktop / OrbStack / Colima
+```
+
+Windows 建议使用 WSL2 + Ubuntu，按上面的 Linux 依赖安装；不要直接依赖 Windows 原生路径。
+
+## 三、快速启动（推荐）
+
+### 1. 克隆代码
+
+```bash
+git clone https://github.com/JimmylearningCoding/jiuguan.git
+cd jiuguan
+```
+
+### 2. 一键本地启动
+
+```bash
+chmod +x scripts/dev-up.sh scripts/dev-down.sh
+./scripts/dev-up.sh
+```
+
+脚本会自动：
+
+1. 启动 MySQL 8（本机 `3307`）和 Redis 7（本机 `6380`）；
+2. 如果后端 jar 不存在则执行 `mvn -DskipTests package`；
+3. 启动后端 `8080`，等待 `/actuator/health`；
+4. 安装前端依赖（如无 `node_modules`）并启动四端：
+   - 管理后台 `5273`
+   - 平台运营 `5274`
+   - 荷官 H5 `5275`
+   - 顾客 H5 `5276`。
+
+首次启动需要下载 Maven/npm 依赖，时间会久一点。
+
+### 3. 打开四端
+
+| 端 | 地址 |
+| --- | --- |
+| 管理后台 | <http://localhost:5273/> |
+| 平台运营 | <http://localhost:5274/> |
+| 荷官 H5 | <http://localhost:5275/> |
+| 顾客 H5 | <http://localhost:5276/> |
+| 后端健康检查 | <http://localhost:8080/actuator/health> |
+
+### 4. 停止
+
+```bash
+./scripts/dev-down.sh
+```
+
+数据仍在 Docker 容器/volume 里；再次 `./scripts/dev-up.sh` 会复用。
+
+## 四、演示账号（仅本地）
+
+### 管理后台
+
+```text
+地址：http://localhost:5273/
+租户码：somtop
+
+超级管理员（本人）：hzmm / 34341234
+老板：admin / admin123
+店长：manager / manager123
+```
+
+管理后台右上角「切换账号」会退出并预填 `hzmm`，输入密码即可切换。
+
+### 平台运营
+
+```text
+地址：http://localhost:5274/
+账号：platform / platform123
+MFA：123456
+
+或：hzmm / 34341234 / MFA 123456
+```
+
+### 荷官 H5
+
+```text
+地址：http://localhost:5275/
+租户码：somtop
+账号：dealer
+密码：dealer123
+```
+
+### 顾客 H5
+
+```text
+地址：http://localhost:5276/
+门店 ID：11
+手机号：13800000000
+验证码：点击「获取」，本地页面显示 123456
+```
+
+### 账号权限说明
+
+- `hzmm`：门店 `SUPER_ADMIN`，权限 `*:*:*`；同时是平台 `SUPER_ADMIN`。
+- `admin`：门店 `OWNER`。
+- `manager`：门店 `MANAGER`。
+- `dealer`：门店 `DEALER`，现场比赛/订单操作。
+- `platform`：平台 `SUPER_ADMIN`。
+
+生产必须修改所有演示密码，关闭 `local` MFA bypass 与短信回显。
+
+## 五、手工启动（不用脚本）
+
+### 1. MySQL / Redis
+
+```bash
+docker run -d --name somtop-mysql-local \
+  -e MYSQL_ROOT_PASSWORD=test \
+  -e MYSQL_DATABASE=somtop \
+  -e TZ=Asia/Shanghai \
+  -p 3307:3306 mysql:8.0
+
+docker run -d --name somtop-redis-local \
+  -p 6380:6379 redis:7
+```
+
+等待 MySQL ready：
+
+```bash
+docker exec somtop-mysql-local mysqladmin ping -uroot -ptest
+```
+
+### 2. 后端
+
+```bash
+cd server
+export JAVA_HOME=$(/usr/libexec/java_home -v 17 2>/dev/null || echo "$JAVA_HOME")
+mvn -DskipTests package
+
+SERVER_PORT=8080 SPRING_PROFILES_ACTIVE=local \
+  DB_HOST=127.0.0.1 DB_PORT=3307 DB_NAME=somtop DB_USER=root DB_PASSWORD=test \
+  REDIS_HOST=127.0.0.1 REDIS_PORT=6380 \
+  JWT_SECRET=local-dev-secret-change-me-32-bytes-minimum \
+  java -Duser.timezone=Asia/Shanghai -jar target/somtop-server-0.1.0-SNAPSHOT.jar
+```
+
+看到 `Started SomtopApplication`，再检查：
+
+```bash
+curl http://localhost:8080/actuator/health
+# {"status":"UP"}
+```
+
+Flyway 会自动执行 `V1`–`V13`，**不要手工建表**。
+
+### 3. 前端
+
+新开一个终端：
+
+```bash
+cd web
+npm ci
+npm run dev:admin     # 默认 5173
+npm run dev:platform  # 默认 5174
+npm run dev:dealer    # 默认 5175
+npm run dev:customer  # 默认 5176
+```
+
+或指定端口：
+
+```bash
+cd web/apps/admin && npx vite --host 0.0.0.0 --port 5273 --strictPort
+```
+
+四个前端的 `vite.config.ts` 已把 `/api` 代理到 `http://127.0.0.1:8080`。
+
+## 六、运行 smoke 测试
+
+后端启动后：
+
+```bash
+cd server
+for n in 1 2 3 4 5 6 7 8 9; do
+  BASE_URL=http://127.0.0.1:8080 python3 scripts/m${n}_smoke.py
+done
+BASE_URL=http://127.0.0.1:8080 python3 scripts/redesign_smoke.py
+BASE_URL=http://127.0.0.1:8080 python3 scripts/super_admin_smoke.py
+```
+
+预期：
+
+```text
+M1 46
+M2 29
+M3 36
+M4 32
+M5 26
+M6 13
+M7 20
+M8 22
+M9 14
+UI 配套 14
+超级管理员 10
+合计 262 PASS
+```
+
+> smoke 会写入演示数据；不要拿它跑生产库。
+
+## 七、构建前端
+
+```bash
+cd web
+npm ci
+npm run build:admin
+npm run build:platform
+npm run build:dealer
+npm run build:customer
+```
+
+产物：
+
+```text
+web/apps/admin/dist
+web/apps/platform/dist
+web/apps/dealer/dist
+web/apps/customer/dist
+```
+
+## 八、Docker + Nginx 生产式部署（先看注意事项）
+
+生产部署前必须准备：
+
+- 域名：`manager` / `dlr` / `huc` / `platform` 四个子域名；
+- HTTPS 证书：`deploy/nginx/certs/fullchain.pem`、`privkey.pem`；
+- 32 字节以上随机 `JWT_SECRET`；
+- MySQL/Redis 强密码；
+- 生产短信服务商、COS/OSS（当前本地适配器，生产待接）。
+
+### 1. 构建后端镜像
+
+```bash
+cd server
+mvn clean -DskipTests package
+docker build -t somtop/server:latest .
+```
+
+### 2. 构建前端并放入 Nginx 目录
+
+```bash
+cd ../web
+npm ci
+npm run build:admin
+npm run build:platform
+npm run build:dealer
+npm run build:customer
+
+mkdir -p ../deploy/dist/{manager,platform,dealer,customer}
+cp -R apps/admin/dist/*     ../deploy/dist/manager/
+cp -R apps/platform/dist/*  ../deploy/dist/platform/
+cp -R apps/dealer/dist/*    ../deploy/dist/dealer/
+cp -R apps/customer/dist/*  ../deploy/dist/customer/
+```
+
+### 3. 配置环境变量
+
+```bash
+cd ../deploy
+cp .env.example .env
+# 修改 .env 中所有 change-me 值
+```
+
+至少修改：
+
+```text
+JWT_SECRET
+MYSQL_ROOT_PASSWORD
+DB_PASSWORD
+REDIS_PASSWORD
+```
+
+### 4. 改 Nginx 域名/证书
+
+`deploy/nginx/conf.d/somtop.conf` 当前是 `*.example.com`，需要替换成真实域名，并把证书放到 `deploy/nginx/certs/`。
+
+### 5. 启动
+
+```bash
+cd deploy
+docker compose --env-file .env up -d
+docker compose --env-file .env ps
+docker compose --env-file .env logs -f app
+```
+
+访问 `https://manager.你的域名/`、`https://dlr.你的域名/`、`https://huc.你的域名/`、`https://platform.你的域名/`。
+
+> 没有域名/证书时，不要直接起这套 Nginx；用「快速启动」的 Vite 模式即可。
+
+## 九、目录结构
+
+```text
+jiuguan/
+├── server/                 # Spring Boot 后端
+│   ├── src/main/java/com/somtop/
+│   ├── src/main/resources/db/migration/  # Flyway V1–V13
+│   ├── scripts/            # smoke 脚本
+│   └── Dockerfile
+├── web/                    # npm workspaces
+│   ├── apps/admin
+│   ├── apps/platform
+│   ├── apps/dealer
+│   ├── apps/customer
+│   └── packages/api-client|ui|utils
+├── deploy/                 # docker-compose / nginx / .env.example
+├── docs/                   # 实施报告、UI 记录、M10 方案
+├── openapi/                # OpenAPI 摘要
+└── scripts/dev-up.sh
+    scripts/dev-down.sh
+```
+
+## 十、常见问题
+
+### 1. `Connection refused` / 后端启动失败
+
+```bash
+docker ps -a | grep somtop
+docker logs somtop-mysql-local
+docker logs somtop-redis-local
+```
+
+MySQL 首次初始化需要 20–60 秒，等 `mysqladmin ping` 成功再启动后端。
+
+### 2. 端口被占用
+
+```bash
+lsof -nP -iTCP:8080 -sTCP:LISTEN
+lsof -nP -iTCP:5273 -sTCP:LISTEN
+```
+
+换端口时，后端改 `SERVER_PORT`，前端用 `npx vite --port 52xx`，并确认 `vite.config.ts` 的代理仍是 `127.0.0.1:8080`。
+
+### 3. 登录 401 / 验证码错误
+
+- 管理后台租户码必须是 `somtop`；
+- 本地顾客验证码看页面上的 debugCode，或等 5 分钟重新获取；
+- 平台 MFA 本地固定 `123456`；
+- 密码区分大小写。
+
+### 4. 前端改了没生效
+
+- 强制刷新 `Cmd+Shift+R` / `Ctrl+Shift+R`；
+- 顾客/荷官 PWA 在开发模式不应注册 Service Worker；
+- 确认 Vite 进程已重启。
+
+### 5. Flyway 迁移失败
+
+不要手工改已经执行过的 V 文件；本地可重建（**会清空数据**）：
+
+```bash
+./scripts/dev-down.sh
+docker rm -f somtop-mysql-local somtop-redis-local
+./scripts/dev-up.sh
+```
+
+生产环境禁止用 `down -v` 清库。
+
+### 6. 图片上传 404
+
+图片默认保存在 `server/uploads`，通过 `/uploads/**` 访问。确认后端工作目录是 `server/`，并且 `somtop.upload.dir` 未被改到不存在的位置。
+
+## 十一、安全提醒
+
+- 本仓库的账号、密码、MFA、debugCode 都是**演示数据**。
+- 不要将 `.env`、真实密钥、生产数据库备份提交到 GitHub。
+- 上公网前必须关闭：本地 MFA bypass、短信 debugCode、演示账号。
+- 生产需补：COS/OSS、短信服务商、限流、权限缓存、备份恢复、监控告警、CI/CD。
+- 详细上线方案见 [docs/M10_PLAN.md](docs/M10_PLAN.md)。
+
+## 十二、相关文档
+
+- [本地部署与账号](docs/LOCAL_DEPLOY.md)
+- [四端 UI 重构记录](docs/UI_REDESIGN.md)
+- [M9 实施报告](docs/M9_IMPLEMENTATION.md)
+- [M10 生产上线方案](docs/M10_PLAN.md)
+- [TSD 评审](docs/TSD_REVIEW.md)

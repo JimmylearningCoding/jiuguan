@@ -1,0 +1,10 @@
+{
+  "name": "SOMTOP 荷官端",
+  "short_name": "SOMTOP Dealer",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b0b0c",
+  "theme_color": "#c9aa6e",
+  "orientation": "portrait",
+  "icons": []
+}

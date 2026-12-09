@@ -1,0 +1,37 @@
+package com.somtop.modules.identity.api.dto;
+
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+
+import java.util.List;
+import java.util.Map;
+
+public final class AuthDtos {
+    private AuthDtos() {}
+
+    public record StaffLoginRequest(String tenantCode, @NotBlank String username, @NotBlank String password, Long storeId, String terminal) {}
+    public record PlatformLoginRequest(@NotBlank String username, @NotBlank String password, String mfaCode) {}
+    public record RefreshRequest(String refreshToken) {}
+    public record StoreVO(Long id, String name, String address, Integer status) {}
+    public record LoginResponse(String accessToken, long expiresIn, Map<String, Object> user,
+                                Map<String, Object> tenant, List<StoreVO> stores,
+                                List<String> permissions, boolean agreementSigned) {}
+    public record MeResponse(Map<String, Object> user, Map<String, Object> tenant, List<StoreVO> stores,
+                             List<String> permissions, boolean agreementSigned, AgreementVO agreement) {}
+    public record AgreementVO(Long id, int version, String title, String content) {}
+    public record CreateStoreRequest(@NotBlank String name, String address, String logoUrl, String bannerUrl) {}
+    public record UpdateStoreRequest(String name, String address, String logoUrl, String bannerUrl) {}
+    public record CreateUserRequest(@NotBlank String username, @NotBlank String password,
+                                    String nickname, String phone, @NotNull Long roleId) {}
+    public record UpdateUserRequest(String nickname, String phone, Long roleId) {}
+    public record UserVO(Long id, String username, String nickname, String phone, Integer status,
+                         Long roleId, String roleKey, String displayName, String createdAt) {}
+    public record RoleVO(Long id, String roleKey, String roleName, String terminal, List<String> permissions) {}
+    public record AuditLogVO(Long id, String action, String targetType, Long targetId, Integer level,
+                             String result, String ip, String createdAt) {}
+    public record ImpersonateRequest(@NotBlank String reason) {}
+    public record ImpersonateResponse(String accessToken, long expiresIn, StoreVO store) {}
+    public record CustomerSmsRequest(@NotNull Long storeId, @NotBlank String phone) {}
+    public record CustomerLoginRequest(@NotNull Long storeId, @NotBlank String phone, @NotBlank String code) {}
+    public record CustomerVO(Long id, String phone, String nickname) {}
+}

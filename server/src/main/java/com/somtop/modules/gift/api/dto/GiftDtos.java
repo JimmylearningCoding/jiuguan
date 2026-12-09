@@ -1,0 +1,19 @@
+package com.somtop.modules.gift.api.dto;
+
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+
+import java.time.LocalDateTime;
+import java.util.List;
+
+public final class GiftDtos {
+    private GiftDtos() {}
+    public record GiftContentRequest(String rewardType, Long rewardItemId, Integer quantity, Integer expireDays) {}
+    public record GiftRequest(@NotBlank String name, String category, String description, String unit,
+                              Integer status, List<GiftContentRequest> contents) {}
+    public record IssueRequest(@NotBlank String playerSid, Long giftId,
+                               Integer expireDays, String remark) {}
+    public record RedeemRequest(@NotBlank String code) {}
+    public record VoucherVO(Long id, String code, Long giftId, String giftName, Integer status,
+                            LocalDateTime expireAt, String sourceBizId, String createdAt) {}
+}
