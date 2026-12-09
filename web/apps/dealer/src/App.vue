@@ -26,7 +26,16 @@ const statusFilter = ref<number | undefined>(2)
 
 const createOpen = ref(false)
 const step = ref(1)
-const form = ref({ templateId: 0, roomId: 0, name: '', openTime: '2026-12-09 19:00:00', startTime: '2026-12-09 20:00:00' })
+const pad2 = (n: number) => String(n).padStart(2, '0')
+function localDateTime(d: Date) { return `${d.getFullYear()}-${pad2(d.getMonth()+1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}` }
+function defaultTimes() {
+  const open = new Date(); open.setHours(19, 0, 0, 0)
+  if (open.getTime() <= Date.now()) open.setDate(open.getDate() + 1)
+  const start = new Date(open); start.setHours(open.getHours() + 1)
+  return { open: localDateTime(open), start: localDateTime(start) }
+}
+const initialTimes = defaultTimes()
+const form = ref({ templateId: 0, roomId: 0, name: '', openTime: initialTimes.open, startTime: initialTimes.start })
 
 const tabTitle = computed(() => ({ matches: selected.value ? '比赛详情' : '比赛管理', orders: '酒水订单', players: assets.value ? '玩家资产' : '玩家管理', gifts: '礼包核销', overview: '经营概况' }[tab.value]))
 const storeName = computed(() => profile.value?.stores?.[0]?.name || '听花酒馆（桥南店）')
@@ -155,17 +164,28 @@ async function voidBattle() {
   try { await apiPost(`/v1/battles/${selected.value.battle.id}/void`, { reason, confirm: true }, idem('void')); ok('已作废'); await reloadBattle() } catch (e) { fail(e) }
 }
 
-function openCreate() { step.value = 1; createOpen.value = true }
+function openCreate() {
+  if (!form.value.openTime) { const t = defaultTimes(); form.value.openTime = t.open; form.value.startTime = t.start }
+  step.value = 1; createOpen.value = true
+}
+function toApiDateTime(value: string) {
+  if (!value) return value
+  return value.replace('T', ' ') + (value.length === 16 ? ':00' : '')
+}
 function nextStep() {
   error.value = ''
   if (step.value === 1 && !form.value.templateId) { error.value = '请选择模板'; return }
   if (step.value === 2 && !form.value.roomId) { error.value = '请选择牌桌'; return }
   if (step.value === 3 && !form.value.name.trim()) { error.value = '请输入比赛名称'; return }
+  if (step.value === 4) {
+    if (!form.value.openTime || !form.value.startTime) { error.value = '请选择开放和开局时间'; return }
+    if (new Date(form.value.startTime).getTime() <= new Date(form.value.openTime).getTime()) { error.value = '开局时间必须晚于开放时间'; return }
+  }
   step.value = Math.min(5, step.value + 1)
 }
 async function submitCreate() {
   try {
-    const res = await apiPost<any>('/v1/battles', { templateId: form.value.templateId, roomIds: [form.value.roomId], name: form.value.name, openTime: form.value.openTime, startTime: form.value.startTime })
+    const res = await apiPost<any>('/v1/battles', { templateId: form.value.templateId, roomIds: [form.value.roomId], name: form.value.name, openTime: toApiDateTime(form.value.openTime), startTime: toApiDateTime(form.value.startTime) })
     createOpen.value = false; ok('比赛已创建'); selected.value = res; await loadMatches()
   } catch (e) { fail(e) }
 }
@@ -285,7 +305,7 @@ onMounted(async () => { if (token.value) await boot() })
 
     <div v-if="storeModal" class="modal-bg" @click.self="storeModal=false"><div class="modal"><div class="modal-head"><b>切换门店</b><button class="ghost" @click="storeModal=false">关闭</button></div><div class="batch" v-for="s in profile?.stores || []" :key="s.id"><span>{{ s.name }}<small>{{ s.address }}</small></span><b>{{ s.id }}</b></div><button class="primary" style="margin-top:12px" @click="doLogout">退出并重新登录</button></div></div>
 
-    <div v-if="createOpen" class="modal-bg" @click.self="createOpen=false"><div class="modal"><div class="modal-head"><b>创建比赛</b><span>步骤 {{ step }}/5</span></div><div class="steps"><i v-for="n in 5" :key="n" :class="{on:n<=step}"></i></div><div v-if="step===1"><p class="label">选择比赛类型</p><select v-model.number="form.templateId"><option v-for="t in templates" :key="t.id" :value="t.id">{{ t.name }}</option></select></div><div v-if="step===2"><p class="label">选用牌桌</p><select v-model.number="form.roomId"><option v-for="r in rooms" :key="r.id" :value="r.id">{{ r.name }} · {{ r.seatCount }} 座</option></select></div><div v-if="step===3"><p class="label">比赛名称</p><input v-model="form.name" placeholder="例如：听雨赛" /></div><div v-if="step===4"><p class="label">开放 / 开局时间</p><input v-model="form.openTime" /><input v-model="form.startTime" /></div><div v-if="step===5" class="confirm"><p>类型：{{ templates.find(t=>t.id===form.templateId)?.name }}</p><p>牌桌：{{ rooms.find(r=>r.id===form.roomId)?.name }}</p><p>名称：{{ form.name }}</p><p>时间：{{ form.openTime }} / {{ form.startTime }}</p></div><p v-if="error" class="error">{{ error }}</p><div class="modal-actions"><button v-if="step>1" @click="step--">上一步</button><button v-if="step<5" class="primary" @click="nextStep">下一步</button><button v-else class="primary" @click="submitCreate">提交</button></div></div></div>
+    <div v-if="createOpen" class="modal-bg" @click.self="createOpen=false"><div class="modal"><div class="modal-head"><b>创建比赛</b><span>步骤 {{ step }}/5</span></div><div class="steps"><i v-for="n in 5" :key="n" :class="{on:n<=step}"></i></div><div v-if="step===1"><p class="label">选择比赛类型</p><select v-model.number="form.templateId"><option v-for="t in templates" :key="t.id" :value="t.id">{{ t.name }}</option></select></div><div v-if="step===2"><p class="label">选用牌桌</p><select v-model.number="form.roomId"><option v-for="r in rooms" :key="r.id" :value="r.id">{{ r.name }} · {{ r.seatCount }} 座</option></select></div><div v-if="step===3"><p class="label">比赛名称</p><input v-model="form.name" placeholder="例如：听雨赛" /></div><div v-if="step===4"><p class="label">开放报名时间</p><input v-model="form.openTime" type="datetime-local" step="1" /><p class="label" style="margin-top:8px">正式开局时间</p><input v-model="form.startTime" type="datetime-local" step="1" /><p class="muted" style="margin-top:4px">点击时间框选择日期和时间，无需手动输入格式</p></div><div v-if="step===5" class="confirm"><p>类型：{{ templates.find(t=>t.id===form.templateId)?.name }}</p><p>牌桌：{{ rooms.find(r=>r.id===form.roomId)?.name }}</p><p>名称：{{ form.name }}</p><p>开放：{{ form.openTime.replace('T',' ') }}</p><p>开局：{{ form.startTime.replace('T',' ') }}</p></div><p v-if="error" class="error">{{ error }}</p><div class="modal-actions"><button v-if="step>1" @click="step--">上一步</button><button v-if="step<5" class="primary" @click="nextStep">下一步</button><button v-else class="primary" @click="submitCreate">提交</button></div></div></div>
   </div>
 </template>
 

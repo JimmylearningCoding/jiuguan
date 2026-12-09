@@ -24,7 +24,7 @@ def main():
  s,x=call(a,'POST','/api/v1/auth/login',{'tenantCode':'somtop','username':'hzmm','password':'34341234'}); check('login',s==200,str(x)); t=x['data']['accessToken']
  s,x=call(a,'GET','/api/v1/notices',t=t); check('list',s==200 and isinstance(x['data'],list),str(x)); check('list fields',all(k in x['data'][0] for k in ['content','content2','url','remark','type','status','createdAt']) if x['data'] else True,str(x)[:300])
  suffix=time.strftime('%H%M%S'); title='公告冒烟'+suffix
- body={'title':title,'type':1,'status':0,'sort':5,'expireTime':'2027-12-31 23:59:59','content':'正文一','content2':'正文二','url':'https://example.com/notice','remark':'运营备注','imgUrl':''}
+ body={'title':title,'type':1,'status':0,'sort':5,'expireTime':'2027-12-31T23:59','content':'正文一','content2':'正文二','url':'https://example.com/notice','remark':'运营备注','imgUrl':''}
  s,x=call(a,'POST','/api/v1/notices',body,t); check('create',s==200,str(x)); nid=x['data']['id']
  s,x=call(a,'GET','/api/v1/notices',t=t); row=[n for n in x['data'] if n['id']==nid][0]
  check('type activity',row['type']==1 and row['typeLabel']=='活动角标',str(row))

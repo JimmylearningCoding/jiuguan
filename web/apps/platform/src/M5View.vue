@@ -21,7 +21,7 @@ const error = ref('')
 const onboarding = ref({
   tenantCode: 'm5demo', tenantName: 'M5 演示租户', planId: 1,
   storeName: 'M5 演示门店', storeAddress: '', ownerUsername: 'm5owner',
-  ownerPassword: 'm5pass123', ownerName: 'M5 老板', ownerPhone: '',
+  ownerPassword: 'm5pass123', ownerName: 'M5 老板', ownerPhone: '', expireAt: null as string | null,
   featureKeys: ['RANK', 'GIFT'] as string[], templateIds: [1, 2]
 })
 const featureForm = ref({ tenantId: 0, storeId: 0, featureKey: 'RANK', enabled: true })
@@ -68,14 +68,16 @@ async function toggleStore(s: any) {
 }
 async function validateOnboarding() {
   error.value = ''; validation.value = null; commitResult.value = null
-  const res = await http.post<ApiResult<any>>('/platform/v1/onboarding/validate', onboarding.value)
+  const body = { ...onboarding.value, expireAt: onboarding.value.expireAt || null }
+  const res = await http.post<ApiResult<any>>('/platform/v1/onboarding/validate', body)
   if (res.code !== 0) { error.value = res.message; return }
   validation.value = res.data
   if (!res.data.valid) error.value = (res.data.errors || []).join('；')
 }
 async function commitOnboarding() {
   error.value = ''; commitResult.value = null
-  const res = await http.post<ApiResult<any>>('/platform/v1/onboarding/commit', onboarding.value,
+  const body = { ...onboarding.value, expireAt: onboarding.value.expireAt || null }
+  const res = await http.post<ApiResult<any>>('/platform/v1/onboarding/commit', body,
     { headers: { 'Idempotency-Key': `ui-onboard:${Date.now()}` } })
   if (res.code !== 0) { error.value = res.message; return }
   commitResult.value = res.data; message.value = '门店已开通'; await loadAll()
@@ -142,6 +144,7 @@ onMounted(loadAll)
         <input v-model="onboarding.storeName" placeholder="门店名称" /><input v-model="onboarding.storeAddress" placeholder="门店地址" />
         <input v-model="onboarding.ownerUsername" placeholder="老板账号" /><input v-model="onboarding.ownerPassword" type="password" placeholder="老板密码（≥8位）" />
         <input v-model="onboarding.ownerName" placeholder="老板姓名" /><input v-model="onboarding.ownerPhone" placeholder="老板手机号" />
+        <label class="date-field">租户到期日（可选）<input v-model="onboarding.expireAt" type="date" /></label>
       </div><div class="checks"><label v-for="k in ['RANK','GIFT','GROUP_BUY','ONLINE_PAY']" :key="k"><input type="checkbox" :checked="featureChecked(k)" @change="toggleFeature(k)" />{{ k }}</label></div>
       <div class="actions"><button @click="validateOnboarding">校验</button><button class="primary" @click="commitOnboarding">提交开店</button></div>
       <p v-if="validation" :class="validation.valid?'ok':'err'">{{ validation.valid?'校验通过':'校验失败：'+(validation.errors||[]).join('；') }}</p>
@@ -173,5 +176,5 @@ onMounted(loadAll)
 </template>
 
 <style scoped>
-.m5{padding:0 2px}.modules{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:10px}.module{text-align:left;background:#0d0d0d;border:1px solid var(--st-border);border-radius:8px;padding:12px;color:var(--st-text)}.module:hover{border-color:var(--st-accent)}.module span{font-family:var(--st-mono);font-size:9px;color:var(--st-accent)}.module b{display:block;font-size:12px;margin:4px 0 2px}.module p{font-size:9px;line-height:1.5;color:var(--st-muted);margin:0}.tabs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px}.tabs button{background:#141416;color:#9c9489;border:1px solid #2b2b2f;border-radius:999px;padding:7px 13px;font-size:12px;cursor:pointer}.tabs .on{background:var(--st-accent);color:#fff;border-color:var(--st-accent)}.ok{color:#7fc79a;font-size:12px}.err{color:#e0565f;font-size:12px}.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}.card{background:#141416;border:1px solid #2b2b2f;border-radius:8px;padding:14px}.card span{display:block;color:#9c9489;font-size:11px}.card b{display:block;font-size:24px;margin-top:6px}.panel{background:#141416;border:1px solid #2b2b2f;border-radius:8px;padding:14px;margin-top:12px}.panel h3{font-size:14px;margin:0 0 10px}.tr{display:grid;grid-template-columns:60px 1.1fr 1.1fr 1fr .8fr .8fr .8fr;gap:8px;align-items:center;padding:8px 4px;border-bottom:1px solid #222;font-size:11px;color:#cfc7bb}.tr.th{color:#9c9489;border-bottom-color:#333}.mono{font-family:ui-monospace,monospace;color:#d5ad74}.mini{background:#b52a32;color:#fff;border:0;border-radius:4px;padding:4px 7px;font-size:10px;cursor:pointer}.form{display:flex;flex-wrap:wrap;gap:7px}.form input,.form select{background:#0b0b0c;border:1px solid #343438;color:#f4ede1;border-radius:5px;padding:7px 9px;font-size:11px}.checks{display:flex;gap:12px;margin-top:10px;font-size:11px;color:#cfc7bb}.actions{display:flex;gap:8px;margin-top:10px}.actions button,.primary{background:var(--st-accent);color:#fff;border:0;border-radius:5px;padding:8px 12px;font-size:12px;font-weight:700;cursor:pointer}.actions button:not(.primary){background:#141416;color:#cfc7bb;border:1px solid #343438}pre{background:#0b0b0c;border:1px solid #242428;border-radius:6px;padding:10px;color:#cfc7bb;font-size:11px;overflow:auto}.row{display:flex;justify-content:space-between;font-size:11px;color:#cfc7bb;padding:6px 0;border-bottom:1px solid #222}@media(max-width:1000px){.cards{grid-template-columns:repeat(2,1fr)}.tr{grid-template-columns:50px 1fr 1fr 1fr}.tr>*:nth-child(n+5){display:none}}
+.m5{padding:0 2px}.modules{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:10px}.module{text-align:left;background:#0d0d0d;border:1px solid var(--st-border);border-radius:8px;padding:12px;color:var(--st-text)}.module:hover{border-color:var(--st-accent)}.module span{font-family:var(--st-mono);font-size:9px;color:var(--st-accent)}.module b{display:block;font-size:12px;margin:4px 0 2px}.module p{font-size:9px;line-height:1.5;color:var(--st-muted);margin:0}.tabs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px}.tabs button{background:#141416;color:#9c9489;border:1px solid #2b2b2f;border-radius:999px;padding:7px 13px;font-size:12px;cursor:pointer}.tabs .on{background:var(--st-accent);color:#fff;border-color:var(--st-accent)}.ok{color:#7fc79a;font-size:12px}.err{color:#e0565f;font-size:12px}.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}.card{background:#141416;border:1px solid #2b2b2f;border-radius:8px;padding:14px}.card span{display:block;color:#9c9489;font-size:11px}.card b{display:block;font-size:24px;margin-top:6px}.panel{background:#141416;border:1px solid #2b2b2f;border-radius:8px;padding:14px;margin-top:12px}.panel h3{font-size:14px;margin:0 0 10px}.tr{display:grid;grid-template-columns:60px 1.1fr 1.1fr 1fr .8fr .8fr .8fr;gap:8px;align-items:center;padding:8px 4px;border-bottom:1px solid #222;font-size:11px;color:#cfc7bb}.tr.th{color:#9c9489;border-bottom-color:#333}.mono{font-family:ui-monospace,monospace;color:#d5ad74}.mini{background:#b52a32;color:#fff;border:0;border-radius:4px;padding:4px 7px;font-size:10px;cursor:pointer}.form{display:flex;flex-wrap:wrap;gap:7px}.date-field{display:flex;flex-direction:column;gap:3px;font-size:10px;color:#9a9288}.date-field input{width:100%}.form input,.form select{background:#0b0b0c;border:1px solid #343438;color:#f4ede1;border-radius:5px;padding:7px 9px;font-size:11px}.checks{display:flex;gap:12px;margin-top:10px;font-size:11px;color:#cfc7bb}.actions{display:flex;gap:8px;margin-top:10px}.actions button,.primary{background:var(--st-accent);color:#fff;border:0;border-radius:5px;padding:8px 12px;font-size:12px;font-weight:700;cursor:pointer}.actions button:not(.primary){background:#141416;color:#cfc7bb;border:1px solid #343438}pre{background:#0b0b0c;border:1px solid #242428;border-radius:6px;padding:10px;color:#cfc7bb;font-size:11px;overflow:auto}.row{display:flex;justify-content:space-between;font-size:11px;color:#cfc7bb;padding:6px 0;border-bottom:1px solid #222}@media(max-width:1000px){.cards{grid-template-columns:repeat(2,1fr)}.tr{grid-template-columns:50px 1fr 1fr 1fr}.tr>*:nth-child(n+5){display:none}}
 </style>

@@ -95,7 +95,14 @@ public class NoticeService {
 
     private LocalDateTime parseTime(Object value) {
         if (value == null || String.valueOf(value).isBlank()) return null;
-        return LocalDateTime.parse(String.valueOf(value).replace(' ', 'T'));
+        String text = String.valueOf(value).trim().replace(' ', 'T');
+        try {
+            if (text.length() == 16) text += ":00";
+            return LocalDateTime.parse(text);
+        } catch (Exception e) {
+            try { return java.time.OffsetDateTime.parse(text).toLocalDateTime(); }
+            catch (Exception ignored) { throw new BusinessException(ErrorCode.BAD_REQUEST, "时间格式不正确，请使用日期时间选择器"); }
+        }
     }
 
     private String str(Object o) { return o == null ? "" : String.valueOf(o); }

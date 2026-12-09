@@ -447,6 +447,7 @@ docker rm -f somtop-mysql-local somtop-redis-local
 - [商品配置模块复刻记录](docs/CATALOG_MODULE.md)
 - [二维码 / 座位码 / 真实短信](docs/QR_SMS.md)
 - [公告管理模块复刻记录](docs/NOTICE_MODULE.md)
+- [时间输入规范：公告/比赛/平台到期日](docs/NOTICE_MODULE.md#八时间输入改造)
 - [M9 实施报告](docs/M9_IMPLEMENTATION.md)
 - [M10 生产上线方案](docs/M10_PLAN.md)
 - [TSD 评审](docs/TSD_REVIEW.md)
