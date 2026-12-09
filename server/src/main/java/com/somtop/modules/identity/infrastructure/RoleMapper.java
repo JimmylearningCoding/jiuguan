@@ -10,7 +10,7 @@ import java.util.List;
 @Mapper
 public interface RoleMapper extends BaseMapper<RoleEntity> {
     @InterceptorIgnore(tenantLine = "true")
-    @Select("SELECT * FROM id_role WHERE tenant_id=#{tenantId} AND store_id=#{storeId} AND status=1 AND deleted_at IS NULL ORDER BY id")
+    @Select("SELECT * FROM id_role WHERE tenant_id=#{tenantId} AND store_id=#{storeId} AND deleted_at IS NULL ORDER BY id")
     List<RoleEntity> listByStore(@Param("tenantId") Long tenantId, @Param("storeId") Long storeId);
 
     @InterceptorIgnore(tenantLine = "true")
@@ -30,6 +30,12 @@ public interface RoleMapper extends BaseMapper<RoleEntity> {
     @Insert("INSERT INTO id_role_permission(tenant_id,store_id,role_id,permission_key) VALUES(#{tenantId},#{storeId},#{roleId},#{permissionKey})")
     int addPermission(@Param("tenantId") Long tenantId, @Param("storeId") Long storeId,
                       @Param("roleId") Long roleId, @Param("permissionKey") String permissionKey);
+
+    @Update("UPDATE id_role SET status=#{status},updated_at=NOW(3) WHERE id=#{id} AND tenant_id=#{tenantId} AND store_id=#{storeId} AND deleted_at IS NULL")
+    int updateStatus(@Param("id") Long id, @Param("tenantId") Long tenantId, @Param("storeId") Long storeId, @Param("status") Integer status);
+
+    @Update("UPDATE id_role SET deleted_at=NOW(3),updated_at=NOW(3) WHERE id=#{id} AND tenant_id=#{tenantId} AND store_id=#{storeId} AND deleted_at IS NULL")
+    int softDelete(@Param("id") Long id, @Param("tenantId") Long tenantId, @Param("storeId") Long storeId);
 
     @InterceptorIgnore(tenantLine = "true")
     @Select("SELECT * FROM id_role WHERE id=#{id} AND deleted_at IS NULL")

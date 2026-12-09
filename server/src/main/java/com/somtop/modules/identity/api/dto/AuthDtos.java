@@ -25,8 +25,11 @@ public final class AuthDtos {
                                     String nickname, String phone, @NotNull Long roleId) {}
     public record UpdateUserRequest(String nickname, String phone, Long roleId) {}
     public record UserVO(Long id, String username, String nickname, String phone, Integer status,
-                         Long roleId, String roleKey, String displayName, String createdAt) {}
-    public record RoleVO(Long id, String roleKey, String roleName, String terminal, List<String> permissions) {}
+                         Long roleId, String roleKey, String displayName, String createdAt,
+                         String loginIp, String loginDate, String roleName, Long membershipId) {}
+    public record RoleVO(Long id, String roleKey, String roleName, String terminal, List<String> permissions,
+                         Integer status, Integer isBuiltin) {}
+    public record RoleRequest(@NotBlank String roleName, String terminal, Integer status, List<String> permissions) {}
     public record AuditLogVO(Long id, String action, String targetType, Long targetId, Integer level,
                              String result, String ip, String createdAt) {}
     public record ImpersonateRequest(@NotBlank String reason) {}

@@ -69,7 +69,8 @@ public class UserService {
         membershipMapper.insert(membership);
         auditService.record("USER_CREATE", "USER", user.id, 1, Map.of("username", username, "role", role.roleKey));
         return new UserVO(user.id, user.username, user.nickname, user.phone, user.status,
-                role.id, role.roleKey, membership.displayName, null);
+                role.id, role.roleKey, membership.displayName, null, user.lastLoginIp,
+                user.lastLoginAt == null ? null : user.lastLoginAt.toString(), role.roleName, membership.id);
     }
 
     @Transactional
@@ -121,6 +122,16 @@ public class UserService {
 
     private UserVO toVO(UserView v) {
         return new UserVO(v.id, v.username, v.nickname, v.phone, v.status, v.roleId, v.roleKey,
-                v.displayName, v.createdAt == null ? null : v.createdAt.toString());
+                v.displayName, v.createdAt == null ? null : v.createdAt.toString(), v.loginIp,
+                v.loginDate == null ? null : v.loginDate.toString(), v.roleName, v.membershipId);
+    }
+
+    @Transactional
+    public void removeFromStore(Long userId) {
+        if (TenantContext.userId().equals(userId)) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "不能移出当前登录账号");
+        UserEntity user = requireUser(userId);
+        int n = membershipMapper.removeMembership(TenantContext.tenantId(), TenantContext.storeId(), userId);
+        if (n == 0) throw new BusinessException(ErrorCode.NOT_FOUND, "员工不在当前门店");
+        auditService.record("USER_REMOVE_STORE", "USER", userId, 2, Map.of("username", user.username));
     }
 }

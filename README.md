@@ -232,6 +232,7 @@ BASE_URL=http://127.0.0.1:8080 python3 scripts/wine_smoke.py
 BASE_URL=http://127.0.0.1:8080 python3 scripts/business_data_smoke.py
 BASE_URL=http://127.0.0.1:8080 python3 scripts/report_smoke.py
 BASE_URL=http://127.0.0.1:8080 python3 scripts/worklog_smoke.py
+BASE_URL=http://127.0.0.1:8080 python3 scripts/user_role_smoke.py
 ```
 
 预期：
@@ -258,7 +259,8 @@ UI 配套 14
 经营数据汇总 9
 报表导出 11
 工时明细 8
-合计 365 PASS
+用户/角色 14
+合计 379 PASS
 ```
 
 > smoke 会写入演示数据；不要拿它跑生产库。
@@ -468,6 +470,7 @@ docker rm -f somtop-mysql-local somtop-redis-local
 - [经营数据汇总复刻记录](docs/BUSINESS_DATA_MODULE.md)
 - [报表导出复刻记录](docs/REPORT_EXPORT_MODULE.md)
 - [工时明细复刻记录](docs/WORKLOG_MODULE.md)
+- [用户列表与角色列表复刻记录](docs/USER_ROLE_MODULE.md)
 - [时间输入规范：公告/比赛/平台到期日](docs/NOTICE_MODULE.md#八时间输入改造)
 - [M9 实施报告](docs/M9_IMPLEMENTATION.md)
 - [M10 生产上线方案](docs/M10_PLAN.md)

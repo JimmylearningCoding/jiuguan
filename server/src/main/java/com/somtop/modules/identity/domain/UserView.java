@@ -12,4 +12,8 @@ public class UserView {
     public Long roleId;
     public String roleKey;
     public String displayName;
+    public String loginIp;
+    public LocalDateTime loginDate;
+    public String roleName;
+    public Long membershipId;
 }

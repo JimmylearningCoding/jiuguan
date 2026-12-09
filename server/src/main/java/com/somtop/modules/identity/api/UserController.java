@@ -41,6 +41,10 @@ public class UserController {
         return ApiResult.ok(null);
     }
 
+    @DeleteMapping("/{id}/membership")
+    @PreAuthorize("@perm.has('user:update')")
+    public ApiResult<Void> removeMembership(@PathVariable Long id) { userService.removeFromStore(id); return ApiResult.ok(null); }
+
     @PostMapping("/{id}/reset-password")
     @PreAuthorize("@perm.has('user:reset-password')")
     public ApiResult<Void> resetPassword(@PathVariable Long id, @RequestBody Map<String, String> body) {
