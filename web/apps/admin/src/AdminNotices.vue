@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { http, type ApiResult } from '@somtop/api-client'
+import DateTimePicker from '@somtop/ui/src/DateTimePicker.vue'
 const rows = ref<any[]>([])
 const modal = ref(false)
 const editing = ref<any>(null)
@@ -14,12 +15,12 @@ async function load() {
 }
 function open(n?:any) {
   editing.value=n||null
-  form.value = n ? { title:n.title,type:Number(n.type)||0,sort:n.sort||0,expireTime:n.expireTime?String(n.expireTime).replace(' ','T').slice(0,19):'',content:n.content||n.body||'',content2:n.content2||n.body2||'',url:n.url||n.externalUrl||'',remark:n.remark||'',imgUrl:n.imgUrl||n.imageUrl||'',status:Number(n.status)||0 } : { title:'',type:1,sort:(rows.value.length+1)*10,expireTime:'',content:'',content2:'',url:'',remark:'',imgUrl:'',status:0 }
+  form.value = n ? { title:n.title,type:Number(n.type)||0,sort:n.sort||0,expireTime:n.expireTime?String(n.expireTime).replace('T',' ').slice(0,19):'',content:n.content||n.body||'',content2:n.content2||n.body2||'',url:n.url||n.externalUrl||'',remark:n.remark||'',imgUrl:n.imgUrl||n.imageUrl||'',status:Number(n.status)||0 } : { title:'',type:1,sort:(rows.value.length+1)*10,expireTime:'',content:'',content2:'',url:'',remark:'',imgUrl:'',status:0 }
   modal.value=true
 }
 async function save() {
   if(!form.value.title.trim()){err.value='请输入标题';return}
-  const expireTime = form.value.expireTime ? form.value.expireTime.replace('T',' ') + (form.value.expireTime.length === 16 ? ':00' : '') : null
+  const expireTime = form.value.expireTime || null
   const body:any={...form.value, expireTime}
   try { const r = editing.value ? await http.put<ApiResult<any>>(`/v1/notices/${editing.value.id}`,body) : await http.post<ApiResult<any>>('/v1/notices',body); if(r.code!==0) throw new Error(r.message); modal.value=false; msg.value=editing.value?'公告已更新':'公告已创建'; await load() } catch(e){ err.value=e instanceof Error?e.message:'保存失败' }
 }
@@ -33,7 +34,7 @@ function setExpire(days: number | null) {
   if (days === null) { form.value.expireTime = ''; return }
   const d = new Date(); d.setDate(d.getDate() + days); d.setHours(23,59,59,0)
   const pad=(n:number)=>String(n).padStart(2,'0')
-  form.value.expireTime = `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+  form.value.expireTime = `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
 }
 function typeLabel(t:any){ return Number(t)===1?'活动角标':'普通公告' }
 function fmt(s:any){ return s?String(s).replace('T',' ').slice(0,19):'—' }
@@ -55,7 +56,7 @@ onMounted(load)
     <div v-if="modal" class="st-modal-bg" @click.self="modal=false"><div class="st-modal"><div class="st-panel-head"><h2>{{ editing?'修改公告':'新增公告' }}</h2><button class="st-btn ghost sm" @click="modal=false">关闭</button></div>
       <div class="form-row"><label>标题</label><input v-model="form.title" class="st-input" maxlength="80" /></div>
       <div class="form-grid"><div class="form-row"><label>公告类型</label><select v-model.number="form.type" class="st-select"><option :value="0">普通公告</option><option :value="1">活动角标</option></select></div><div class="form-row"><label>排序</label><input v-model.number="form.sort" class="st-input" type="number" /></div></div>
-      <div class="form-row"><label>过期时间</label><input v-model="form.expireTime" type="datetime-local" step="1" class="st-input" /><div class="st-inline" style="margin-top:5px"><button type="button" class="st-btn ghost sm" @click="setExpire(0)">今天 23:59</button><button type="button" class="st-btn ghost sm" @click="setExpire(7)">7 天后</button><button type="button" class="st-btn ghost sm" @click="setExpire(null)">长期有效</button><span class="st-tiny">不填则长期有效</span></div></div>
+      <div class="form-row"><label>过期时间</label><DateTimePicker v-model="form.expireTime" mode="datetime" placeholder="不填则长期有效" /><div class="st-inline" style="margin-top:5px"><button type="button" class="st-btn ghost sm" @click="setExpire(0)">今天 23:59</button><button type="button" class="st-btn ghost sm" @click="setExpire(7)">7 天后</button><button type="button" class="st-btn ghost sm" @click="setExpire(null)">长期有效</button><span class="st-tiny">不填则长期有效</span></div></div>
       <div class="form-row"><label>正文 1</label><textarea v-model="form.content" class="st-input" rows="3" style="height:70px;padding:8px;width:100%" /></div>
       <div class="form-row"><label>正文 2</label><textarea v-model="form.content2" class="st-input" rows="2" style="height:52px;padding:8px;width:100%" /></div>
       <div class="form-grid"><div class="form-row"><label>外部 URL</label><input v-model="form.url" class="st-input" /></div><div class="form-row"><label>备注</label><input v-model="form.remark" class="st-input" /></div></div>

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { http, login, logout, me, type ApiResult } from '@somtop/api-client'
+import DateTimePicker from '@somtop/ui/src/DateTimePicker.vue'
 
 const token = ref(sessionStorage.getItem('somtop.accessToken') || '')
 const account = ref({ tenantCode: 'somtop', username: 'dealer', password: 'dealer123' })
@@ -179,7 +180,7 @@ function nextStep() {
   if (step.value === 3 && !form.value.name.trim()) { error.value = '请输入比赛名称'; return }
   if (step.value === 4) {
     if (!form.value.openTime || !form.value.startTime) { error.value = '请选择开放和开局时间'; return }
-    if (new Date(form.value.startTime).getTime() <= new Date(form.value.openTime).getTime()) { error.value = '开局时间必须晚于开放时间'; return }
+    if (new Date(form.value.startTime.replace(' ', 'T')).getTime() <= new Date(form.value.openTime.replace(' ', 'T')).getTime()) { error.value = '开局时间必须晚于开放时间'; return }
   }
   step.value = Math.min(5, step.value + 1)
 }
@@ -305,7 +306,7 @@ onMounted(async () => { if (token.value) await boot() })
 
     <div v-if="storeModal" class="modal-bg" @click.self="storeModal=false"><div class="modal"><div class="modal-head"><b>切换门店</b><button class="ghost" @click="storeModal=false">关闭</button></div><div class="batch" v-for="s in profile?.stores || []" :key="s.id"><span>{{ s.name }}<small>{{ s.address }}</small></span><b>{{ s.id }}</b></div><button class="primary" style="margin-top:12px" @click="doLogout">退出并重新登录</button></div></div>
 
-    <div v-if="createOpen" class="modal-bg" @click.self="createOpen=false"><div class="modal"><div class="modal-head"><b>创建比赛</b><span>步骤 {{ step }}/5</span></div><div class="steps"><i v-for="n in 5" :key="n" :class="{on:n<=step}"></i></div><div v-if="step===1"><p class="label">选择比赛类型</p><select v-model.number="form.templateId"><option v-for="t in templates" :key="t.id" :value="t.id">{{ t.name }}</option></select></div><div v-if="step===2"><p class="label">选用牌桌</p><select v-model.number="form.roomId"><option v-for="r in rooms" :key="r.id" :value="r.id">{{ r.name }} · {{ r.seatCount }} 座</option></select></div><div v-if="step===3"><p class="label">比赛名称</p><input v-model="form.name" placeholder="例如：听雨赛" /></div><div v-if="step===4"><p class="label">开放报名时间</p><input v-model="form.openTime" type="datetime-local" step="1" /><p class="label" style="margin-top:8px">正式开局时间</p><input v-model="form.startTime" type="datetime-local" step="1" /><p class="muted" style="margin-top:4px">点击时间框选择日期和时间，无需手动输入格式</p></div><div v-if="step===5" class="confirm"><p>类型：{{ templates.find(t=>t.id===form.templateId)?.name }}</p><p>牌桌：{{ rooms.find(r=>r.id===form.roomId)?.name }}</p><p>名称：{{ form.name }}</p><p>开放：{{ form.openTime.replace('T',' ') }}</p><p>开局：{{ form.startTime.replace('T',' ') }}</p></div><p v-if="error" class="error">{{ error }}</p><div class="modal-actions"><button v-if="step>1" @click="step--">上一步</button><button v-if="step<5" class="primary" @click="nextStep">下一步</button><button v-else class="primary" @click="submitCreate">提交</button></div></div></div>
+    <div v-if="createOpen" class="modal-bg" @click.self="createOpen=false"><div class="modal"><div class="modal-head"><b>创建比赛</b><span>步骤 {{ step }}/5</span></div><div class="steps"><i v-for="n in 5" :key="n" :class="{on:n<=step}"></i></div><div v-if="step===1"><p class="label">选择比赛类型</p><select v-model.number="form.templateId"><option v-for="t in templates" :key="t.id" :value="t.id">{{ t.name }}</option></select></div><div v-if="step===2"><p class="label">选用牌桌</p><select v-model.number="form.roomId"><option v-for="r in rooms" :key="r.id" :value="r.id">{{ r.name }} · {{ r.seatCount }} 座</option></select></div><div v-if="step===3"><p class="label">比赛名称</p><input v-model="form.name" placeholder="例如：听雨赛" /></div><div v-if="step===4"><p class="label">开放报名时间</p><DateTimePicker v-model="form.openTime" mode="datetime" placeholder="选择开放报名时间" /><p class="label" style="margin-top:8px">正式开局时间</p><DateTimePicker v-model="form.startTime" mode="datetime" placeholder="选择正式开局时间" /><p class="muted" style="margin-top:4px">点击时间框选择日期和时间，无需手动输入格式</p></div><div v-if="step===5" class="confirm"><p>类型：{{ templates.find(t=>t.id===form.templateId)?.name }}</p><p>牌桌：{{ rooms.find(r=>r.id===form.roomId)?.name }}</p><p>名称：{{ form.name }}</p><p>开放：{{ form.openTime.replace('T',' ') }}</p><p>开局：{{ form.startTime.replace('T',' ') }}</p></div><p v-if="error" class="error">{{ error }}</p><div class="modal-actions"><button v-if="step>1" @click="step--">上一步</button><button v-if="step<5" class="primary" @click="nextStep">下一步</button><button v-else class="primary" @click="submitCreate">提交</button></div></div></div>
   </div>
 </template>
 

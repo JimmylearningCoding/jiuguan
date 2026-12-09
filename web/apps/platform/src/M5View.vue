@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref, watch } from 'vue'
 import { http, type ApiResult } from '@somtop/api-client'
+import DateTimePicker from '@somtop/ui/src/DateTimePicker.vue'
 
 const props = defineProps<{ mode: string }>()
 const tab = ref(props.mode || 'dashboard')
@@ -144,7 +145,7 @@ onMounted(loadAll)
         <input v-model="onboarding.storeName" placeholder="门店名称" /><input v-model="onboarding.storeAddress" placeholder="门店地址" />
         <input v-model="onboarding.ownerUsername" placeholder="老板账号" /><input v-model="onboarding.ownerPassword" type="password" placeholder="老板密码（≥8位）" />
         <input v-model="onboarding.ownerName" placeholder="老板姓名" /><input v-model="onboarding.ownerPhone" placeholder="老板手机号" />
-        <label class="date-field">租户到期日（可选）<input v-model="onboarding.expireAt" type="date" /></label>
+        <label class="date-field">租户到期日（可选）<DateTimePicker v-model="onboarding.expireAt" mode="date" placeholder="不填按默认周期" /></label>
       </div><div class="checks"><label v-for="k in ['RANK','GIFT','GROUP_BUY','ONLINE_PAY']" :key="k"><input type="checkbox" :checked="featureChecked(k)" @change="toggleFeature(k)" />{{ k }}</label></div>
       <div class="actions"><button @click="validateOnboarding">校验</button><button class="primary" @click="commitOnboarding">提交开店</button></div>
       <p v-if="validation" :class="validation.valid?'ok':'err'">{{ validation.valid?'校验通过':'校验失败：'+(validation.errors||[]).join('；') }}</p>
