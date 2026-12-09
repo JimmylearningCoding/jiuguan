@@ -110,34 +110,79 @@ public class BattleTemplateService {
 
     public List<RoomVO> rooms() {
         return roomMapper.listByStore(TenantContext.tenantId(), TenantContext.storeId()).stream()
-                .map(r -> new RoomVO(r.id, r.name, r.seatCount, r.status)).toList();
+                .map(r -> new RoomVO(r.id, r.tableNo, r.name, r.seatCount, r.status, r.createAdminName, r.createTime)).toList();
     }
 
     @Transactional
     public RoomVO createRoom(RoomRequest req) {
         RoomEntity r = new RoomEntity();
         r.tenantId = TenantContext.tenantId(); r.storeId = TenantContext.storeId();
+        r.tableNo = req.tableId() != null ? req.tableId() : nextTableNo();
         r.name = req.name(); r.seatCount = req.seatCount() == null ? 9 : req.seatCount();
         r.status = req.status() == null ? 1 : req.status();
+        r.createdBy = TenantContext.userId();
         roomMapper.insert(r);
-        auditService.record("BATTLE_ROOM_CREATE", "ROOM", r.id, 1, Map.of("name", r.name));
-        return new RoomVO(r.id, r.name, r.seatCount, r.status);
+        auditService.record("BATTLE_ROOM_CREATE", "ROOM", r.id, 1, Map.of("name", r.name, "tableNo", r.tableNo));
+        return new RoomVO(r.id, r.tableNo, r.name, r.seatCount, r.status, null, null);
     }
 
     public List<BoothVO> booths() {
         return boothMapper.listByStore(TenantContext.tenantId(), TenantContext.storeId()).stream()
-                .map(b -> new BoothVO(b.id, b.name, b.sort, b.status)).toList();
+                .map(b -> new BoothVO(b.id, b.boothNo, b.name, b.sort, b.status, b.createAdminName, b.createTime)).toList();
     }
 
     @Transactional
     public BoothVO createBooth(BoothRequest req) {
         BoothEntity b = new BoothEntity();
         b.tenantId = TenantContext.tenantId(); b.storeId = TenantContext.storeId();
+        b.boothNo = req.boothNo() != null ? req.boothNo() : nextBoothNo();
         b.name = req.name(); b.sort = req.sort() == null ? 0 : req.sort();
         b.status = req.status() == null ? 1 : req.status();
+        b.createdBy = TenantContext.userId();
         boothMapper.insert(b);
-        auditService.record("BATTLE_BOOTH_CREATE", "BOOTH", b.id, 1, Map.of("name", b.name));
-        return new BoothVO(b.id, b.name, b.sort, b.status);
+        auditService.record("BATTLE_BOOTH_CREATE", "BOOTH", b.id, 1, Map.of("name", b.name, "boothNo", b.boothNo));
+        return new BoothVO(b.id, b.boothNo, b.name, b.sort, b.status, null, null);
+    }
+
+    @Transactional
+    public void deleteRoom(Long id) {
+        RoomEntity r = roomMapper.findOne(id, TenantContext.tenantId(), TenantContext.storeId());
+        if (r == null) throw new BusinessException(ErrorCode.NOT_FOUND, "牌桌不存在");
+        if (roomMapper.countActiveUsage(TenantContext.tenantId(), TenantContext.storeId(), id) > 0) {
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "未开始或进行中的比赛引用了该牌桌，无法删除");
+        }
+        r.status = 0;
+        roomMapper.deleteById(r);
+        auditService.record("BATTLE_ROOM_DELETE", "ROOM", id, 2, Map.of("name", r.name));
+    }
+
+    @Transactional
+    public BoothVO updateBooth(Long id, BoothRequest req) {
+        BoothEntity b = boothMapper.findOne(id, TenantContext.tenantId(), TenantContext.storeId());
+        if (b == null) throw new BusinessException(ErrorCode.NOT_FOUND, "卡座不存在");
+        if (req.boothNo() != null) b.boothNo = req.boothNo();
+        b.name = req.name(); if (req.sort() != null) b.sort = req.sort(); if (req.status() != null) b.status = req.status();
+        boothMapper.updateById(b);
+        auditService.record("BATTLE_BOOTH_UPDATE", "BOOTH", id, 1, Map.of("name", b.name));
+        return new BoothVO(b.id, b.boothNo, b.name, b.sort, b.status, null, null);
+    }
+
+    @Transactional
+    public void deleteBooth(Long id) {
+        BoothEntity b = boothMapper.findOne(id, TenantContext.tenantId(), TenantContext.storeId());
+        if (b == null) throw new BusinessException(ErrorCode.NOT_FOUND, "卡座不存在");
+        boothMapper.deleteById(b);
+        auditService.record("BATTLE_BOOTH_DELETE", "BOOTH", id, 2, Map.of("name", b.name));
+    }
+
+    private int nextTableNo() {
+        Integer max = roomMapper.maxTableNo(TenantContext.tenantId(), TenantContext.storeId());
+        return (max == null ? 0 : max) + 1;
+    }
+
+    private int nextBoothNo() {
+        Integer max = boothMapper.maxBoothNo(TenantContext.tenantId(), TenantContext.storeId());
+        return (max == null ? 0 : max) + 1;
     }
 
     private TemplateVO toVO(BattleTemplateEntity t) {

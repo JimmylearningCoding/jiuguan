@@ -17,17 +17,21 @@ public final class BattleDtos {
     public record TemplateVO(Long id, Integer modelId, String name, String code, String battleType, String tableMode,
                              Integer status, Integer version, JsonNode config) {}
     public record TemplateStatusRequest(Boolean enabled, Integer status) {}
-    public record RoomRequest(@NotBlank String name, Integer seatCount, Integer status) {}
-    public record RoomVO(Long id, String name, Integer seatCount, Integer status) {}
-    public record BoothRequest(@NotBlank String name, Integer sort, Integer status) {}
-    public record BoothVO(Long id, String name, Integer sort, Integer status) {}
+    public record RoomRequest(Integer tableId, @NotBlank String name, Integer seatCount, Integer status) {}
+    public record RoomVO(Long id, Integer tableId, String name, Integer seatCount, Integer status, String createAdminName, java.time.LocalDateTime createTime) {}
+    public record BoothRequest(Integer boothNo, String name, Integer sort, Integer status) {}
+    public record BoothVO(Long id, Integer boothNo, String name, Integer sort, Integer status, String createAdminName, java.time.LocalDateTime createTime) {}
 
     public record CreateBattleRequest(@NotNull Long templateId, @NotEmpty List<Long> roomIds,
                                       @NotBlank String name, @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss") LocalDateTime openTime,
                                       @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss") LocalDateTime startTime,
                                       String remark) {}
     public record BattleVO(Long id, String name, Integer status, String templateName, String roomName,
-                           LocalDateTime openTime, LocalDateTime startTime, Integer playerCount, Integer tableCount) {}
+                           LocalDateTime openTime, LocalDateTime startTime, Integer playerCount, Integer tableCount,
+                           String battleType, String templateCode, Integer templateVersion, String tableNames,
+                           LocalDateTime expectedStartAt, LocalDateTime createdAt, LocalDateTime settledAt,
+                           LocalDateTime endTime, String createdByName, Integer pendingCount,
+                           Integer confirmedCount, String remark) {}
     public record BattleTableVO(Long id, Long roomId, String tableName, Integer seatCount) {}
     public record PlayerVO(Long id, Long playerId, String sid, String name, String phone,
                            Long tableId, Integer seatNo, Integer status, Integer rebuyCount,
@@ -40,5 +44,6 @@ public final class BattleDtos {
     public record RankInput(@NotBlank String sid, @NotNull Integer rank, Integer score) {}
     public record SettlementRequest(@NotEmpty List<RankInput> players) {}
     public record VoidRequest(@NotBlank String reason, Boolean confirm) {}
-    public record WorkLogVO(Long id, Long battleId, Long dealerId, Integer minutes, Integer status) {}
+    public record WorkLogVO(Long id, Long battleId, Long dealerId, String dealerName, Integer minutes, Integer status, java.time.LocalDateTime createdAt) {}
+    public record WorkLogUpdateRequest(Integer minutes, Integer status) {}
 }

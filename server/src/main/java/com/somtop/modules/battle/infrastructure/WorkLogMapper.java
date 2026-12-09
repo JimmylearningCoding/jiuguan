@@ -31,6 +31,17 @@ public interface WorkLogMapper extends BaseMapper<WorkLogEntity> {
     List<WorkLogView> listAll(@Param("tenantId") Long tenantId, @Param("storeId") Long storeId, @Param("limit") int limit);
 
     @InterceptorIgnore(tenantLine = "true")
+    @Select("SELECT w.id,w.battle_id AS battleId,b.name AS battleName,b.status AS battleStatus,w.dealer_id AS dealerId," +
+            "u.nickname AS dealerName,w.minutes,w.status,w.created_at AS createdAt FROM bt_work_log w " +
+            "JOIN bt_battle b ON b.id=w.battle_id LEFT JOIN id_user u ON u.id=w.dealer_id " +
+            "WHERE w.tenant_id=#{tenantId} AND w.store_id=#{storeId} AND w.battle_id=#{battleId} AND w.deleted_at IS NULL ORDER BY w.id")
+    List<WorkLogView> listByBattle(@Param("tenantId") Long tenantId, @Param("storeId") Long storeId, @Param("battleId") Long battleId);
+
+    @InterceptorIgnore(tenantLine = "true")
+    @Select("SELECT * FROM bt_work_log WHERE id=#{id} AND tenant_id=#{tenantId} AND store_id=#{storeId} AND deleted_at IS NULL")
+    WorkLogEntity findById(@Param("id") Long id, @Param("tenantId") Long tenantId, @Param("storeId") Long storeId);
+
+    @InterceptorIgnore(tenantLine = "true")
     @Update("UPDATE bt_work_log SET minutes=#{minutes}, status=#{status}, edited_by=#{editedBy}, updated_at=NOW(3), version=version+1 WHERE id=#{id}")
     int updateMinutes(@Param("id") Long id, @Param("minutes") Integer minutes,
                       @Param("status") Integer status, @Param("editedBy") Long editedBy);

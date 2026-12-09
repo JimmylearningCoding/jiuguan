@@ -1,41 +1,93 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { http, type ApiResult } from '@somtop/api-client'
+
+const tab = ref<'rooms'|'booths'>('rooms')
 const rooms = ref<any[]>([])
-const room = ref<any>(null)
-const images = ref<Record<number, string>>({})
-const blobs = ref<Record<number, Blob>>({})
-const loading = ref(false)
+const booths = ref<any[]>([])
+const roomModal = ref(false)
+const boothModal = ref(false)
+const seatOpen = ref(false)
+const selectedRoom = ref<any>(null)
+const env = ref<'release'|'trial'|'develop'>('release')
+const seats = ref<any[]>([])
+const seatImages = ref<Record<number,string>>({})
+const seatBlobs = ref<Record<number,Blob>>({})
+const roomForm = ref({ tableId: null as number|null, name:'', seatCount:9 })
+const boothForm = ref<any>({ id:null, boothNo:null, name:'', sort:0, status:1 })
 const msg = ref(''); const err = ref('')
-const env = 'local'
-async function load() {
-  loading.value = true; err.value = ''
-  try { const r = await http.get<ApiResult<any[]>>('/v1/rooms'); if (r.code !== 0) throw new Error(r.message); rooms.value = r.data || [] }
-  catch (e) { err.value = e instanceof Error ? e.message : '加载失败' } finally { loading.value = false }
-}
-async function openRoom(r: any) {
-  room.value = r; images.value = {}; blobs.value = {}
-  for (let seat = 1; seat <= (r.seatCount || 9); seat++) {
-    try {
-      const token = sessionStorage.getItem('somtop.accessToken') || ''
-      const res = await fetch(`/api/v1/admin/qrcodes/seat?roomId=${r.id}&seatNo=${seat}&env=${env}`, { headers: { Authorization: `Bearer ${token}` } })
-      if (!res.ok) throw new Error('二维码生成失败')
-      const blob = await res.blob(); blobs.value[seat] = blob; images.value[seat] = URL.createObjectURL(blob)
-    } catch (e) { err.value = e instanceof Error ? e.message : '二维码生成失败' }
-  }
-}
-function download(seat: number) {
-  const blob = blobs.value[seat]; if (!blob) return
-  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `room-${room.value.id}-seat-${seat}.png`; a.click(); URL.revokeObjectURL(a.href)
-}
-async function downloadRoom() {
+const envs = [{value:'release',label:'正式版'},{value:'trial',label:'H5版'},{value:'develop',label:'H5测试版'}]
+
+function fmt(s:any){ return s ? String(s).replace('T',' ').slice(0,16) : '—' }
+function typeLabel(v:any){ return String(v).toUpperCase()==='MULTI'?'多桌':'单桌' }
+async function load(){
+  err.value=''
   try {
-    const token = sessionStorage.getItem('somtop.accessToken') || ''
-    const res = await fetch(`/api/v1/admin/qrcodes/room/${room.value.id}/zip?env=${env}`, { headers: { Authorization: `Bearer ${token}` } })
-    if (!res.ok) throw new Error('整桌二维码下载失败')
-    const blob = await res.blob(); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `room-${room.value.id}-qrcodes.zip`; a.click(); URL.revokeObjectURL(a.href); msg.value = '整桌座位码已下载'
-  } catch (e) { err.value = e instanceof Error ? e.message : '下载失败' }
+    const [r,b] = await Promise.all([http.get<ApiResult<any[]>>('/v1/rooms'), http.get<ApiResult<any[]>>('/v1/booths')])
+    if(r.code!==0) throw new Error(r.message); if(b.code!==0) throw new Error(b.message)
+    rooms.value=r.data||[]; booths.value=b.data||[]
+  } catch(e){ err.value=e instanceof Error?e.message:'加载失败' }
 }
+function openRoomModal(){ roomForm.value={ tableId:null, name:'', seatCount:9 }; roomModal.value=true }
+async function saveRoom(){
+  if(!roomForm.value.name.trim()){ err.value='请输入牌桌名称'; return }
+  try { const r=await http.post<ApiResult<any>>('/v1/rooms',{ tableId:roomForm.value.tableId||null, name:roomForm.value.name.trim(), seatCount:Number(roomForm.value.seatCount)||9,status:1 }); if(r.code!==0) throw new Error(r.message); roomModal.value=false; msg.value='牌桌已新增'; await load() } catch(e){ err.value=e instanceof Error?e.message:'保存失败' }
+}
+async function deleteRoom(r:any){
+  if(!window.confirm(`确认删除“${r.name}”？未开始或进行中的比赛引用时无法删除。`)) return
+  try { const x=await http.delete<ApiResult<any>>(`/v1/rooms/${r.id}`); if(x.code!==0) throw new Error(x.message); msg.value='牌桌已删除'; await load() } catch(e){ err.value=e instanceof Error?e.message:'删除失败' }
+}
+function openBoothModal(b?:any){
+  boothForm.value = b ? { id:b.id,boothNo:b.boothNo,name:b.name,sort:b.sort,status:b.status } : { id:null,boothNo:null,name:'',sort:0,status:1 }
+  boothModal.value=true
+}
+async function saveBooth(){
+  if(!boothForm.value.name.trim()){ err.value='请输入卡座名称'; return }
+  const body={ boothNo:boothForm.value.boothNo||null, name:boothForm.value.name.trim(), sort:Number(boothForm.value.sort)||0, status:Number(boothForm.value.status)||1 }
+  try { const r = boothForm.value.id ? await http.put<ApiResult<any>>(`/v1/booths/${boothForm.value.id}`,body) : await http.post<ApiResult<any>>('/v1/booths',body); if(r.code!==0) throw new Error(r.message); boothModal.value=false; msg.value='卡座已保存'; await load() } catch(e){ err.value=e instanceof Error?e.message:'保存失败' }
+}
+async function deleteBooth(b:any){
+  if(!window.confirm(`确认删除卡座“${b.name}”？`)) return
+  try { const x=await http.delete<ApiResult<any>>(`/v1/booths/${b.id}`); if(x.code!==0) throw new Error(x.message); msg.value='卡座已删除'; await load() } catch(e){ err.value=e instanceof Error?e.message:'删除失败' }
+}
+async function openSeats(r:any){
+  selectedRoom.value=r; seatOpen.value=true; await loadSeats()
+}
+async function loadSeats(){
+  seats.value=[]; seatImages.value={}; seatBlobs.value={}
+  try {
+    const r=await http.get<ApiResult<any>>(`/v1/admin/qrcodes/room/${selectedRoom.value.id}/seats?env=${env.value}`)
+    if(r.code!==0) throw new Error(r.message)
+    seats.value=r.data.seats||[]
+    for(const s of seats.value) if(s.generated) await loadSeatImage(s.seatNo)
+  } catch(e){ err.value=e instanceof Error?e.message:'座位码加载失败' }
+}
+async function loadSeatImage(seatNo:number){
+  try {
+    const token=sessionStorage.getItem('somtop.accessToken')||''
+    const res=await fetch(`/api/v1/admin/qrcodes/seat?roomId=${selectedRoom.value.id}&seatNo=${seatNo}&env=${env.value}`,{headers:{Authorization:`Bearer ${token}`}})
+    if(!res.ok) return
+    const blob=await res.blob(); seatBlobs.value[seatNo]=blob; seatImages.value[seatNo]=URL.createObjectURL(blob)
+  } catch { /* ignore preview */ }
+}
+async function switchEnv(e:any){ env.value=e; await loadSeats() }
+async function generateAll(){
+  try { const r=await http.post<ApiResult<any>>(`/v1/admin/qrcodes/room/${selectedRoom.value.id}/generate?env=${env.value}`); if(r.code!==0) throw new Error(r.message); msg.value='本桌座位码已生成'; await loadSeats() } catch(e){ err.value=e instanceof Error?e.message:'生成失败' }
+}
+async function regenerate(s:any){
+  try { const token=sessionStorage.getItem('somtop.accessToken')||''; const res=await fetch(`/api/v1/admin/qrcodes/seat?roomId=${selectedRoom.value.id}&seatNo=${s.seatNo}&env=${env.value}`,{headers:{Authorization:`Bearer ${token}`}}); if(!res.ok) throw new Error('生成失败'); msg.value=`${s.seatNo} 号位已重新生成`; await loadSeats() } catch(e){ err.value=e instanceof Error?e.message:'生成失败' }
+}
+function downloadSeat(s:any){
+  const blob=seatBlobs.value[s.seatNo]; if(!blob) return
+  const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=`room-${selectedRoom.value.id}-seat-${s.seatNo}.png`; a.click(); URL.revokeObjectURL(a.href)
+}
+async function downloadAll(){
+  try { const token=sessionStorage.getItem('somtop.accessToken')||''; const res=await fetch(`/api/v1/admin/qrcodes/room/${selectedRoom.value.id}/zip?env=${env.value}`,{headers:{Authorization:`Bearer ${token}`}}); if(!res.ok) throw new Error('下载失败'); const blob=await res.blob(); const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=`room-${selectedRoom.value.id}-qrcodes.zip`; a.click(); URL.revokeObjectURL(a.href) } catch(e){ err.value=e instanceof Error?e.message:'下载失败' }
+}
+async function copyLink(s:any){
+  try { await navigator.clipboard.writeText(s.qrUrl); msg.value='座位链接已复制' } catch { err.value='复制失败，请手动复制' }
+}
+function shortLink(s:any){ return `s=${11}&t=${selectedRoom.value.tableId||selectedRoom.value.id}&p=${s.seatNo}` }
 onMounted(load)
 </script>
 
@@ -43,29 +95,29 @@ onMounted(load)
   <div>
     <p v-if="msg" class="st-notice green" style="margin-bottom:10px">{{ msg }}</p><p v-if="err" class="st-notice red" style="margin-bottom:10px">{{ err }}</p>
     <div class="st-panel">
-      <div class="st-panel-head"><h2>牌桌 / 座位码</h2><span class="st-tiny">二维码内容：{{ 'H5 地址 + storeId + roomId + seatNo' }} · env={{ env }}</span></div>
-      <div class="room-grid">
-        <div class="room-card" v-for="r in rooms" :key="r.id" :class="{on:room?.id===r.id}">
-          <div class="room-top"><b>{{ r.name }}</b><span class="st-tag green">{{ r.seatCount || 9 }} 座</span></div>
-          <p class="st-tiny">牌桌 ID {{ r.id }} · 可用</p>
-          <div class="st-inline"><button class="st-btn primary sm" @click="openRoom(r)">查看座位码</button><button class="st-btn ghost sm" @click="openRoom(r); downloadRoom()">下载整桌码</button></div>
-        </div>
-      </div>
+      <div class="st-panel-head"><div><h2>座位管理</h2><span class="st-tiny">Client 配送座位和比赛桌台的基础配置</span></div><button v-if="tab==='rooms'" class="st-btn primary sm" @click="openRoomModal">+ 新增牌桌</button><button v-else class="st-btn primary sm" @click="openBoothModal()">+ 新增卡座</button></div>
+      <div class="tabs"><button :class="{on:tab==='rooms'}" @click="tab='rooms'">牌桌</button><button :class="{on:tab==='booths'}" @click="tab='booths'">卡座</button></div>
+      <div v-if="tab==='rooms'" class="st-table-wrap"><table class="st-table"><thead><tr><th>ID</th><th>牌桌 ID</th><th>牌桌名称</th><th>座位数量</th><th>创建人</th><th>创建时间</th><th>操作</th></tr></thead><tbody>
+        <tr v-for="r in rooms" :key="r.id"><td>{{ r.id }}</td><td>{{ r.tableId ?? r.id }}</td><td><b>{{ r.name }}</b></td><td>{{ r.seatCount || 9 }}</td><td>{{ r.createAdminName || '—' }}</td><td>{{ fmt(r.createTime) }}</td><td><button class="st-btn link" @click="openSeats(r)">座位码</button><button class="st-btn link danger-text" @click="deleteRoom(r)">删除</button></td></tr>
+      </tbody></table><div v-if="!rooms.length" class="st-empty" style="margin:12px">暂无牌桌</div></div>
+      <div v-else class="st-table-wrap"><table class="st-table"><thead><tr><th>ID</th><th>卡座号</th><th>卡座名称</th><th>排序</th><th>状态</th><th>操作</th></tr></thead><tbody>
+        <tr v-for="b in booths" :key="b.id"><td>{{ b.id }}</td><td>{{ b.boothNo }}</td><td><b>{{ b.name }}</b></td><td>{{ b.sort }}</td><td><span class="st-tag" :class="b.status===1?'green':'gray'">{{ b.status===1?'启用':'停用' }}</span></td><td><button class="st-btn link" @click="openBoothModal(b)">编辑</button><button class="st-btn link danger-text" @click="deleteBooth(b)">删除</button></td></tr>
+      </tbody></table><div v-if="!booths.length" class="st-empty" style="margin:12px">暂无卡座</div></div>
     </div>
-    <div v-if="room" class="st-panel">
-      <div class="st-panel-head"><div><h2>{{ room.name }} · 座位码</h2><span class="st-tiny">点击单座下载 PNG；整桌下载 ZIP</span></div><div class="st-inline"><button class="st-btn ghost sm" @click="openRoom(room)">刷新</button><button class="st-btn primary sm" @click="downloadRoom">下载整桌 ZIP</button></div></div>
-      <div class="seat-grid">
-        <div class="seat-card" v-for="n in room.seatCount || 9" :key="n">
-          <div class="seat-no">座位 {{ n }}</div>
-          <img v-if="images[n]" :src="images[n]" alt="座位码" />
-          <div v-else class="st-tiny">生成中…</div>
-          <button class="st-btn link" @click="download(n)">下载 PNG</button>
-        </div>
-      </div>
-    </div>
+
+    <div v-if="roomModal" class="st-modal-bg" @click.self="roomModal=false"><div class="st-modal"><div class="st-panel-head"><h2>新增牌桌</h2><button class="st-btn ghost sm" @click="roomModal=false">关闭</button></div><div class="form-row"><label>牌桌名称</label><input v-model="roomForm.name" class="st-input" maxlength="40" placeholder="例如：一号桌"/></div><div class="form-grid"><div class="form-row"><label>牌桌 ID</label><input v-model.number="roomForm.tableId" type="number" class="st-input" placeholder="不填自动生成"/></div><div class="form-row"><label>座位数量</label><input v-model.number="roomForm.seatCount" type="number" min="1" max="30" class="st-input"/></div></div><button class="st-btn primary" style="width:100%;margin-top:8px" @click="saveRoom">保存</button></div></div>
+
+    <div v-if="boothModal" class="st-modal-bg" @click.self="boothModal=false"><div class="st-modal"><div class="st-panel-head"><h2>{{ boothForm.id?'编辑卡座':'新增卡座' }}</h2><button class="st-btn ghost sm" @click="boothModal=false">关闭</button></div><div class="form-grid"><div class="form-row"><label>卡座号</label><input v-model.number="boothForm.boothNo" type="number" class="st-input" placeholder="不填自动生成"/></div><div class="form-row"><label>排序</label><input v-model.number="boothForm.sort" type="number" class="st-input"/></div></div><div class="form-row"><label>卡座名称</label><input v-model="boothForm.name" class="st-input" maxlength="40"/></div><div class="st-inline"><label class="st-tiny"><input v-model.number="boothForm.status" type="checkbox" :true-value="1" :false-value="0"/> 启用</label></div><button class="st-btn primary" style="width:100%;margin-top:8px" @click="saveBooth">保存</button></div></div>
+
+    <div v-if="seatOpen" class="seat-bg" @click.self="seatOpen=false"><div class="seat-panel">
+      <div class="st-panel-head"><div><h2>{{ selectedRoom?.name }} · 座位码</h2><span class="st-tiny">生成、下载和复制座位码链接</span></div><button class="st-btn ghost sm" @click="seatOpen=false">关闭</button></div>
+      <div class="env-tabs"><button v-for="e in envs" :key="e.value" :class="{on:env===e.value}" @click="switchEnv(e.value)">{{ e.label }}</button><span class="st-spacer"/><span class="st-tiny">已生成 {{ seats.filter(s=>s.generated).length }} / {{ seats.length }} 个</span><button class="st-btn ghost sm" @click="generateAll">生成本桌全部</button><button class="st-btn primary sm" @click="downloadAll">下载本桌全部</button></div>
+      <div class="seat-grid"><div v-for="s in seats" :key="s.seatNo" class="seat-card"><div class="seat-head"><b>{{ s.seatNo }}号位</b><span class="st-tag" :class="s.generated?'green':'gray'">{{ s.generated?'已生成':'未生成' }}</span></div><div class="seat-name">{{ selectedRoom?.name }}</div><img v-if="seatImages[s.seatNo]" :src="seatImages[s.seatNo]" alt="座位码"/><div v-else class="seat-placeholder">未生成</div><div v-if="s.generated" class="seat-link" :title="s.qrUrl">{{ shortLink(s) }}</div><div class="seat-actions"><button class="st-btn link" @click="regenerate(s)">重新生成</button><button class="st-btn link" @click="copyLink(s)">复制链接</button><button class="st-btn link" @click="downloadSeat(s)">下载</button></div></div></div>
+      <div v-if="!seats.length" class="st-empty">该牌桌暂无座位</div>
+    </div></div>
   </div>
 </template>
 
 <style scoped>
-.room-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}.room-card{background:#0d0d0d;border:1px solid var(--st-border);border-radius:8px;padding:12px}.room-card.on{border-color:var(--st-accent)}.room-top{display:flex;justify-content:space-between;align-items:center}.room-top b{font-size:13px}.room-card p{margin:4px 0 10px}.seat-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:8px}.seat-card{background:#0d0d0d;border:1px solid var(--st-border);border-radius:8px;padding:8px;text-align:center}.seat-card img{width:128px;height:128px;margin:4px auto;background:#fff;padding:4px;border-radius:3px}.seat-no{font-size:11px;color:var(--st-text-2);margin-bottom:4px}.seat-card .st-btn{font-size:10px}@media(max-width:1100px){.room-grid{grid-template-columns:1fr 1fr}.seat-grid{grid-template-columns:repeat(3,1fr)}}@media(max-width:700px){.room-grid,.seat-grid{grid-template-columns:1fr}}
+.tabs,.env-tabs{display:flex;gap:4px;border-bottom:1px solid var(--st-border);margin-bottom:12px;align-items:center}.tabs button,.env-tabs button{border:0;background:transparent;color:var(--st-muted);padding:8px 14px;border-bottom:2px solid transparent;font-size:12px}.tabs button.on,.env-tabs button.on{color:var(--st-text);border-bottom-color:var(--st-accent)}.st-spacer{flex:1}.danger-text{color:#f08a8f!important}.form-row{margin-bottom:10px}.form-row label{display:block;font-size:10px;color:var(--st-muted);margin-bottom:4px}.form-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.st-modal-bg,.seat-bg{position:fixed;inset:0;background:#000000d9;z-index:80;display:flex;align-items:center;justify-content:center;padding:20px}.st-modal{width:min(520px,100%);background:#111;border:1px solid var(--st-border-2);border-radius:12px;padding:18px}.seat-panel{width:min(1120px,100%);max-height:92vh;overflow:auto;background:#111;border:1px solid var(--st-border-2);border-radius:12px;padding:18px}.seat-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}.seat-card{border:1px solid var(--st-border);border-radius:8px;padding:9px;background:#0d0d0d;text-align:center}.seat-head{display:flex;justify-content:space-between;align-items:center;font-size:12px}.seat-name{font-size:10px;color:var(--st-muted);margin:3px 0}.seat-card img{width:150px;height:150px;background:#fff;padding:4px;border-radius:3px;margin:4px auto;display:block}.seat-placeholder{height:150px;display:grid;place-items:center;color:var(--st-muted-2);font-size:11px;border:1px dashed var(--st-border);margin:4px 0}.seat-link{font-family:var(--st-font-mono,monospace);font-size:9px;color:var(--st-gold,#c9aa6e);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.seat-actions{display:flex;justify-content:center;gap:5px;flex-wrap:wrap;margin-top:4px}.seat-actions .st-btn{font-size:10px}@media(max-width:1000px){.seat-grid{grid-template-columns:repeat(3,1fr)}}@media(max-width:700px){.seat-grid{grid-template-columns:repeat(2,1fr)}.seat-card img{width:110px;height:110px}.seat-panel{padding:12px}}
 </style>

@@ -34,6 +34,18 @@ public class QrCodeController {
         return ResponseEntity.ok().contentType(MediaType.IMAGE_PNG).body(qr.seatPng(roomId, seatNo));
     }
 
+    @GetMapping("/room/{roomId}/seats")
+    @PreAuthorize("@perm.has('battle:view')")
+    public ApiResult<Map<String, Object>> roomSeats(@PathVariable Long roomId, @RequestParam(required = false) String env) {
+        return ApiResult.ok(qr.roomSeatCodes(roomId, env));
+    }
+
+    @PostMapping("/room/{roomId}/generate")
+    @PreAuthorize("@perm.has('battle:create')")
+    public ApiResult<List<Map<String, Object>>> generateRoom(@PathVariable Long roomId, @RequestParam(required = false) String env) {
+        return ApiResult.ok(qr.generateRoom(roomId, env));
+    }
+
     @GetMapping("/seats")
     @PreAuthorize("@perm.has('battle:view')")
     public ApiResult<List<Map<String, Object>>> seats(@RequestParam Long roomId) {

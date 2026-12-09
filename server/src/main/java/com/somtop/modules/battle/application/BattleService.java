@@ -64,12 +64,26 @@ public class BattleService {
         this.jdbc = jdbc;
     }
 
-    public Map<String, Object> page(Integer status, int page, int pageSize) {
+    public Map<String, Object> page(Integer status, Long battleId, Long templateId, String playerSid,
+                                    String createdFrom, String createdTo, int page, int pageSize) {
         int p = Math.max(1, page); int size = Math.min(100, Math.max(1, pageSize));
-        List<BattleVO> rows = battleMapper.page(TenantContext.tenantId(), TenantContext.storeId(), status, (p - 1) * size, size)
+        LocalDateTime from = parseDate(createdFrom, false), to = parseDate(createdTo, true);
+        List<BattleVO> rows = battleMapper.page(TenantContext.tenantId(), TenantContext.storeId(), status, battleId,
+                        templateId, blank(playerSid), from, to, (p - 1) * size, size)
                 .stream().map(this::toVO).toList();
-        return Map.of("rows", rows, "total", battleMapper.count(TenantContext.tenantId(), TenantContext.storeId(), status), "page", p, "pageSize", size);
+        return Map.of("rows", rows, "total", battleMapper.count(TenantContext.tenantId(), TenantContext.storeId(), status,
+                battleId, templateId, blank(playerSid), from, to), "page", p, "pageSize", size);
     }
+
+    private LocalDateTime parseDate(String value, boolean end) {
+        if (value == null || value.isBlank()) return null;
+        try {
+            LocalDateTime d = LocalDateTime.parse(value.length() == 10 ? value + (end ? "T23:59:59" : "T00:00:00") : value.replace(' ', 'T'));
+            return d;
+        } catch (Exception e) { throw new BusinessException(ErrorCode.BAD_REQUEST, "日期格式不正确"); }
+    }
+
+    private String blank(String value) { return value == null || value.isBlank() ? null : value; }
 
     public BattleDetailVO detail(Long id) {
         BattleEntity battle = battleMapper.findOne(id, TenantContext.tenantId(), TenantContext.storeId());
@@ -111,7 +125,8 @@ public class BattleService {
         battle.templateId = template.id; battle.templateVersion = template.templateVersion;
         battle.name = req.name(); battle.status = 0;
         battle.roomName = rooms.stream().map(r -> r.name).collect(Collectors.joining(" / "));
-        battle.openTime = req.openTime(); battle.startTime = req.startTime();
+        battle.openTime = req.openTime(); battle.startTime = req.startTime(); battle.expectedStartAt = req.startTime(); battle.createdBy = TenantContext.userId();
+        battle.remark = req.remark();
         battle.snapshotJson = snapshot.toString();
         battleMapper.insert(battle);
         for (RoomEntity room : rooms) {
@@ -145,6 +160,7 @@ public class BattleService {
         }
         battle.status = 2; battle.startTime = LocalDateTime.now();
         battleMapper.updateById(battle);
+        workLog(battle);
         action(id, null, "START", Map.of(), null);
         return detail(id);
     }
@@ -344,9 +360,21 @@ public class BattleService {
     public List<WorkLogVO> workLogs(Long battleId) {
         BattleEntity battle = battleMapper.findOne(battleId, TenantContext.tenantId(), TenantContext.storeId());
         if (battle == null) throw new BusinessException(ErrorCode.NOT_FOUND, "比赛不存在");
-        // M3 只返回当前操作人的工时记录；M6 扩为列表
-        WorkLogEntity log = workLogMapper.find(TenantContext.tenantId(), TenantContext.storeId(), battleId, TenantContext.userId());
-        return log == null ? List.of() : List.of(new WorkLogVO(log.id, log.battleId, log.dealerId, log.minutes, log.status));
+        return workLogMapper.listByBattle(TenantContext.tenantId(), TenantContext.storeId(), battleId).stream()
+                .map(w -> new WorkLogVO(w.id, w.battleId, w.dealerId, w.dealerName, w.minutes, w.status, w.createdAt)).toList();
+    }
+
+    @Transactional
+    public WorkLogVO updateWorkLog(Long battleId, Long logId, WorkLogUpdateRequest req) {
+        BattleEntity battle = battleMapper.findOne(battleId, TenantContext.tenantId(), TenantContext.storeId());
+        if (battle == null) throw new BusinessException(ErrorCode.NOT_FOUND, "比赛不存在");
+        WorkLogEntity log = workLogMapper.findById(logId, TenantContext.tenantId(), TenantContext.storeId());
+        if (log == null || !Objects.equals(log.battleId, battleId)) throw new BusinessException(ErrorCode.NOT_FOUND, "工时记录不存在");
+        int minutes = req.minutes() == null ? log.minutes : Math.max(1, req.minutes());
+        int status = req.status() == null ? log.status : (req.status() == 0 ? 0 : 1);
+        workLogMapper.updateMinutes(logId, minutes, status, TenantContext.userId());
+        auditService.record("BATTLE_WORKLOG_UPDATE", "BATTLE", battleId, 1, Map.of("logId", logId, "minutes", minutes, "status", status));
+        return new WorkLogVO(logId, battleId, log.dealerId, null, minutes, status, null);
     }
 
     private BattleEntity lock(Long id) {
@@ -420,15 +448,23 @@ public class BattleService {
     }
 
     private BattleVO toVO(BattleEntity b) {
-        String templateName = "";
         BattleTemplateEntity t = templateMapper.findOne(b.templateId, b.tenantId, b.storeId);
-        if (t != null) templateName = t.name;
+        String templateName = t == null ? "" : t.name;
+        String type = t == null ? null : t.battleType;
+        String code = t == null ? null : t.code;
+        List<BattleTableEntity> tables = tableMapper.listByBattle(b.tenantId, b.storeId, b.id);
+        String tableNames = tables.stream().map(x -> x.tableName).collect(Collectors.joining("、"));
         int playerCount = playerMapper.countByBattle(b.tenantId, b.storeId, b.id);
-        int tableCount = tableMapper.listByBattle(b.tenantId, b.storeId, b.id).size();
-        return new BattleVO(b.id, b.name, b.status, templateName, b.roomName, b.openTime, b.startTime, playerCount, tableCount);
+        return new BattleVO(b.id, b.name, b.status, templateName, b.roomName, b.openTime, b.startTime,
+                playerCount, tables.size(), type, code, b.templateVersion, tableNames, b.expectedStartAt, b.createdAt,
+                b.settledAt, b.endTime, b.createdByName, b.pendingCount == null ? 0 : b.pendingCount,
+                b.confirmedCount == null ? 0 : b.confirmedCount, b.remark);
     }
 
     private BattleVO toVO(BattleView v) {
-        return new BattleVO(v.id, v.name, v.status, v.templateName, v.roomName, v.openTime, v.startTime, v.playerCount, v.tableCount);
+        return new BattleVO(v.id, v.name, v.status, v.templateName, v.roomName, v.openTime, v.startTime,
+                v.playerCount, v.tableCount, v.battleType, v.templateCode, v.templateVersion, v.tableNames, v.expectedStartAt,
+                v.createdAt, v.settledAt, v.endTime, v.createdByName, v.pendingCount == null ? 0 : v.pendingCount,
+                v.confirmedCount == null ? 0 : v.confirmedCount, v.remark);
     }
 }

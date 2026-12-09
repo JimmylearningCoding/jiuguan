@@ -47,6 +47,27 @@ public class QrCodeService {
         return png(seatUrl(roomId, seatNo), 320);
     }
 
+    public Map<String, Object> roomSeatCodes(Long roomId, String env) {
+        Map<String, Object> room = room(roomId);
+        String e = normalizeEnv(env);
+        List<Map<String, Object>> rows = jdbc.queryForList("SELECT seat_no AS seatNo,qr_url AS qrUrl FROM bt_seat_qrcode WHERE tenant_id=? AND store_id=? AND room_id=? AND env=? AND deleted_at IS NULL", TenantContext.tenantId(), TenantContext.storeId(), roomId, e);
+        Map<Integer, String> generated = new HashMap<>();
+        for (Map<String, Object> r : rows) generated.put(((Number) r.get("seatNo")).intValue(), String.valueOf(r.get("qrUrl")));
+        int count = ((Number) room.get("seatCount")).intValue();
+        List<Map<String, Object>> seats = new java.util.ArrayList<>();
+        for (int i = 1; i <= count; i++) {
+            seats.add(Map.of("seatNo", i, "generated", generated.containsKey(i), "qrUrl", generated.getOrDefault(i, "")));
+        }
+        return Map.of("room", room, "env", e, "seats", seats);
+    }
+
+    public List<Map<String, Object>> generateRoom(Long roomId, String env) {
+        Map<String, Object> room = room(roomId);
+        int count = ((Number) room.get("seatCount")).intValue();
+        for (int i = 1; i <= count; i++) ensureSeatCode(roomId, i, env);
+        return (List<Map<String, Object>>) roomSeatCodes(roomId, env).get("seats");
+    }
+
     public List<Map<String, Object>> listSeatCodes(Long roomId) {
         return jdbc.queryForList("SELECT id,room_id AS roomId,seat_no AS seatNo,env,qr_url AS qrUrl,updated_at AS updatedAt FROM bt_seat_qrcode WHERE tenant_id=? AND store_id=? AND room_id=? AND deleted_at IS NULL ORDER BY seat_no,env", TenantContext.tenantId(), TenantContext.storeId(), roomId);
     }

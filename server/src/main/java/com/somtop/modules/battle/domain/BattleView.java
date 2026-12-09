@@ -12,4 +12,16 @@ public class BattleView {
     public LocalDateTime startTime;
     public Integer playerCount;
     public Integer tableCount;
+    public String battleType;
+    public String templateCode;
+    public Integer templateVersion;
+    public String tableNames;
+    public java.time.LocalDateTime expectedStartAt;
+    public java.time.LocalDateTime createdAt;
+    public java.time.LocalDateTime settledAt;
+    public java.time.LocalDateTime endTime;
+    public String createdByName;
+    public Integer pendingCount;
+    public Integer confirmedCount;
+    public String remark;
 }

@@ -19,9 +19,14 @@ public class BattleController {
     @GetMapping
     @PreAuthorize("@perm.has('battle:view')")
     public ApiResult<Map<String, Object>> list(@RequestParam(required = false) Integer status,
+                                               @RequestParam(required = false) Long battleId,
+                                               @RequestParam(required = false) Long templateId,
+                                               @RequestParam(required = false) String playerSid,
+                                               @RequestParam(required = false) String createdFrom,
+                                               @RequestParam(required = false) String createdTo,
                                                @RequestParam(defaultValue = "1") int page,
                                                @RequestParam(defaultValue = "20") int pageSize) {
-        return ApiResult.ok(service.page(status, page, pageSize));
+        return ApiResult.ok(service.page(status, battleId, templateId, playerSid, createdFrom, createdTo, page, pageSize));
     }
 
     @PostMapping
@@ -93,4 +98,11 @@ public class BattleController {
     @GetMapping("/{id}/work-logs")
     @PreAuthorize("@perm.has('battle:view')")
     public ApiResult<List<WorkLogVO>> workLogs(@PathVariable Long id) { return ApiResult.ok(service.workLogs(id)); }
+
+    @PutMapping("/{id}/work-logs/{logId}")
+    @PreAuthorize("@perm.has('battle:create')")
+    public ApiResult<WorkLogVO> updateWorkLog(@PathVariable Long id, @PathVariable Long logId,
+                                              @RequestBody WorkLogUpdateRequest request) {
+        return ApiResult.ok(service.updateWorkLog(id, logId, request));
+    }
 }

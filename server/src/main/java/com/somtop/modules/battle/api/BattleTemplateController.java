@@ -49,6 +49,20 @@ public class BattleTemplateController {
     @PreAuthorize("@perm.has('battle:create')")
     public ApiResult<RoomVO> createRoom(@Valid @RequestBody RoomRequest request) { return ApiResult.ok(service.createRoom(request)); }
 
+    @DeleteMapping("/rooms/{id}")
+    @PreAuthorize("@perm.has('battle:create')")
+    public ApiResult<Void> deleteRoom(@PathVariable Long id) { service.deleteRoom(id); return ApiResult.ok(null); }
+
+    @PutMapping("/booths/{id}")
+    @PreAuthorize("@perm.has('battle:create')")
+    public ApiResult<BoothVO> updateBooth(@PathVariable Long id, @Valid @RequestBody BoothRequest request) {
+        return ApiResult.ok(service.updateBooth(id, request));
+    }
+
+    @DeleteMapping("/booths/{id}")
+    @PreAuthorize("@perm.has('battle:create')")
+    public ApiResult<Void> deleteBooth(@PathVariable Long id) { service.deleteBooth(id); return ApiResult.ok(null); }
+
     @GetMapping("/booths")
     @PreAuthorize("@perm.has('battle:view')")
     public ApiResult<List<BoothVO>> booths() { return ApiResult.ok(service.booths()); }
