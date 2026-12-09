@@ -20,11 +20,23 @@ if ! docker inspect "$MYSQL_NAME" >/dev/null 2>&1; then
     -e MYSQL_ROOT_PASSWORD="$DB_PASSWORD" -e MYSQL_DATABASE=somtop -e TZ=Asia/Shanghai \
     -p "${MYSQL_PORT}:3306" mysql:8.0 >/dev/null
 else
+  mapped="$(docker port "$MYSQL_NAME" 3306/tcp 2>/dev/null | head -1 | sed 's/.*://' || true)"
+  if [ -n "$mapped" ] && [ "$mapped" != "$MYSQL_PORT" ]; then
+    echo "错误：$MYSQL_NAME 已存在但映射端口为 $mapped，不是 $MYSQL_PORT"
+    echo "请使用 MYSQL_PORT=$mapped，或 docker rm -f $MYSQL_NAME 后重试"
+    exit 1
+  fi
   docker start "$MYSQL_NAME" >/dev/null 2>&1 || true
 fi
 if ! docker inspect "$REDIS_NAME" >/dev/null 2>&1; then
   docker run -d --name "$REDIS_NAME" -p "${REDIS_PORT}:6379" redis:7 >/dev/null
 else
+  mapped="$(docker port "$REDIS_NAME" 6379/tcp 2>/dev/null | head -1 | sed 's/.*://' || true)"
+  if [ -n "$mapped" ] && [ "$mapped" != "$REDIS_PORT" ]; then
+    echo "错误：$REDIS_NAME 已存在但映射端口为 $mapped，不是 $REDIS_PORT"
+    echo "请使用 REDIS_PORT=$mapped，或 docker rm -f $REDIS_NAME 后重试"
+    exit 1
+  fi
   docker start "$REDIS_NAME" >/dev/null 2>&1 || true
 fi
 printf "等待 MySQL"

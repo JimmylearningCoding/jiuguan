@@ -27,7 +27,7 @@ Java 17 + Spring Boot 3.3 + Vue 3 的 SOMTOP 四端复刻系统：管理后台�
 ```bash
 java -version      # 17
 mvn -v             # 3.9+
-node -v            # 20+（建议 20/22 LTS）
+node -v            # 22 LTS 推荐（20 也可构建，但 Element Plus 依赖可能警告）
 npm -v             # 10+
 docker -v          # Docker Desktop / Colima
 docker compose version
@@ -41,6 +41,8 @@ brew install --cask temurin@17
 brew install maven node docker
 # 或使用 Docker Desktop / OrbStack / Colima
 ```
+
+Node 版本建议使用 22 LTS；Node 20 可以运行，但安装依赖时可能看到 `@vueuse/core` engine 警告。
 
 Windows 建议使用 WSL2 + Ubuntu，按上面的 Linux 依赖安装；不要直接依赖 Windows 原生路径。
 
@@ -364,7 +366,29 @@ docker logs somtop-redis-local
 
 MySQL 首次初始化需要 20–60 秒，等 `mysqladmin ping` 成功再启动后端。
 
-### 2. 端口被占用
+### 2. 端口被占用 / 旧容器端口不一致
+
+如果已有 `somtop-mysql-local` 容器但映射的是 3308 等其他端口，`dev-up.sh` 会复用旧容器，导致后端按 3307 连接失败。先确认：
+
+```bash
+docker port somtop-mysql-local
+docker port somtop-redis-local
+```
+
+要么用对应端口启动：
+
+```bash
+MYSQL_PORT=3308 REDIS_PORT=6381 ./scripts/dev-up.sh
+```
+
+要么删除旧容器重建（会清空本地数据）：
+
+```bash
+docker rm -f somtop-mysql-local somtop-redis-local
+./scripts/dev-up.sh
+```
+
+### 3. 端口被占用
 
 ```bash
 lsof -nP -iTCP:8080 -sTCP:LISTEN
@@ -373,20 +397,20 @@ lsof -nP -iTCP:5273 -sTCP:LISTEN
 
 换端口时，后端改 `SERVER_PORT`，前端用 `npx vite --port 52xx`，并确认 `vite.config.ts` 的代理仍是 `127.0.0.1:8080`。
 
-### 3. 登录 401 / 验证码错误
+### 4. 登录 401 / 验证码错误
 
 - 管理后台租户码必须是 `somtop`；
 - 本地顾客验证码看页面上的 debugCode，或等 5 分钟重新获取；
 - 平台 MFA 本地固定 `123456`；
 - 密码区分大小写。
 
-### 4. 前端改了没生效
+### 5. 前端改了没生效
 
 - 强制刷新 `Cmd+Shift+R` / `Ctrl+Shift+R`；
 - 顾客/荷官 PWA 在开发模式不应注册 Service Worker；
 - 确认 Vite 进程已重启。
 
-### 5. Flyway 迁移失败
+### 6. Flyway 迁移失败
 
 不要手工改已经执行过的 V 文件；本地可重建（**会清空数据**）：
 
@@ -398,7 +422,7 @@ docker rm -f somtop-mysql-local somtop-redis-local
 
 生产环境禁止用 `down -v` 清库。
 
-### 6. 图片上传 404
+### 7. 图片上传 404
 
 图片默认保存在 `server/uploads`，通过 `/uploads/**` 访问。确认后端工作目录是 `server/`，并且 `somtop.upload.dir` 未被改到不存在的位置。
 
