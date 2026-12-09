@@ -82,6 +82,7 @@ public class CatalogService {
     public ItemVO createItem(ItemRequest req) {
         validateType(req.itemType());
         validatePackage(req);
+        validateDrink(req);
         ItemEntity item = new ItemEntity();
         item.tenantId = TenantContext.tenantId(); item.storeId = TenantContext.storeId();
         item.itemType = req.itemType(); item.categoryId = req.categoryId(); item.name = req.name(); item.unit = req.unit();
@@ -102,6 +103,7 @@ public class CatalogService {
         if (item == null) throw new BusinessException(ErrorCode.NOT_FOUND, "商品不存在");
         validateType(req.itemType());
         validatePackage(req);
+        validateDrink(req);
         item.itemType = req.itemType(); item.categoryId = req.categoryId(); item.name = req.name(); item.unit = req.unit();
         item.description = req.description(); item.iconUrl = req.iconUrl(); item.sort = req.sort() == null ? 0 : req.sort();
         if (req.sellStatus() != null) item.sellStatus = req.sellStatus();
@@ -171,6 +173,7 @@ public class CatalogService {
             sku.tenantId = TenantContext.tenantId(); sku.storeId = TenantContext.storeId();
             sku.itemId = itemId; sku.skuCode = s.skuCode(); sku.specsJson = s.specsJson();
             sku.cashPriceCent = s.cashPriceCent(); sku.unitsPrice = s.unitsPrice();
+            sku.drinkCardItemId = s.drinkCardItemId();
             skuMapper.insert(sku);
         }
     }
@@ -190,6 +193,27 @@ public class CatalogService {
     private void validateType(String type) {
         if (!List.of("TICKET", "DRINK_CARD", "PRODUCT", "PACKAGE", "GIFT", "PHYSICAL", "FRAGMENT").contains(type)) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "非法商品类型");
+        }
+    }
+
+    private void validateDrink(ItemRequest req) {
+        if (!"PRODUCT".equals(req.itemType())) return;
+        boolean enabled = req.sellStatus() == null || req.sellStatus() == 1;
+        if (enabled && (req.skus() == null || req.skus().isEmpty())) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "启用饮品必须至少配置一个酒卡结算规格");
+        }
+        if (req.skus() == null) return;
+        for (SkuInput sku : req.skus()) {
+            if (sku.unitsPrice() == null || sku.unitsPrice() <= 0) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "饮品酒卡价须为正整数 Units");
+            }
+            if (sku.drinkCardItemId() == null) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "饮品规格必须选择结算酒卡");
+            }
+            ItemEntity card = itemMapper.findOne(sku.drinkCardItemId(), TenantContext.tenantId(), TenantContext.storeId());
+            if (card == null || !"DRINK_CARD".equals(card.itemType) || card.sellStatus == null || card.sellStatus != 1) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "结算酒卡不存在、跨店或已停用");
+            }
         }
     }
 
@@ -216,7 +240,7 @@ public class CatalogService {
 
     private ItemVO toVO(ItemEntity i) {
         List<SkuVO> skus = skuMapper.listByItem(i.tenantId, i.storeId, i.id).stream()
-                .map(s -> new SkuVO(s.id, s.skuCode, s.specsJson, s.cashPriceCent, s.unitsPrice)).toList();
+                .map(s -> new SkuVO(s.id, s.skuCode, s.specsJson, s.cashPriceCent, s.unitsPrice, s.drinkCardItemId)).toList();
         List<ComponentVO> comps = componentMapper.listByPackage(i.tenantId, i.storeId, i.id).stream()
                 .map(c -> new ComponentVO(c.id, c.compItemId, c.compType, c.quantity, c.expireDays)).toList();
         return new ItemVO(i.id, i.itemType, i.categoryId, i.name, i.unit, i.description, i.iconUrl, i.sellStatus, i.isCore, i.sort, skus, comps, optionGroups(i.id));

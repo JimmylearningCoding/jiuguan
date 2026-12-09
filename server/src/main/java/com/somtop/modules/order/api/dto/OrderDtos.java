@@ -23,7 +23,8 @@ public final class OrderDtos {
     public record CancelRequest(String reason) {}
 
     public record OrderVO(Long id, Long playerId, String sid, String playerName, Integer status,
-                          Long totalCent, Long paidCent, Long refundedCent, String deliveryType,
+                          Long totalCent, Long drinkCardItemId, Long drinkCardUnits,
+                          Long paidCent, Long refundedCent, String deliveryType,
                           String deliveryPosition, String remark, Integer itemCount,
                           String createdAt, String completedAt) {}
     public record OrderItemVO(Long id, Long itemId, Long skuId, Integer quantity, Long unitPriceCent,

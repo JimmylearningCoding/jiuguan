@@ -28,7 +28,7 @@ class PackageConfigurationTest {
         ItemEntity drink = new ItemEntity(); drink.itemType = "DRINK_CARD";
         when(items.findOne(10L, 1L, 11L)).thenReturn(ticket);
         when(items.findOne(12L, 1L, 11L)).thenReturn(drink);
-        var price = List.of(new SkuInput("one", null, 10000L, null));
+        var price = List.of(new SkuInput("one", null, 10000L, null, null));
         var legacy = new ItemRequest("PACKAGE", null, "旧赠券套餐", "份", null, null, 1, 0, 0,
                 price, List.of(new ComponentInput(10L, "TICKET", 1, null),
                         new ComponentInput(12L, "DRINK_CARD", 2, null)), List.of());

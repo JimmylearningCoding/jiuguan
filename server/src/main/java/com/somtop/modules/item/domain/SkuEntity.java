@@ -14,4 +14,5 @@ public class SkuEntity {
     public String specsJson;
     public Long cashPriceCent;
     public Long unitsPrice;
+    public Long drinkCardItemId;
 }

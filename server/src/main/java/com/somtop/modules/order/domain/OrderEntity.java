@@ -14,6 +14,8 @@ public class OrderEntity {
     public Long playerId;
     public Integer status;
     public Long totalCent;
+    public Long drinkCardItemId;
+    public Long drinkCardUnits;
     public String deliveryType;
     public String deliveryPosition;
     public String remark;

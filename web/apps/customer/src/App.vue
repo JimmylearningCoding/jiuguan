@@ -36,6 +36,11 @@ const packages = ref<any[]>([])
 const selectedPackageId = ref<number>(0)
 const joining = ref(false)
 const cart = ref<any[]>([])
+const activeCategory = ref<number | null>(null)
+const deliveryPosition = ref('')
+const orderRemark = ref('')
+const submittingOrder = ref(false)
+const orderKey = ref('')
 const assets = ref<any>(null)
 const debts = ref<any[]>([])
 const gifts = ref<any[]>([])
@@ -53,7 +58,10 @@ const seatPackages = computed(() => packages.value.filter((p:any) => p.gameCardI
 
 const currentStore = computed(() => home.value.store || {})
 const myAssets = computed(() => assets.value || home.value.assets || {})
-const cartTotal = computed(() => cart.value.reduce((s, x) => s + x.price * x.quantity, 0))
+const cartTotalUnits = computed(() => cart.value.reduce((s, x) => s + x.units * x.quantity, 0))
+const drinkItems = computed(() => (catalog.value.items || []).filter((i: any) => i.itemType === 'PRODUCT' && i.sellStatus === 1))
+const drinkCategories = computed(() => (catalog.value.categories || []).filter((c: any) => c.status === 1 && drinkItems.value.some((i: any) => i.categoryId === c.id)))
+const visibleDrinkItems = computed(() => drinkItems.value.filter((i: any) => activeCategory.value === null || i.categoryId === activeCategory.value))
 const nextTier = computed(() => {
   const tiers = rankData.value.tiers || []
   const score = rankData.value.score || 0
@@ -81,7 +89,20 @@ function fail(e: unknown) {
   error.value = message || (e instanceof Error ? e.message : '操作失败')
 }
 function money(c: number | undefined | null) { return '¥' + ((c || 0) / 100).toFixed(2) }
-function statusText(s: number) { return ({ 0: '待收款', 1: '配送中', 2: '已完成', 3: '已关闭', 4: '已退款' } as any)[s] || '—' }
+function orderStatusText(o: any) {
+  if (o.deliveryType === 'DRINK_CARD') return ({ 0: '核销处理中', 1: '待交付', 2: '已交付', 3: '已关闭', 4: '已退款' } as any)[o.status] || '—'
+  return ({ 0: '待确认', 1: '处理中', 2: '已完成', 3: '已关闭', 4: '已退款' } as any)[o.status] || '—'
+}
+function cardUnits(units: number | null | undefined) { return `${Number(((units || 0) / 1000).toFixed(3))} 张酒卡` }
+function specText(sku: any) {
+  if (sku?.specsJson) {
+    try {
+      const value = JSON.parse(sku.specsJson)
+      if (value && typeof value === 'object') return Object.entries(value).map(([k, v]) => `${k}:${v}`).join(' · ')
+    } catch { /* 后端快照仍是规格依据，非法展示 JSON 时回退编码。 */ }
+  }
+  return sku?.skuCode || '标准规格'
+}
 function giftStatus(s: number) { return ({ 0: '可用', 1: '已核销', 2: '已过期', 3: '已作废' } as any)[s] || '—' }
 function battleStatus(s: number) { return ({ 0: '未开始', 1: '开放落座', 2: '进行中', 3: '已结算', 4: '已作废' } as any)[s] || '—' }
 
@@ -143,6 +164,7 @@ async function doLogout() { try { await customerLogout() } finally { clearSessio
 function resetPrivateData() {
   home.value = {}; rankings.value = []; rankData.value = {}; orders.value = []; catalog.value = { categories: [], items: [] }
   cart.value = []; assets.value = null; debts.value = []; gifts.value = []; packages.value = []; selectedPackageId.value = 0
+  activeCategory.value = null; deliveryPosition.value = ''; orderRemark.value = ''; orderKey.value = ''; submittingOrder.value = false
   battleDetail.value = null; battleOpen.value = false; seatResult.value = null; activeTableId.value = null
   tab.value = 'home'
 }
@@ -340,21 +362,37 @@ async function scanCamera() {
   }
 }
 function addCart(item: any, sku: any) {
-  const key = `${item.id}:${sku?.id || 0}`
+  if (!sku || !sku.drinkCardItemId || !Number(sku.unitsPrice)) { error.value = '该规格尚未配置酒卡价格，请联系门店'; return }
+  if (cart.value.some(x => x.drinkCardItemId !== sku.drinkCardItemId)) { error.value = '不同酒卡请分单结算'; return }
+  const key = `${item.id}:${sku.id}`
   const exists = cart.value.find(x => x.key === key)
-  if (exists) exists.quantity++
-  else cart.value.push({ key, itemId: item.id, skuId: sku?.id || null, name: item.name, price: sku?.cashPriceCent || 0, quantity: 1 })
-  ok('已加入点单')
+  if (exists) exists.quantity = Math.min(99, exists.quantity + 1)
+  else cart.value.push({ key, itemId: item.id, skuId: sku.id, name: item.name, spec: specText(sku), units: Number(sku.unitsPrice), drinkCardItemId: sku.drinkCardItemId, quantity: 1 })
+  orderKey.value = ''
+  ok('已加入酒卡点单')
 }
-function removeCart(i: number) { cart.value.splice(i, 1) }
+function changeCartQuantity(x: any, delta: number) {
+  x.quantity = Math.max(0, Math.min(99, x.quantity + delta))
+  if (!x.quantity) cart.value = cart.value.filter(v => v.key !== x.key)
+  orderKey.value = ''
+}
+function removeCart(i: number) { cart.value.splice(i, 1); orderKey.value = '' }
 async function submitOrder() {
+  if (submittingOrder.value) return
   if (!cart.value.length) { error.value = '购物车为空'; return }
+  if (!deliveryPosition.value.trim()) { error.value = '请填写桌位或送达位置'; return }
+  submittingOrder.value = true; error.value = ''
+  if (!orderKey.value) orderKey.value = crypto.randomUUID()
   try {
-    const body = { items: cart.value.map(x => ({ itemId: x.itemId, skuId: x.skuId, quantity: x.quantity })), deliveryType: 'PICKUP', deliveryPosition: '顾客端', remark: '顾客自助点单' }
-    const res = await http.post<ApiResult<any>>('/v1/customer/orders', body, { headers: { 'Idempotency-Key': `cust-order:${Date.now()}` } })
+    const body = { items: cart.value.map(x => ({ itemId: x.itemId, skuId: x.skuId, quantity: x.quantity })), deliveryPosition: deliveryPosition.value.trim(), remark: orderRemark.value.trim() }
+    const res = await http.post<ApiResult<any>>('/v1/customer/orders', body, { headers: { 'Idempotency-Key': orderKey.value } })
     if (res.code !== 0) throw new Error(res.message)
-    cart.value = []; await loadOrders(); tab.value = 'order'; ok('订单已提交，待到店付款')
-  } catch (e) { fail(e) }
+    cart.value = []; orderKey.value = ''; orderRemark.value = ''
+    await Promise.all([loadOrders(), loadAssets(), loadHome()]); tab.value = 'order'; ok(`已核销 ${cardUnits(res.data.order.drinkCardUnits)}，等待荷官交付`)
+  } catch (e) { fail(e) } finally { submittingOrder.value = false }
+}
+async function refreshOrderState() {
+  try { await Promise.all([loadOrders(), loadAssets(), loadHome()]); ok('订单与酒卡余额已刷新') } catch (e) { fail(e) }
 }
 async function updateProfile() {
   const nickname = window.prompt('昵称', me.value?.nickname || '顾客'); if (!nickname) return
@@ -397,7 +435,7 @@ onBeforeUnmount(() => { if (smsTimer) clearInterval(smsTimer); window.removeEven
         <div class="member-info"><div class="st-kicker" style="color:#c98287">MEMBER CLUB</div><h2>{{ me?.nickname || '会员' }} <span>{{ rankData.tier?.name || '未定级' }}</span></h2><p>赠金 {{ money(myAssets.bonusCent) }} · {{ rankData.score || 0 }} 段位分</p></div>
         <div class="member-balance"><small>会员资产</small><b>{{ money(myAssets.principalCent) }}</b><span>SID {{ me?.sid || myAssets.sid || '—' }}</span></div>
       </div>
-      <div class="c-card asset-summary"><span>游戏卡 <b>{{ myAssets.gameCardQty ?? 0 }} 张</b></span><span>酒卡 <b>{{ ((myAssets.drinkCardUnits ?? 0)/1000).toFixed(1) }} 张</b></span></div>
+      <div class="c-card asset-summary"><span>游戏卡 <b>{{ myAssets.gameCardQty ?? 0 }} 张</b></span><span>酒卡 <b>{{ cardUnits(myAssets.drinkCardUnits) }}</b></span></div>
       <div class="c-quick">
         <button class="quick-card" @click="openFirstBattle"><div><b>店内比赛</b><p>查看进行中比赛</p></div><span class="suit">♠</span></button>
         <button class="quick-card" @click="tab='order'"><div><b>店内服务</b><p>查看店内服务</p></div><span class="suit gold">♣</span></button>
@@ -415,7 +453,7 @@ onBeforeUnmount(() => { if (smsTimer) clearInterval(smsTimer); window.removeEven
       <div class="c-seg"><button :class="{on:rankingType==='rank'}" @click="changeRanking('rank')">段位榜</button><button :class="{on:rankingType==='card'}" @click="changeRanking('card')">酒卡榜</button></div>
       <div class="c-seg three"><button :class="{on:rankingPeriod==='week'}" @click="changePeriod('week')">周榜</button><button :class="{on:rankingPeriod==='month'}" @click="changePeriod('month')">月榜</button><button :class="{on:rankingPeriod==='all'}" @click="changePeriod('all')">总榜</button></div>
       <div class="rank-head"><h2>{{ currentStore.name || '听花酒馆' }} · {{ rankingType==='rank'?'段位榜':'酒卡榜' }}</h2><p>{{ rankingPeriod==='week'?'本周':rankingPeriod==='month'?'本月':'赛季' }} · {{ rankingType==='rank'?'段位分净增排名':'酒卡获得排名' }}</p></div>
-      <div class="c-card rank-list"><div class="rank-row" v-for="(r,i) in rankings" :key="r.sid"><div class="rank-no" :class="{top:i<3}">{{ i+1 }}</div><div class="rank-avatar">{{ (r.name||'?').slice(0,1) }}</div><div class="rank-who"><b>{{ r.name }}</b><span>{{ r.tierName || '未定级' }} · {{ r.sid }}</span></div><div class="rank-score">{{ rankingType==='card' ? ((r.score||0)/1000).toFixed(1)+' 张' : (r.score||0) }}<small>{{ rankingType==='card'?'酒卡':'段位分' }}</small></div></div></div>
+        <div class="c-card rank-list"><div class="rank-row" v-for="(r,i) in rankings" :key="r.sid"><div class="rank-no" :class="{top:i<3}">{{ i+1 }}</div><div class="rank-avatar">{{ (r.name||'?').slice(0,1) }}</div><div class="rank-who"><b>{{ r.name }}</b><span>{{ r.tierName || '未定级' }} · {{ r.sid }}</span></div><div class="rank-score">{{ rankingType==='card' ? cardUnits(r.score) : (r.score||0) }}<small>{{ rankingType==='card'?'酒卡':'段位分' }}</small></div></div></div>
       <div v-if="!rankings.length" class="c-empty">暂无榜单</div>
     </template>
 
@@ -428,10 +466,15 @@ onBeforeUnmount(() => { if (smsTimer) clearInterval(smsTimer); window.removeEven
     </template>
 
     <template v-if="tab==='order'">
-      <div class="c-title">店内服务</div>
-      <div class="c-card"><div class="c-row"><h3>推荐套餐</h3><span class="tag gold">含酒水券</span></div><div class="c-row" v-for="i in catalog.items || []" :key="i.id"><span>{{ i.name }}</span><b>{{ money(i.skus?.[0]?.cashPriceCent) }}</b><button class="add" @click="addCart(i,i.skus?.[0])">＋</button></div><div v-if="!catalog.items?.length" class="c-empty">暂无商品</div></div>
-      <div class="c-card" v-if="cart.length"><div class="c-row"><h3>购物车</h3><span class="tag gold">{{ cart.length }} 项</span></div><div class="c-row" v-for="(x,i) in cart" :key="x.key"><span>{{ x.name }} × {{ x.quantity }}</span><b>{{ money(x.price*x.quantity) }}</b><button class="mini" @click="removeCart(i)">删</button></div><button class="c-primary" style="margin-top:10px" @click="submitOrder">提交订单</button><div class="privacy">提交后不发起在线支付；由荷官在 POS 收款并确认。</div></div>
-      <div class="c-section"><h3>我的订单</h3><span>{{ orders.length }} 单</span></div><div class="c-card"><div class="c-row" v-for="o in orders" :key="o.id"><span>#{{ o.id }} · {{ o.itemCount }} 件</span><b>{{ money(o.totalCent) }}</b><span class="tag">{{ statusText(o.status) }}</span></div><div v-if="!orders.length" class="c-empty">暂无订单</div></div>
+      <div class="c-title">饮品酒卡点单</div>
+      <div class="c-card asset-summary"><span>本人酒卡余额</span><b>{{ cardUnits(myAssets.drinkCardUnits) }}</b></div>
+      <div class="table-tabs"><button :class="{on:activeCategory===null}" @click="activeCategory=null">全部</button><button v-for="c in drinkCategories" :key="c.id" :class="{on:activeCategory===c.id}" @click="activeCategory=c.id">{{ c.name }}</button></div>
+      <div class="c-card drink-menu">
+        <div class="drink-item" v-for="i in visibleDrinkItems" :key="i.id"><div class="drink-name"><b>{{ i.name }}</b><small>{{ i.description || i.unit || '店内饮品' }}</small></div><div class="drink-sku" v-for="sku in i.skus || []" :key="sku.id"><span>{{ specText(sku) }}<small>{{ cardUnits(sku.unitsPrice) }} / 件</small></span><button class="add" :disabled="!sku.drinkCardItemId || !sku.unitsPrice" @click="addCart(i,sku)">＋</button></div></div>
+        <div v-if="!visibleDrinkItems.length" class="c-empty">暂无可用饮品</div>
+      </div>
+      <div class="c-card" v-if="cart.length"><div class="c-row"><h3>购物车</h3><span class="tag gold">合计 {{ cardUnits(cartTotalUnits) }}</span></div><div class="c-row" v-for="(x,i) in cart" :key="x.key"><span>{{ x.name }} · {{ x.spec }}<small class="cart-spec">{{ cardUnits(x.units*x.quantity) }}</small></span><div class="qty"><button @click="changeCartQuantity(x,-1)">−</button><b>{{ x.quantity }}</b><button @click="changeCartQuantity(x,1)">＋</button></div><button class="mini" @click="removeCart(i)">删</button></div><input v-model="deliveryPosition" class="order-input" maxlength="80" placeholder="桌位 / 卡座 / 送达位置（必填）"/><textarea v-model="orderRemark" class="order-input" maxlength="255" placeholder="整单备注（可选）"></textarea><button class="c-primary" style="margin-top:10px" :disabled="submittingOrder" @click="submitOrder">{{ submittingOrder ? '核销中…' : `确认核销 ${cardUnits(cartTotalUnits)} 并下单` }}</button><div class="privacy">提交即由服务端核销本人酒卡，不收取现金、POS、钱包或欠费；余额不足不会生成订单。</div></div>
+      <div class="c-section"><h3>我的订单</h3><button class="privacy-link" @click="refreshOrderState">刷新状态</button><span>{{ orders.length }} 单</span></div><div class="c-card"><div class="order-row" v-for="o in orders" :key="o.id"><div class="c-row"><span>#{{ o.id }} · {{ o.deliveryType==='DRINK_CARD' ? '饮品酒卡单' : '套餐 POS 单' }}</span><b>{{ o.deliveryType==='DRINK_CARD' ? cardUnits(o.drinkCardUnits) : money(o.totalCent) }}</b><span class="tag">{{ orderStatusText(o) }}</span></div><p class="muted">{{ o.itemCount }} 行商品 · {{ o.deliveryPosition || '位置未填写' }}<template v-if="o.remark"> · {{ o.remark }}</template></p></div><div v-if="!orders.length" class="c-empty">暂无订单</div></div>
     </template>
 
     <template v-if="tab==='profile'">
@@ -497,4 +540,5 @@ onBeforeUnmount(() => { if (smsTimer) clearInterval(smsTimer); window.removeEven
 .store-line{font-size:11px;color:#9a9288;margin-bottom:10px}.store-line b{color:#d5ad74}.profile-top{display:flex;align-items:center;gap:9px}.avatar{width:44px;height:44px;border-radius:50%;background:linear-gradient(135deg,#ce4048,#2a1114);display:grid;place-items:center;font-size:16px;font-weight:700;color:#fff}.profile-top h3{font-size:14px;margin:0}.profile-top .tag{margin-left:auto}.c-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:7px;margin-top:11px}.c-stats div{background:#0e0d0d;border:1px solid #2b2b2f;border-radius:7px;padding:8px}.c-stats small{display:block;font-size:8px;color:#9a9288}.c-stats b{display:block;font-size:13px;margin-top:2px;color:#f1cf78}
 .c-bottom{position:fixed;left:50%;bottom:0;transform:translateX(-50%);width:100%;max-width:430px;height:72px;background:#101012;border-top:1px solid #ffffff12;display:grid;grid-template-columns:repeat(5,1fr);align-items:center;padding-bottom:4px;z-index:10}.c-bottom button{border:0;background:transparent;color:#8a857c;display:flex;flex-direction:column;align-items:center;gap:2px;font-size:9px}.c-bottom button i{width:20px;height:20px;border:1px solid currentColor;border-radius:6px;display:grid;place-items:center;font-size:10px;font-style:normal}.c-bottom button.on{color:#ce4048}.c-bottom button.on i{border-color:#ce4048;background:rgba(206,64,72,.14)}
 .c-modal-bg{position:fixed;inset:0;background:rgba(0,0,0,.78);backdrop-filter:blur(4px);display:flex;align-items:flex-end;justify-content:center;z-index:30}.c-modal{width:100%;max-width:430px;background:#141416;border-radius:16px 16px 0 0;border-top:1px solid #5a4a30;padding:16px;max-height:80vh;overflow:auto}.c-select{width:100%;min-height:44px;background:#171514;border:1px solid #5a4a30;border-radius:8px;color:#f4ede1;padding:0 10px;margin:8px 0}.battle-page{padding:24px 0 30px;min-height:100vh}.battle-page-head{justify-content:space-between;margin-bottom:20px}.battle-page h2{font-size:20px;margin:0 0 10px}.table-tabs{display:flex;gap:6px;overflow-x:auto;margin-top:12px}.table-tabs button{white-space:nowrap;padding:7px 12px;border:1px solid #4a2024;border-radius:7px;background:#0b0b0b;color:#b8aaa0}.table-tabs button.on{border-color:#d5ad74;color:#d5ad74}.c-table{margin-top:8px;padding:8px;background:#0b0b0b;border:1px solid #2b2b2f;border-radius:7px}.seats{display:grid;grid-template-columns:repeat(9,1fr);gap:3px;margin-top:6px}.seats span{background:#141416;border:1px solid #2b2b2f;border-radius:3px;text-align:center;font-size:7px;padding:4px 1px;overflow:hidden;text-overflow:ellipsis}.seats span.on{background:#2a1b14;border-color:#d5ad74;color:#d5ad74}.store-option{display:flex;width:100%;align-items:center;justify-content:space-between;text-align:left;gap:10px;padding:13px;margin:8px 0;background:#0b0b0b;border:1px solid #4a2024;border-radius:10px;color:#f4ede1}.store-option.current{border-color:#d5ad74}.store-option small{display:block;color:#9a9288;margin-top:5px;font-size:10px}.store-option strong{color:#d5ad74;font-size:11px;white-space:nowrap}.seat-place{font-size:18px;color:#f1cf78;font-weight:700}
+.drink-menu{margin-top:10px}.drink-item{padding:10px 0;border-bottom:1px solid #ffffff0a}.drink-item:last-child{border-bottom:0}.drink-name{display:flex;justify-content:space-between;gap:8px}.drink-name b{font-size:13px}.drink-name small{color:#9a9288;font-size:10px}.drink-sku{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 0 0}.drink-sku>span{font-size:11px;color:#d8d0c4}.drink-sku small{display:block;color:#d5ad74;font-size:10px;margin-top:3px}.drink-sku .add:disabled{opacity:.35}.cart-spec{display:block;color:#d5ad74;margin-top:3px}.qty{display:flex;align-items:center;gap:7px}.qty button{width:26px;height:26px;border:1px solid #5a4a30;background:#171412;color:#f1cf78;border-radius:6px}.qty b{min-width:16px;text-align:center}.order-input{width:100%;box-sizing:border-box;background:#0e0d0d;border:1px solid #3a2a2b;border-radius:8px;color:#f4ede1;padding:10px;margin-top:8px;font-size:12px;resize:vertical}.order-row{padding:4px 0}.order-row+.order-row{border-top:1px solid #ffffff14;margin-top:6px;padding-top:8px}
 </style>

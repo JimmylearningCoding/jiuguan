@@ -9,6 +9,8 @@ public class OrderView {
     public String playerName;
     public Integer status;
     public Long totalCent;
+    public Long drinkCardItemId;
+    public Long drinkCardUnits;
     public Long paidCent;
     public Long refundedCent;
     public String deliveryType;

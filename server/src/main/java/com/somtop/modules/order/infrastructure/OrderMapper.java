@@ -11,6 +11,7 @@ import java.util.List;
 @Mapper
 public interface OrderMapper extends BaseMapper<OrderEntity> {
     String VIEW_SQL = "SELECT o.id,o.player_id AS playerId,p.sid,p.name AS playerName,o.status,o.total_cent AS totalCent," +
+            "o.drink_card_item_id AS drinkCardItemId,o.drink_card_units AS drinkCardUnits," +
             "(SELECT COALESCE(SUM(pay.amount_cent),0) FROM pm_payment pay WHERE pay.tenant_id=o.tenant_id AND pay.store_id=o.store_id AND pay.biz_type='ORDER' AND pay.biz_id=o.id AND pay.status IN (1,3) AND pay.deleted_at IS NULL) AS paidCent," +
             "(SELECT COALESCE(SUM(r.amount_cent),0) FROM pm_refund r WHERE r.tenant_id=o.tenant_id AND r.store_id=o.store_id AND r.order_id=o.id AND r.status=1 AND r.deleted_at IS NULL) AS refundedCent," +
             "o.delivery_type AS deliveryType,o.delivery_position AS deliveryPosition,o.remark," +

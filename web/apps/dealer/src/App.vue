@@ -14,6 +14,7 @@ const matches = ref<any[]>([])
 const templates = ref<any[]>([])
 const rooms = ref<any[]>([])
 const orders = ref<any[]>([])
+const orderView = ref<'active'|'done'|'closed'>('active')
 const players = ref<any[]>([])
 const packages = ref<any[]>([])
 const chosenPackage = ref<number>(0)
@@ -72,13 +73,16 @@ function permitted(key: string) {
 }
 const visibleTabs = computed(() => ({
   matches: permitted('dealer:battle'),
-  orders: permitted('dealer:drink'),
+  orders: permitted('dealer:drink') && permitted('order:view'),
   players: permitted('dealer:player'),
   packages: permitted('player:view') && permitted('order:create') && permitted('payment:create'),
   gifts: permitted('dealer:gift-query') || permitted('dealer:gift-redeem'),
   overview: permitted('dealer:operation') || permitted('dealer:worklog')
 }))
 const canSwitchStore = computed(() => permitted('dealer:switch-store'))
+const filteredOrders = computed(() => orders.value.filter(o => orderView.value === 'active' ? [0,1].includes(o.status) : orderView.value === 'done' ? o.status === 2 : [3,4].includes(o.status)))
+function orderCount(view: 'active'|'done'|'closed') { return orders.value.filter(o => view === 'active' ? [0,1].includes(o.status) : view === 'done' ? o.status === 2 : [3,4].includes(o.status)).length }
+function drinkCard(units: number | null | undefined) { return `${Number(((units || 0)/1000).toFixed(3))} 张酒卡` }
 
 function ok(msg: string) { notice.value = msg; error.value = ''; setTimeout(() => { notice.value = '' }, 1800) }
 function clearSession() {
@@ -177,7 +181,7 @@ async function loadMatches() {
   matches.value = res.rows || []
 }
 async function loadOrders() {
-  const res = await apiGet<any>('/v1/orders?page=1&pageSize=30')
+  const res = await apiGet<any>('/v1/orders?page=1&pageSize=100')
   orders.value = res.rows || []
 }
 async function loadPlayers() {
@@ -315,6 +319,8 @@ async function payOrder(o: any) {
   try { await apiPost(`/v1/orders/${o.id}/pay`, body, idem('pay')); ok('收款成功'); await loadOrders() } catch (e) { fail(e) }
 }
 async function deliverOrder(o: any) {
+  if (!permitted('order:deliver')) { error.value = '当前账号没有订单交付权限'; return }
+  if (o.deliveryType === 'DRINK_CARD' && !window.confirm(`确认交付订单 #${o.id}？已核销 ${drinkCard(o.drinkCardUnits)}，本操作不收取现金。`)) return
   try { await apiPost(`/v1/orders/${o.id}/deliver`); ok('已交付'); await loadOrders() } catch (e) { fail(e) }
 }
 async function refundOrder(o: any) {
@@ -416,8 +422,8 @@ onMounted(async () => { if (token.value) await boot() })
     </template>
 
     <template v-if="tab === 'orders'">
-      <div class="seg"><button class="on">酒水订单</button></div>
-      <div class="list"><div class="order" v-for="o in orders" :key="o.id"><div class="order-top"><b>#{{ o.id }} · {{ o.playerName }}</b><span class="pill">{{ orderStatus(o.status) }}</span></div><div class="order-meta">{{ o.itemCount }} 件 · 应收 {{ money(o.totalCent) }} · 已收 {{ money(o.paidCent) }} · 已退 {{ money(o.refundedCent) }}</div><div class="card-actions"><button v-if="o.status===0||o.status===1" class="h5-btn gold sm" @click="payOrder(o)">收款</button><button v-if="o.status===0||o.status===1" class="h5-btn ghost sm" @click="deliverOrder(o)">交付</button><button v-if="o.paidCent>o.refundedCent" class="h5-btn danger sm" @click="refundOrder(o)">退款</button></div></div><div v-if="!orders.length" class="empty">暂无订单</div></div>
+      <div class="seg three"><button :class="{on:orderView==='active'}" @click="orderView='active'">进行中 ({{ orderCount('active') }})</button><button :class="{on:orderView==='done'}" @click="orderView='done'">已完成 ({{ orderCount('done') }})</button><button :class="{on:orderView==='closed'}" @click="orderView='closed'">已关闭 ({{ orderCount('closed') }})</button></div>
+      <div class="list"><div class="order" v-for="o in filteredOrders" :key="o.id"><div class="order-top"><b>#{{ o.id }} · {{ o.playerName }}</b><span class="pill">{{ orderStatus(o.status) }}</span></div><div class="order-meta">{{ o.deliveryType==='DRINK_CARD' ? '饮品酒卡单' : o.deliveryType==='PACKAGE_POS' ? '套餐 POS 单' : '历史现金订单' }} · {{ o.itemCount }} 行商品 · SID {{ o.sid }}</div><div class="order-meta">{{ o.deliveryPosition || '位置未填写' }}<template v-if="o.remark"> · {{ o.remark }}</template></div><div v-if="o.deliveryType==='DRINK_CARD'" class="order-card-consume">已核销 {{ drinkCard(o.drinkCardUnits) }} · 现金 ¥0.00 · 无现金收款流水</div><div v-else class="order-meta">应收 {{ money(o.totalCent) }} · 已收 {{ money(o.paidCent) }} · 已退 {{ money(o.refundedCent) }}</div><div class="card-actions" v-if="o.deliveryType==='DRINK_CARD'"><button v-if="o.status===1 && permitted('order:deliver')" class="h5-btn gold sm" @click="deliverOrder(o)">确认交付</button><span v-else-if="o.status===1" class="muted">无交付权限</span><span v-else class="muted">已交付，无后续收款动作</span></div><div class="card-actions" v-else-if="o.deliveryType!=='PACKAGE_POS'"><button v-if="o.status===0||o.status===1" class="h5-btn gold sm" @click="payOrder(o)">历史单收款</button><button v-if="o.status===0||o.status===1" class="h5-btn ghost sm" @click="deliverOrder(o)">交付</button><button v-if="o.paidCent>o.refundedCent" class="h5-btn danger sm" @click="refundOrder(o)">历史单退款</button></div><p v-if="o.deliveryType==='DRINK_CARD' && o.status!==2" class="muted">取消、退款、返卡及有效期规则待商家确认，当前不可操作。</p></div><div v-if="!filteredOrders.length" class="empty">暂无该状态订单</div></div>
     </template>
 
     <template v-if="tab === 'players' || tab === 'packages'">
@@ -492,7 +498,7 @@ h1{font-size:32px;margin:8px 0 4px}.login p{color:var(--st-muted);font-size:12px
 .quick-actions{display:flex;gap:5px;flex-wrap:wrap;margin:10px 0}.quick-actions button{background:#1b1916;border:1px solid #3d3d3d;color:#cfc7bb;border-radius:6px;padding:7px 9px;font-size:10px}.quick-actions .gold{background:#c9aa6e;color:#1b150b;border-color:#c9aa6e;font-weight:700}.quick-actions .danger{color:#e0565f;border-color:#5c2025}
 .sub{font-size:13px;margin:14px 0 7px;color:#cfc7bb}.tables{display:grid;gap:8px}.table-card{padding:10px}.table-title{font-size:11px;color:#c9aa6e;text-align:center;margin-bottom:6px}.table-oval{background:radial-gradient(ellipse at center,#2f7f63 0%,#1f5a47 70%,#173f33 100%);border:2px solid #48a180;border-radius:50%/42%;padding:16px;display:grid;grid-template-columns:repeat(3,1fr);gap:5px;min-height:170px;align-content:center}.seat{background:rgba(0,0,0,.35);border:1px solid #ffffff20;border-radius:5px;padding:3px;text-align:center;font-size:7px;color:#cfc7bb;min-height:30px}.seat.busy{background:#c9aa6e;color:#1b150b;font-weight:700}.seat small{display:block;font-size:7px;opacity:.6}.dealer-seat{text-align:center;font-size:9px;color:#9c9489;margin-top:5px}
 .player-row{display:flex;justify-content:space-between;align-items:center;padding:10px;margin-bottom:5px}.player-row b{font-size:12px}.player-row small{display:block;color:#9c9489;font-size:9px;margin-top:3px}.player-row.clickable{cursor:pointer}.money{text-align:right}.money b{display:block;font-size:12px}.money small{font-size:9px;color:#9c9489}
-.order{padding:11px;margin-bottom:7px}.order-top{display:flex;justify-content:space-between;font-size:12px}.order-meta{font-size:9px;color:#9c9489;margin-top:5px}.search{display:flex;gap:6px;margin:8px 0}.search input{flex:1;background:#171514;border:1px solid #3a352e;color:#f5f2eb;border-radius:7px;padding:10px;font-size:12px}.search button{background:#c9aa6e;color:#1b150b;border:0;border-radius:7px;padding:0 12px;font-weight:700}.wallet{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin:8px 0}.wallet div{padding:9px}.wallet small{display:block;color:#9c9489;font-size:9px}.wallet b{display:block;font-size:16px;margin-top:3px}.batch{display:flex;align-items:center;gap:6px;padding:9px;margin-bottom:5px;font-size:11px}.batch b{margin-left:auto;color:#d5ad74}.batch small{display:block;color:#6f6961;font-size:9px}.mini{background:#b52a32;border:0;color:#fff;border-radius:4px;padding:4px 6px;font-size:9px}.ok{color:#7fc79a;font-size:11px}.muted{color:#9c9489;font-size:10px;line-height:1.5}
+.order{padding:11px;margin-bottom:7px}.order-top{display:flex;justify-content:space-between;font-size:12px}.order-meta{font-size:9px;color:#9c9489;margin-top:5px}.order-card-consume{font-size:11px;color:#d5ad74;margin-top:7px}.search{display:flex;gap:6px;margin:8px 0}.search input{flex:1;background:#171514;border:1px solid #3a352e;color:#f5f2eb;border-radius:7px;padding:10px;font-size:12px}.search button{background:#c9aa6e;color:#1b150b;border:0;border-radius:7px;padding:0 12px;font-weight:700}.wallet{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin:8px 0}.wallet div{padding:9px}.wallet small{display:block;color:#9c9489;font-size:9px}.wallet b{display:block;font-size:16px;margin-top:3px}.batch{display:flex;align-items:center;gap:6px;padding:9px;margin-bottom:5px;font-size:11px}.batch b{margin-left:auto;color:#d5ad74}.batch small{display:block;color:#6f6961;font-size:9px}.mini{background:#b52a32;border:0;color:#fff;border-radius:4px;padding:4px 6px;font-size:9px}.ok{color:#7fc79a;font-size:11px}.muted{color:#9c9489;font-size:10px;line-height:1.5}
 .bottom{position:fixed;left:50%;bottom:0;transform:translateX(-50%);width:100%;max-width:430px;display:grid;grid-template-columns:repeat(6,1fr);padding:7px 0 13px;background:#101012;border-top:1px solid #242428;z-index:10}.bottom button{border:0;background:transparent;color:#8a857c;display:flex;flex-direction:column;align-items:center;gap:2px;font-size:9px}.bottom button i{width:20px;height:20px;border:1px solid currentColor;border-radius:6px;display:grid;place-items:center;font-size:10px;font-style:normal}.bottom button.on{color:#c9aa6e}.bottom button.on i{border-color:#c9aa6e;background:rgba(201,170,110,.14)}
 .modal-bg{position:fixed;inset:0;background:rgba(0,0,0,.75);backdrop-filter:blur(4px);display:flex;align-items:flex-end;justify-content:center;z-index:30}.modal{width:100%;max-width:430px;background:#141416;border-radius:16px 16px 0 0;padding:16px;border-top:1px solid #5a4a30;max-height:82vh;overflow:auto}.modal-head{display:flex;justify-content:space-between;align-items:center;padding-bottom:10px;border-bottom:1px solid #2b2b2f;margin-bottom:10px}.modal-head b{font-size:14px}.modal-head span{font-size:10px;color:#9c9489}.ghost{background:transparent;color:#9c9489;border:1px solid #343438;border-radius:6px;padding:5px 8px;font-size:10px}.steps{display:flex;gap:5px;margin:8px 0}.steps i{height:3px;flex:1;background:#2b2b2f;border-radius:2px}.steps i.on{background:#c9aa6e}.label{color:#9c9489;font-size:11px;margin:8px 0 5px}.modal select,.modal input{width:100%;background:#0b0b0c;border:1px solid #343438;color:#f4ede1;border-radius:6px;padding:10px;margin-bottom:6px;font-size:12px}.room-choice label{display:flex;align-items:center;gap:9px;padding:8px 3px;font-size:12px}.modal .room-choice input{width:18px;height:18px;margin:0;padding:0;accent-color:#c9aa6e}.confirm p{font-size:12px;color:#cfc7bb;margin:5px 0}.modal-actions{display:flex;gap:8px;margin-top:12px}.modal-actions button{flex:1;border:1px solid #343438;border-radius:7px;padding:10px;background:#141416;color:#cfc7bb;font-size:12px}.modal-actions .primary{background:#c9aa6e;color:#1b150b;border:0;font-weight:800}.modal .primary{width:100%;padding:10px;border:0;border-radius:7px;background:#c9aa6e;color:#1b150b;font-weight:800}
 </style>
