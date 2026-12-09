@@ -51,11 +51,13 @@ class BattleTemplateServiceTest {
         ItemEntity card = new ItemEntity(); card.id = 10L; card.itemType = "TICKET";
         when(items.findOne(10L, 1L, 2L)).thenReturn(card);
         var req = new TemplateRequest("MTT", null, 101, "MTT", "MULTI", 1,
-                json.readTree("{\"gameCard\":{\"itemId\":10,\"entryQty\":2,\"rebuyQty\":1,\"addOnQty\":3},\"chipConfig\":{\"initial\":20000,\"rebuyChips\":20000,\"addOnChips\":30000}}"));
+                json.readTree("{\"gameCard\":{\"itemId\":10,\"entryQty\":2,\"rebuyQty\":1,\"addOnQty\":3},\"chipConfig\":{\"initial\":20000,\"rebuyChips\":20000,\"addOnChips\":30000},\"liveEventRules\":{\"rebuyLimit\":2,\"addOnLimit\":1,\"rebuyCutoffMinutes\":120,\"addOnCutoffMinutes\":90}}"));
         var result = service.create(req);
         assertEquals("MULTI", result.tableMode());
         assertEquals(1, result.config().path("battleType").asInt());
         assertEquals(3, result.config().path("gameCard").path("addOnQty").asInt());
+        assertEquals(1, result.config().path("liveEventRules").path("addOnLimit").asInt());
+        assertEquals(90, result.config().path("liveEventRules").path("addOnCutoffMinutes").asInt());
         verify(templates).insertVersion(eq(1L), eq(2L), isNull(), eq(1), contains("\"addOnQty\":3"));
     }
 }

@@ -36,7 +36,7 @@ class BattleServiceCreateTest {
         BattleService service = new BattleService(battles, tables, mock(BattlePlayerMapper.class),
                 mock(BattleActionMapper.class), mock(WorkLogMapper.class), templates, rooms, mock(PlayerMapper.class),
                 mock(AssetService.class), mock(MembershipMapper.class), new ObjectMapper(), mock(AuditService.class),
-                mock(RankRewardService.class), mock(JdbcTemplate.class));
+                mock(RankRewardService.class), mock(BattleTableAssignmentService.class), mock(JdbcTemplate.class));
         BattleTemplateEntity template = new BattleTemplateEntity();
         template.status = 1; template.tableMode = "MULTI";
         when(templates.findOne(8L, 1L, 2L)).thenReturn(template);

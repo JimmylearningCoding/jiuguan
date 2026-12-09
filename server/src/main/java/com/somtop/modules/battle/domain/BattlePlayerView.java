@@ -11,7 +11,9 @@ public class BattlePlayerView {
     public Long tableId;
     public Integer seatNo;
     public Integer status;
+    public Long chips;
     public Integer rebuyCount;
+    public Integer addOnCount;
     public Integer rankNo;
     public Integer score;
     public String ticketStatus;

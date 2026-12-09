@@ -8,6 +8,7 @@ import jakarta.validation.constraints.NotNull;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 
 public final class BattleDtos {
     private BattleDtos() {}
@@ -35,14 +36,26 @@ public final class BattleDtos {
     public record BattleTableVO(Long id, Long roomId, String tableName, Integer seatCount) {}
     public record PlayerVO(Long id, Long playerId, String sid, String name, String phone,
                            Long tableId, Integer seatNo, Integer status, Integer rebuyCount,
-                           Integer rankNo, Integer score, String ticketStatus) {}
+                           Integer rankNo, Integer score, String ticketStatus,
+                           Long chips, Integer addOnCount, Long gameCardBalance) {}
     public record BattleDetailVO(BattleVO battle, List<BattleTableVO> tables, List<PlayerVO> players,
                                  JsonNode config, List<Long> roomIds) {}
     public record JoinRequest(@NotBlank String sid, Long tableId, Integer seatNo) {}
     public record SeatRequest(@NotNull Long tableId, @NotNull Integer seatNo) {}
-    public record RebuyRequest(@NotBlank String sid, String payMethod) {}
+    public record LiveEventRequest(@NotNull Long tableId) {}
+    public record DropRequest(Long tableId, String reason) {}
+    public record WithdrawRequest(Long tableId, String reason) {}
     public record RankInput(@NotBlank String sid, @NotNull Integer rank, Integer score) {}
     public record SettlementRequest(@NotEmpty List<RankInput> players) {}
+    public record TransferAssignmentRequest(@NotNull Long dealerId, String reason) {}
+    public record RevokeAssignmentRequest(String reason) {}
+    public record TableAssignmentVO(Long id, Long battleId, Long tableId, String tableName, Long dealerId,
+                                    String dealerName, Long assignedBy, String assignedByName, String source,
+                                    LocalDateTime startedAt, LocalDateTime endedAt, Long endedBy, String endedByName,
+                                    String endReason, boolean active) {}
+    public record TableAssignmentBoardVO(List<TableAssignmentVO> assignments,
+                                         List<Map<String, Object>> operations,
+                                         List<Map<String, Object>> audits) {}
     public record VoidRequest(@NotBlank String reason, Boolean confirm) {}
     public record WorkLogVO(Long id, Long battleId, Long dealerId, String dealerName, Integer minutes, Integer status, java.time.LocalDateTime createdAt) {}
     public record WorkLogUpdateRequest(Integer minutes, Integer status) {}

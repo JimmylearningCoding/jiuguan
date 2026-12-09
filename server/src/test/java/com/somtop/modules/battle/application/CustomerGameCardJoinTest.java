@@ -37,7 +37,7 @@ class CustomerGameCardJoinTest {
         AssetService assets = mock(AssetService.class);
         BattleService service = new BattleService(battles, tables, entrants, mock(BattleActionMapper.class),
                 mock(WorkLogMapper.class), mock(TemplateMapper.class), mock(RoomMapper.class), players, assets,
-                mock(MembershipMapper.class), new ObjectMapper(), mock(AuditService.class), mock(RankRewardService.class), mock(JdbcTemplate.class));
+                mock(MembershipMapper.class), new ObjectMapper(), mock(AuditService.class), mock(RankRewardService.class), mock(BattleTableAssignmentService.class), mock(JdbcTemplate.class));
         BattleEntity battle = new BattleEntity();
         battle.id = 8L; battle.status = 0; battle.openTime = LocalDateTime.now().minusHours(1);
         battle.startTime = LocalDateTime.now().plusHours(1);

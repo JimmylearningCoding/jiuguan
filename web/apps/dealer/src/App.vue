@@ -23,6 +23,10 @@ const posReceived = ref(false)
 const confirmingPackage = ref(false)
 const packageKey = ref('')
 const selected = ref<any>(null)
+const assignmentBoard = ref<any>({ assignments: [], operations: [], audits: [] })
+const staffDealers = ref<any[]>([])
+const transferTargets = ref<Record<number, number>>({})
+const assignmentSubmitting = ref(0)
 const seatTarget = ref<{tableId:number; seatNo:number; tableName:string}|null>(null)
 const seatSid = ref('')
 const seating = ref(false)
@@ -37,6 +41,13 @@ const redeemCode = ref('')
 const redeemResult = ref<any>(null)
 const keyword = ref('')
 const statusFilter = ref<number | undefined>(0)
+const playerAction = ref<any>(null)
+const eventSubmitting = ref(false)
+const eventKeys = ref<Record<string,string>>({})
+const settleOpen = ref(false)
+const settleSubmitting = ref(false)
+const settleRows = ref<any[]>([])
+const settleKey = ref('')
 
 const createOpen = ref(false)
 const creating = ref(false)
@@ -80,6 +91,9 @@ const visibleTabs = computed(() => ({
   overview: permitted('dealer:operation') || permitted('dealer:worklog')
 }))
 const canSwitchStore = computed(() => permitted('dealer:switch-store'))
+const isManager = computed(() => ['MANAGER', 'OWNER'].includes(profile.value?.user?.role))
+const isDealer = computed(() => profile.value?.user?.role === 'DEALER' && !isManager.value)
+const currentUserId = computed(() => Number(profile.value?.user?.id || 0))
 const filteredOrders = computed(() => orders.value.filter(o => orderView.value === 'active' ? [0,1].includes(o.status) : orderView.value === 'done' ? o.status === 2 : [3,4].includes(o.status)))
 function orderCount(view: 'active'|'done'|'closed') { return orders.value.filter(o => view === 'active' ? [0,1].includes(o.status) : view === 'done' ? o.status === 2 : [3,4].includes(o.status)).length }
 function drinkCard(units: number | null | undefined) { return `${Number(((units || 0)/1000).toFixed(3))} 张酒卡` }
@@ -133,7 +147,9 @@ async function doLogout() { try { await logout() } finally { clearSession(); sto
 function resetBusinessData() {
   matches.value = []; templates.value = []; rooms.value = []; orders.value = []; players.value = []
   gifts.value = []; workLogs.value = []; overview.value = {}; selected.value = null; assets.value = null
+  assignmentBoard.value = { assignments: [], operations: [], audits: [] }; staffDealers.value = []; transferTargets.value = {}
   redeemResult.value = null; redeemCode.value = ''; keyword.value = ''; createOpen.value = false
+  playerAction.value = null; eventKeys.value = {}; settleOpen.value = false; settleRows.value = []
   packages.value = []; chosenPackage.value = 0; posReceived.value = false; packageKey.value = ''
   form.value.templateId = 0; form.value.roomIds = []; form.value.name = ''
   const first = Object.entries(visibleTabs.value).find(([, visible]) => visible)?.[0] as typeof tab.value | undefined
@@ -224,10 +240,55 @@ function playerStatus(s: number) { return ({ 0: '已报名', 1: '已落座', 2: 
 function orderStatus(s: number) { return ({ 0: '待处理', 1: '配送中', 2: '已完成', 3: '已关闭', 4: '已退款' } as any)[s] || '—' }
 function seatOf(tableId: number, seat: number) { return (selected.value?.players || []).find((p: any) => p.tableId === tableId && p.seatNo === seat) }
 
-async function openBattle(b: any) {
-  try { selected.value = await apiGet<any>(`/v1/battles/${b.id}`); error.value = '' } catch (e) { fail(e) }
+function activeAssignment(tableId: number) {
+  return (assignmentBoard.value.assignments || []).find((a: any) => a.tableId === tableId && a.active)
 }
-async function reloadBattle() { if (selected.value) selected.value = await apiGet<any>(`/v1/battles/${selected.value.battle.id}`) }
+function canOperatePlayer(p: any) {
+  return isDealer.value && activeAssignment(p?.tableId)?.dealerId === currentUserId.value
+}
+async function loadAssignmentBoard() {
+  if (!selected.value) return
+  assignmentBoard.value = await apiGet<any>(`/v1/battles/${selected.value.battle.id}/table-assignments`)
+}
+async function openBattle(b: any) {
+  try {
+    selected.value = await apiGet<any>(`/v1/battles/${b.id}`)
+    await loadAssignmentBoard()
+    if (isManager.value && permitted('user:view')) {
+      const users = await apiGet<any[]>('/v1/users')
+      staffDealers.value = users.filter((u: any) => u.roleKey === 'DEALER' && u.status === 1)
+    }
+    error.value = ''
+  } catch (e) { fail(e) }
+}
+async function reloadBattle() {
+  if (!selected.value) return
+  applyBattleDetail(await apiGet<any>(`/v1/battles/${selected.value.battle.id}`))
+  await loadAssignmentBoard()
+}
+async function claimTable(t: any) {
+  if (assignmentSubmitting.value || !window.confirm(`确认认领「${t.tableName}」并成为当前主荷官？`)) return
+  assignmentSubmitting.value = t.id
+  try { assignmentBoard.value = await apiPost(`/v1/battles/${selected.value.battle.id}/tables/${t.id}/claim`); ok('已认领本桌') }
+  catch (e) { fail(e); await loadAssignmentBoard() } finally { assignmentSubmitting.value = 0 }
+}
+async function transferTable(t: any) {
+  const dealerId = Number(transferTargets.value[t.id] || 0)
+  if (!dealerId || assignmentSubmitting.value) { error.value = '请选择接任荷官'; return }
+  const dealer = staffDealers.value.find((u: any) => u.id === dealerId)
+  if (!window.confirm(`确认将「${t.tableName}」交接给 ${dealer?.displayName || dealer?.nickname}？旧荷官写权限立即失效。`)) return
+  assignmentSubmitting.value = t.id
+  try {
+    assignmentBoard.value = await apiPost(`/v1/battles/${selected.value.battle.id}/tables/${t.id}/transfer`, { dealerId, reason: '店长现场交接' })
+    transferTargets.value[t.id] = 0; ok('牌桌已交接')
+  } catch (e) { fail(e); await loadAssignmentBoard() } finally { assignmentSubmitting.value = 0 }
+}
+async function revokeTable(t: any) {
+  if (assignmentSubmitting.value || !window.confirm(`确认撤销「${t.tableName}」当前负责人？撤销后本桌玩家写操作暂停。`)) return
+  assignmentSubmitting.value = t.id
+  try { assignmentBoard.value = await apiPost(`/v1/battles/${selected.value.battle.id}/tables/${t.id}/revoke`, { reason: '店长现场撤销' }); ok('已撤销本桌负责人') }
+  catch (e) { fail(e); await loadAssignmentBoard() } finally { assignmentSubmitting.value = 0 }
+}
 async function openSeating() {
   if (!window.confirm(`确认开放「${selected.value.battle.name}」落座？开放后顾客可扫码确认座位。`)) return
   try { await apiPost(`/v1/battles/${selected.value.battle.id}/open-seating`); ok('已开放落座'); await reloadBattle() } catch (e) { fail(e) }
@@ -257,23 +318,97 @@ function chooseSeat(t:any, n:number) {
   if (selected.value?.battle?.status!==1 || seatOf(t.id,n)) return
   seatTarget.value={tableId:t.id,seatNo:n,tableName:t.tableName}; seatSid.value=''
 }
-async function rebuy() {
-  const sid = window.prompt('玩家 SID'); if (!sid) return
-  try { await apiPost(`/v1/battles/${selected.value.battle.id}/players/${sid}/rebuy`, {}, idem('rebuy')); ok('Rebuy 完成'); await reloadBattle() } catch (e) { fail(e) }
+function actionKey(action: string) {
+  if (!eventKeys.value[action]) eventKeys.value[action] = crypto.randomUUID()
+  return eventKeys.value[action]
 }
-async function drop() {
-  const sid = window.prompt('玩家 SID'); if (!sid) return
-  try { await apiPost(`/v1/battles/${selected.value.battle.id}/players/${sid}/drop`); ok('已掉落'); await reloadBattle() } catch (e) { fail(e) }
+function openPlayerActions(p: any) {
+  playerAction.value = p
+  eventKeys.value = { zero: crypto.randomUUID(), rebuy: crypto.randomUUID(), addon: crypto.randomUUID(), drop: crypto.randomUUID(), withdraw: crypto.randomUUID() }
+  error.value = ''
 }
-async function withdraw() {
-  const sid = window.prompt('玩家 SID'); if (!sid) return
-  try { await apiPost(`/v1/battles/${selected.value.battle.id}/players/${sid}/withdraw`); ok('已退赛'); await reloadBattle() } catch (e) { fail(e) }
+function applyBattleDetail(detail: any) {
+  selected.value = detail
+  if (playerAction.value) playerAction.value = detail.players.find((p:any) => p.id === playerAction.value.id) || null
 }
-async function settle() {
-  const sid = window.prompt('第一名玩家 SID'); if (!sid) return
-  const rank = Number(window.prompt('名次', '1')) || 1
-  const score = Number(window.prompt('得分', '0')) || 0
-  try { await apiPost(`/v1/battles/${selected.value.battle.id}/settlement`, { players: [{ sid, rank, score }] }, idem('settle')); ok('已结算'); await reloadBattle() } catch (e) { fail(e) }
+function playerTableName(p: any) { return selected.value?.tables?.find((t:any) => t.id === p?.tableId)?.tableName || '未落座' }
+function liveRule(type: 'rebuy'|'addon') {
+  const cfg = selected.value?.config || {}
+  const rebuy = type === 'rebuy'
+  return {
+    qty: Number(cfg.gameCard?.[rebuy ? 'rebuyQty' : 'addOnQty'] || 0),
+    chips: Number(cfg.chipConfig?.[rebuy ? 'rebuyChips' : 'addOnChips'] || 0),
+    limit: Number(cfg.liveEventRules?.[rebuy ? 'rebuyLimit' : 'addOnLimit'] || 0),
+    cutoff: Number(cfg.liveEventRules?.[rebuy ? 'rebuyCutoffMinutes' : 'addOnCutoffMinutes'] || 0),
+  }
+}
+function liveCutoffText(type: 'rebuy'|'addon') {
+  const rule = liveRule(type)
+  if (!rule.cutoff) return '不限时间'
+  const start = selected.value?.battle?.startTime
+  if (!start) return `开局后 ${rule.cutoff} 分钟截止`
+  const d = new Date(String(start).replace(' ', 'T')); d.setMinutes(d.getMinutes() + rule.cutoff)
+  return `${d.toLocaleString('zh-CN', { hour12:false })} 截止`
+}
+async function markChipsZero() {
+  const p = playerAction.value
+  if (!p || eventSubmitting.value || !Number(p.chips)) return
+  if (!window.confirm(`确认 ${p.name} 已筹码归零？将保留 ${playerTableName(p)} ${p.seatNo} 号原座，随后由玩家决定是否 Rebuy。`)) return
+  eventSubmitting.value = true
+  try {
+    const detail = await apiPost(`/v1/battles/${selected.value.battle.id}/players/${encodeURIComponent(p.sid)}/chips-zero`, { tableId:p.tableId }, actionKey('zero'))
+    applyBattleDetail(detail); ok('已记录筹码归零，原座保留；请询问玩家是否 Rebuy')
+  } catch (e) { fail(e) } finally { eventSubmitting.value = false }
+}
+async function runLiveEvent(type: 'rebuy'|'addon') {
+  const p = playerAction.value
+  if (!p || eventSubmitting.value) return
+  const rebuy = type === 'rebuy', rule = liveRule(type), name = rebuy ? 'Rebuy' : 'Add-on'
+  if (!rule.qty) { error.value = `本场未启用 ${name}`; return }
+  if (rebuy && Number(p.chips) !== 0) { error.value = '请先确认筹码归零'; return }
+  if (!window.confirm(`${p.name} · ${playerTableName(p)} ${p.seatNo} 号座\n确认办理 ${name}：扣游戏卡 ${rule.qty} 张，发放 ${rule.chips} 筹码。\n不收取 POS、现金、钱包或欠费。`)) return
+  eventSubmitting.value = true
+  try {
+    const detail = await apiPost(`/v1/battles/${selected.value.battle.id}/players/${encodeURIComponent(p.sid)}/${rebuy ? 'rebuy' : 'add-on'}`, { tableId:p.tableId }, actionKey(type))
+    applyBattleDetail(detail); playerAction.value = null; ok(`${name} 已完成，游戏卡流水与筹码已同步`)
+  } catch (e) { fail(e); await reloadBattle() } finally { eventSubmitting.value = false }
+}
+async function dropPlayer() {
+  const p = playerAction.value
+  if (!p || eventSubmitting.value) return
+  const refused = Number(p.chips) === 0
+  if (!window.confirm(refused ? `确认 ${p.name} 已明确拒绝 Rebuy？确认后才掉落并释放 ${playerTableName(p)} ${p.seatNo} 号座。` : `确认将 ${p.name} 掉落并释放原座？`)) return
+  eventSubmitting.value = true
+  try {
+    const detail = await apiPost(`/v1/battles/${selected.value.battle.id}/players/${encodeURIComponent(p.sid)}/drop`, { tableId:p.tableId, reason:refused ? '玩家明确拒绝 Rebuy' : '荷官现场掉落' }, actionKey('drop'))
+    applyBattleDetail(detail); playerAction.value = null; ok('已掉落并释放原座')
+  } catch (e) { fail(e) } finally { eventSubmitting.value = false }
+}
+async function withdrawPlayer() {
+  const p = playerAction.value
+  if (!p || eventSubmitting.value || !window.confirm(`确认 ${p.name} 从 ${playerTableName(p)} ${p.seatNo} 号座退赛？退赛不自动退游戏卡。`)) return
+  eventSubmitting.value = true
+  try {
+    const detail = await apiPost(`/v1/battles/${selected.value.battle.id}/players/${encodeURIComponent(p.sid)}/withdraw`, { tableId:p.tableId, reason:'荷官现场退赛' }, actionKey('withdraw'))
+    applyBattleDetail(detail); playerAction.value = null; ok('已退赛'); await loadAssignmentBoard()
+  } catch (e) { fail(e); await reloadBattle() } finally { eventSubmitting.value = false }
+}
+function openSettlement() {
+  settleRows.value = selected.value.players.filter((p:any) => ![3,4].includes(p.status)).map((p:any) => ({ sid:p.sid, name:p.name, rank:null, score:0 }))
+  settleKey.value = crypto.randomUUID(); settleOpen.value = true
+}
+async function submitSettlement() {
+  if (settleSubmitting.value) return
+  const rows = settleRows.value.filter(r => Number(r.rank) > 0).map(r => ({ sid:r.sid, rank:Number(r.rank), score:Number(r.score) || 0 }))
+  if (!rows.length) { error.value = '请至少为一名玩家填写名次'; return }
+  if (rows.some(r => !Number.isInteger(r.rank) || r.rank < 1 || !Number.isInteger(r.score) || r.score < 0)) { error.value = '名次须为正整数，得分须为非负整数'; return }
+  if (new Set(rows.map(r => r.rank)).size !== rows.length) { error.value = '名次不能重复'; return }
+  if (!window.confirm(`确认按最新名单结算 ${rows.length} 名玩家？结算后比赛只读。`)) return
+  settleSubmitting.value = true
+  try {
+    const detail = await apiPost(`/v1/battles/${selected.value.battle.id}/settlement`, { players:rows }, settleKey.value)
+    applyBattleDetail(detail); settleOpen.value = false; ok('比赛已结算')
+  } catch (e) { fail(e) } finally { settleSubmitting.value = false }
 }
 async function voidBattle() {
   const reason = window.prompt('作废原因'); if (!reason) return
@@ -413,11 +548,32 @@ onMounted(async () => { if (token.value) await boot() })
         <button class="back" @click="selected=null">‹ 返回比赛列表</button>
         <div class="battle-head"><div><h2>{{ selected.battle.name }}</h2><p>{{ selected.battle.templateName }} · {{ selected.battle.roomName }}</p><div class="chips"><span class="pill" :class="'s'+selected.battle.status">{{ statusText(selected.battle.status) }}</span><span class="tag-gold">现场赛</span></div></div></div>
         <div class="timeline"><div><span>开放</span><b>{{ selected.battle.openTime || '—' }}</b></div><div><span>落座</span><b>{{ selected.battle.startTime || '—' }}</b></div><div><span>玩家</span><b>{{ selected.players.length }} 人</b></div></div>
-        <div class="quick-actions"><button v-if="selected.battle.status===0" @click="openSeating">开放落座</button><button v-if="selected.battle.status===1" @click="startBattle">开始比赛</button><button v-if="selected.battle.status===0||selected.battle.status===1" @click="joinOpen=true;loadPlayers()">代报名</button><button v-if="selected.battle.status===1" @click="reloadBattle">刷新桌位</button><button v-if="selected.battle.status===2" @click="rebuy">Rebuy</button><button v-if="selected.battle.status===2" @click="drop">掉落</button><button v-if="selected.battle.status===2" @click="withdraw">退赛</button><button v-if="selected.battle.status===2" class="gold" @click="settle">结算</button><button class="danger" @click="voidBattle">删除/作废</button></div>
+        <div class="quick-actions"><button v-if="selected.battle.status===0" @click="openSeating">开放落座</button><button v-if="selected.battle.status===1" @click="startBattle">开始比赛</button><button v-if="selected.battle.status===0||selected.battle.status===1" @click="joinOpen=true;loadPlayers()">代报名</button><button @click="reloadBattle">刷新现场</button><button v-if="selected.battle.status===2" class="gold" @click="openSettlement">结算</button><button class="danger" @click="voidBattle">删除/作废</button></div>
+        <div class="st-h5-card assignment-panel">
+          <div class="st-h5-row"><h3>牌桌负责人</h3><span class="muted">自行认领、店长交接（暂定规则，待需求确认）</span></div>
+          <p class="muted">单桌与多桌均须先认领；玩家操作以服务端原桌和当前有效认领为准。记录不用于按桌工资或工时。</p>
+          <div class="assignment-row" v-for="t in selected.tables" :key="t.id">
+            <div><b>{{ t.tableName }}</b><small>{{ activeAssignment(t.id) ? `主荷官：${activeAssignment(t.id).dealerName}` : '暂未认领' }}</small></div>
+            <span v-if="activeAssignment(t.id)?.dealerId===currentUserId && isDealer" class="pill">我负责</span>
+            <button v-else-if="isDealer && !activeAssignment(t.id) && selected.battle.status<3" class="h5-btn gold sm" :disabled="assignmentSubmitting===t.id" @click="claimTable(t)">认领本桌</button>
+            <span v-else-if="!isManager" class="muted">仅当前主荷官可写</span>
+            <div v-if="isManager" class="assignment-manager">
+              <select v-model.number="transferTargets[t.id]" class="st-select"><option :value="0">选择接任荷官</option><option v-for="d in staffDealers" :key="d.id" :value="d.id">{{ d.displayName || d.nickname }} · {{ d.username }}</option></select>
+              <button class="h5-btn gold sm" :disabled="assignmentSubmitting===t.id || selected.battle.status>=3" @click="transferTable(t)">交接</button>
+              <button v-if="activeAssignment(t.id)" class="h5-btn danger sm" :disabled="assignmentSubmitting===t.id" @click="revokeTable(t)">撤销</button>
+            </div>
+          </div>
+          <details v-if="isManager" class="assignment-audit"><summary>查看认领历史与玩家操作记录</summary>
+            <h4>认领 / 交接 / 撤销</h4><div v-for="a in assignmentBoard.assignments" :key="a.id"><small>{{ a.tableName }} · {{ a.dealerName }} · {{ a.source }} · {{ fmt(a.startedAt) }} → {{ a.endedAt ? fmt(a.endedAt) : '当前有效' }} · {{ a.endReason || '在岗' }}</small></div>
+            <h4>玩家动作</h4><div v-for="o in assignmentBoard.operations" :key="'o'+o.id"><small>{{ o.actionType }} · {{ o.playerName || '比赛' }} · 操作人 {{ o.operatorName || o.operatorId }} · {{ fmt(o.createdAt) }}</small></div>
+            <h4>成功与失败审计</h4><div v-for="a in assignmentBoard.audits" :key="'a'+a.id"><small>{{ a.result }} · {{ a.action }} · {{ a.operatorName || a.operatorId }} · {{ fmt(a.createdAt) }}</small></div>
+          </details>
+        </div>
+        <div v-if="selected.battle.status===2" class="st-h5-card live-rules"><b>现场事件按本场快照执行</b><p class="muted">Rebuy：{{ liveRule('rebuy').qty }} 张游戏卡 / {{ liveRule('rebuy').chips }} 码 · 每人 {{ liveRule('rebuy').limit || '不限' }} 次 · {{ liveCutoffText('rebuy') }}</p><p class="muted">Add-on：{{ liveRule('addon').qty }} 张游戏卡 / {{ liveRule('addon').chips }} 码 · 每人 {{ liveRule('addon').limit || '不限' }} 次 · {{ liveCutoffText('addon') }}</p><p class="muted">筹码归零先询问；拒绝后才掉落。两类事件均不另收现金。</p></div>
         <h3 class="sub">桌位视图</h3>
         <div class="tables"><div class="table-card" v-for="t in selected.tables" :key="t.id"><div class="table-title">{{ t.tableName }}</div><div class="table-oval"><button type="button" class="seat" v-for="n in t.seatCount" :key="n" :class="{busy: seatOf(t.id,n)}" :disabled="selected.battle.status!==1||!!seatOf(t.id,n)" @click="chooseSeat(t,n)"><small>{{ n }}</small><span>{{ seatOf(t.id,n)?.name || '空座' }}</span></button></div><div class="dealer-seat">裁判员位</div></div></div>
         <div v-if="selected.battle.status===1" class="st-h5-card"><p class="muted">点击空座可代落座；顾客也可扫描该座位码自行确认。开赛前请核对各桌人数。</p></div>
-        <div class="st-h5-card"><div class="st-h5-row"><h3>玩家 {{ selected.players.length }}</h3></div><div class="player-row" v-for="p in selected.players" :key="p.id"><div><b>{{ p.name }}</b><small>{{ p.sid }} · {{ p.tableId ? '桌 '+p.tableId+' / 座 '+p.seatNo : '未落座' }} · Rebuy {{ p.rebuyCount }}</small></div><span class="pill">{{ playerStatus(p.status) }}</span></div></div>
+        <div class="st-h5-card"><div class="st-h5-row"><h3>玩家 {{ selected.players.length }}</h3><span class="muted">点击玩家办理现场动作</span></div><div class="player-row clickable" v-for="p in selected.players" :key="p.id" @click="openPlayerActions(p)"><div><b>{{ p.name }}</b><small>{{ p.sid }} · {{ p.tableId ? playerTableName(p)+' / '+p.seatNo+' 号座' : '未落座' }}</small><small>筹码 {{ p.chips || 0 }} · 游戏卡 {{ p.gameCardBalance ?? 0 }} 张 · Rebuy {{ p.rebuyCount || 0 }} · Add-on {{ p.addOnCount || 0 }}</small></div><span class="pill">{{ playerStatus(p.status) }}</span></div></div>
       </template>
     </template>
 
@@ -461,6 +617,29 @@ onMounted(async () => { if (token.value) await boot() })
     <div v-if="seatTarget" class="modal-bg" @click.self="seatTarget=null"><div class="modal"><div class="modal-head"><b>代选座 · {{ seatTarget.tableName }} {{ seatTarget.seatNo }} 号</b><button class="ghost" @click="seatTarget=null">关闭</button></div><p class="muted">仅选择本场已报名且未落座的玩家。</p><select v-model="seatSid" class="st-select"><option value="">选择玩家</option><option v-for="p in selected?.players?.filter((x:any)=>x.status===0&&!x.tableId) || []" :key="p.sid" :value="p.sid">{{ p.name }} · {{ p.sid }}</option></select><button class="primary" :disabled="!seatSid||seating" @click="seatPlayer">{{ seating?'落座中…':'确认代落座' }}</button></div></div>
     <div v-if="joinOpen" class="modal-bg" @click.self="joinOpen=false"><div class="modal"><div class="modal-head"><b>代报名 · {{ selected?.battle?.name }}</b><button class="ghost" @click="joinOpen=false">关闭</button></div><p class="muted">按商家比赛模板扣所选玩家的游戏卡；请先核对本人和卡余额。</p><div class="search"><input v-model="keyword" placeholder="按 SID / 昵称搜索" @keyup.enter="loadPlayers"><button @click="loadPlayers">搜索</button></div><select v-model="joinSid" class="st-select"><option value="">选择玩家</option><option v-for="p in players" :key="p.sid" :value="p.sid">{{ p.name }} · {{ p.sid }}</option></select><button class="primary" :disabled="!joinSid||joiningPlayer" @click="joinPlayer">{{ joiningPlayer?'报名中…':'确认代报名' }}</button></div></div>
 
+    <div v-if="playerAction" class="modal-bg" @click.self="!eventSubmitting && (playerAction=null)"><div class="modal">
+      <div class="modal-head"><b>{{ playerAction.name }} · 玩家现场操作</b><button class="ghost" :disabled="eventSubmitting" @click="playerAction=null">关闭</button></div>
+      <p class="confirm">SID {{ playerAction.sid }} · {{ playerTableName(playerAction) }} {{ playerAction.seatNo || '—' }} 号座 · {{ playerStatus(playerAction.status) }}</p>
+      <div class="event-stats"><div><small>当前筹码</small><b>{{ playerAction.chips || 0 }}</b></div><div><small>可用游戏卡</small><b>{{ playerAction.gameCardBalance ?? 0 }} 张</b></div></div>
+      <p class="muted">Rebuy {{ playerAction.rebuyCount || 0 }} 次 · Add-on {{ playerAction.addOnCount || 0 }} 次。操作由服务端复核原座、次数、截止和余额。</p>
+      <template v-if="selected?.battle?.status===2 && playerAction.status===1 && canOperatePlayer(playerAction)">
+        <div v-if="Number(playerAction.chips)===0" class="zero-prompt">玩家筹码已归零：先询问是否 Rebuy；只有明确拒绝后才掉落。</div>
+        <button v-if="Number(playerAction.chips)>0" class="primary event-btn" :disabled="eventSubmitting" @click="markChipsZero">确认筹码归零并询问 Rebuy</button>
+        <button v-if="Number(playerAction.chips)===0 && liveRule('rebuy').qty>0" class="primary event-btn" :disabled="eventSubmitting" @click="runLiveEvent('rebuy')">同意 Rebuy · 扣 {{ liveRule('rebuy').qty }} 张 / 发 {{ liveRule('rebuy').chips }} 码</button>
+        <p v-if="liveRule('rebuy').qty>0" class="muted">Rebuy {{ liveCutoffText('rebuy') }} · 每人 {{ liveRule('rebuy').limit || '不限' }} 次</p>
+        <button v-if="liveRule('addon').qty>0" class="ghost event-btn" :disabled="eventSubmitting" @click="runLiveEvent('addon')">办理 Add-on · 扣 {{ liveRule('addon').qty }} 张 / 发 {{ liveRule('addon').chips }} 码</button>
+        <p v-if="liveRule('addon').qty>0" class="muted">Add-on {{ liveCutoffText('addon') }} · 每人 {{ liveRule('addon').limit || '不限' }} 次 · 不改变人数</p>
+        <div class="modal-actions"><button class="danger" :disabled="eventSubmitting" @click="dropPlayer">{{ Number(playerAction.chips)===0 ? '拒绝 Rebuy 并掉落' : '掉落并释放座位' }}</button><button :disabled="eventSubmitting" @click="withdrawPlayer">退赛</button></div>
+      </template>
+      <p v-else class="muted">当前比赛、玩家状态或牌桌认领关系为只读；仅玩家原桌的当前主荷官可操作，店长不代办。</p>
+    </div></div>
+    <div v-if="settleOpen" class="modal-bg" @click.self="!settleSubmitting && (settleOpen=false)"><div class="modal">
+      <div class="modal-head"><b>按最新玩家名单结算</b><button class="ghost" :disabled="settleSubmitting" @click="settleOpen=false">关闭</button></div>
+      <p class="muted">填写需要记录的名次和得分；留空名次的玩家不参与本次排名，名次不可重复。</p>
+      <div class="settle-row" v-for="r in settleRows" :key="r.sid"><b>{{ r.name }}</b><input v-model.number="r.rank" type="number" min="1" step="1" placeholder="名次" /><input v-model.number="r.score" type="number" min="0" step="1" placeholder="得分" /></div>
+      <button class="primary" :disabled="settleSubmitting" @click="submitSettlement">{{ settleSubmitting ? '结算中…' : '确认结算，结算后只读' }}</button>
+    </div></div>
+
     <div v-if="createOpen" class="modal-bg" @click.self="createOpen=false"><div class="modal">
       <div class="modal-head"><b>创建比赛</b><span>步骤 {{ step }}/5</span></div>
       <div class="steps"><i v-for="n in 5" :key="n" :class="{on:n<=step}"></i></div>
@@ -501,4 +680,5 @@ h1{font-size:32px;margin:8px 0 4px}.login p{color:var(--st-muted);font-size:12px
 .order{padding:11px;margin-bottom:7px}.order-top{display:flex;justify-content:space-between;font-size:12px}.order-meta{font-size:9px;color:#9c9489;margin-top:5px}.order-card-consume{font-size:11px;color:#d5ad74;margin-top:7px}.search{display:flex;gap:6px;margin:8px 0}.search input{flex:1;background:#171514;border:1px solid #3a352e;color:#f5f2eb;border-radius:7px;padding:10px;font-size:12px}.search button{background:#c9aa6e;color:#1b150b;border:0;border-radius:7px;padding:0 12px;font-weight:700}.wallet{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin:8px 0}.wallet div{padding:9px}.wallet small{display:block;color:#9c9489;font-size:9px}.wallet b{display:block;font-size:16px;margin-top:3px}.batch{display:flex;align-items:center;gap:6px;padding:9px;margin-bottom:5px;font-size:11px}.batch b{margin-left:auto;color:#d5ad74}.batch small{display:block;color:#6f6961;font-size:9px}.mini{background:#b52a32;border:0;color:#fff;border-radius:4px;padding:4px 6px;font-size:9px}.ok{color:#7fc79a;font-size:11px}.muted{color:#9c9489;font-size:10px;line-height:1.5}
 .bottom{position:fixed;left:50%;bottom:0;transform:translateX(-50%);width:100%;max-width:430px;display:grid;grid-template-columns:repeat(6,1fr);padding:7px 0 13px;background:#101012;border-top:1px solid #242428;z-index:10}.bottom button{border:0;background:transparent;color:#8a857c;display:flex;flex-direction:column;align-items:center;gap:2px;font-size:9px}.bottom button i{width:20px;height:20px;border:1px solid currentColor;border-radius:6px;display:grid;place-items:center;font-size:10px;font-style:normal}.bottom button.on{color:#c9aa6e}.bottom button.on i{border-color:#c9aa6e;background:rgba(201,170,110,.14)}
 .modal-bg{position:fixed;inset:0;background:rgba(0,0,0,.75);backdrop-filter:blur(4px);display:flex;align-items:flex-end;justify-content:center;z-index:30}.modal{width:100%;max-width:430px;background:#141416;border-radius:16px 16px 0 0;padding:16px;border-top:1px solid #5a4a30;max-height:82vh;overflow:auto}.modal-head{display:flex;justify-content:space-between;align-items:center;padding-bottom:10px;border-bottom:1px solid #2b2b2f;margin-bottom:10px}.modal-head b{font-size:14px}.modal-head span{font-size:10px;color:#9c9489}.ghost{background:transparent;color:#9c9489;border:1px solid #343438;border-radius:6px;padding:5px 8px;font-size:10px}.steps{display:flex;gap:5px;margin:8px 0}.steps i{height:3px;flex:1;background:#2b2b2f;border-radius:2px}.steps i.on{background:#c9aa6e}.label{color:#9c9489;font-size:11px;margin:8px 0 5px}.modal select,.modal input{width:100%;background:#0b0b0c;border:1px solid #343438;color:#f4ede1;border-radius:6px;padding:10px;margin-bottom:6px;font-size:12px}.room-choice label{display:flex;align-items:center;gap:9px;padding:8px 3px;font-size:12px}.modal .room-choice input{width:18px;height:18px;margin:0;padding:0;accent-color:#c9aa6e}.confirm p{font-size:12px;color:#cfc7bb;margin:5px 0}.modal-actions{display:flex;gap:8px;margin-top:12px}.modal-actions button{flex:1;border:1px solid #343438;border-radius:7px;padding:10px;background:#141416;color:#cfc7bb;font-size:12px}.modal-actions .primary{background:#c9aa6e;color:#1b150b;border:0;font-weight:800}.modal .primary{width:100%;padding:10px;border:0;border-radius:7px;background:#c9aa6e;color:#1b150b;font-weight:800}
+.assignment-panel{margin:8px 0}.assignment-panel h3{margin:0;font-size:13px}.assignment-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;border-top:1px solid #2b2b2f;padding:9px 0}.assignment-row>div:first-child{flex:1;min-width:110px}.assignment-row b{display:block;font-size:12px}.assignment-row small{display:block;color:#9c9489;font-size:9px;margin-top:3px;line-height:1.5}.assignment-manager{display:flex;gap:5px;align-items:center;width:100%}.assignment-manager .st-select{flex:1;min-width:0}.assignment-audit{border-top:1px solid #343438;margin-top:5px;padding-top:8px}.assignment-audit summary{cursor:pointer;color:#d5ad74;font-size:11px}.assignment-audit h4{font-size:10px;color:#d5ad74;margin:10px 0 4px}.assignment-audit div{padding:2px 0}.live-rules{margin:8px 0}.live-rules>b{font-size:12px}.event-stats{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0}.event-stats div{background:#0b0b0c;border:1px solid #343438;border-radius:7px;padding:10px}.event-stats small{display:block;color:#9c9489;font-size:10px}.event-stats b{display:block;color:#e8d3ad;font-size:18px;margin-top:4px}.event-btn{margin-top:8px;min-height:44px}.zero-prompt{background:#2a241b;border:1px solid #5a4a30;color:#e8d3ad;border-radius:7px;padding:10px;font-size:11px;line-height:1.6;margin:10px 0}.modal-actions .danger{color:#f08a8f;border-color:#6d262c}.settle-row{display:grid;grid-template-columns:1fr 80px 90px;gap:7px;align-items:center;margin-bottom:6px}.settle-row b{font-size:12px}.settle-row input{margin:0;min-width:0}
 </style>

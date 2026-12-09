@@ -31,7 +31,7 @@ class CustomerSeatRulesTest {
         PlayerMapper players = mock(PlayerMapper.class);
         BattleService service = new BattleService(battles, tables, entrants, mock(BattleActionMapper.class),
                 mock(WorkLogMapper.class), mock(TemplateMapper.class), mock(RoomMapper.class), players, mock(AssetService.class),
-                mock(MembershipMapper.class), new ObjectMapper(), mock(AuditService.class), mock(RankRewardService.class), mock(JdbcTemplate.class));
+                mock(MembershipMapper.class), new ObjectMapper(), mock(AuditService.class), mock(RankRewardService.class), mock(BattleTableAssignmentService.class), mock(JdbcTemplate.class));
         PlayerEntity customer = new PlayerEntity(); customer.id = 301L;
         when(players.findByCustomer(1L, 11L, 201L)).thenReturn(customer);
         BattleEntity battle = new BattleEntity(); battle.id = 8L; battle.status = 0;

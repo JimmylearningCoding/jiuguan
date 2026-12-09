@@ -62,6 +62,7 @@ function blankConfig(){
     modularEnabled:true,
     entryTicket:{displayItemId:first,displayCount:1,deductOrder:first?[{itemId:first,count:1}]:[]},
     gameCard:{itemId:gameCardOptions.value[0]?.id || 0,entryQty:1,rebuyQty:0,addOnQty:0},
+    liveEventRules:{rebuyLimit:0,addOnLimit:0,rebuyCutoffMinutes:0,addOnCutoffMinutes:0},
     rebuyOptions:[],rewardsByRank:[],
     chipConfig:{name:'标准筹码',initial:20000,rebuyChips:20000,addOnChips:20000,rebuyTiers:[],rebuyTip:''},
     blind:[],
@@ -75,6 +76,7 @@ function normalize(t:any){
   c.entryTicket = c.entryTicket || { displayItemId:c.ticketItemId || first, displayCount:c.ticketQty || 1, deductOrder:c.ticketItemId ? [{itemId:c.ticketItemId,count:c.ticketQty || 1}] : [] }
   c.entryTicket.deductOrder = c.entryTicket.deductOrder || []
   c.gameCard = c.gameCard || {itemId:c.entryTicket.displayItemId || gameCardOptions.value[0]?.id || 0,entryQty:c.entryTicket.displayCount || 1,rebuyQty:0,addOnQty:0}
+  c.liveEventRules = { rebuyLimit:0, addOnLimit:0, rebuyCutoffMinutes:0, addOnCutoffMinutes:0, ...(c.liveEventRules || {}) }
   c.rebuyOptions = c.rebuyOptions || []
   c.rewardsByRank = c.rewardsByRank || []
   if (!c.rewardsByRank.length && Array.isArray(c.rankRewards)) {
@@ -123,8 +125,9 @@ async function save(){
     || !Number.isInteger(Number(cfg.value.gameCard?.entryQty)) || Number(cfg.value.gameCard?.entryQty) < 1
     || !Number.isInteger(Number(cfg.value.gameCard?.rebuyQty)) || Number(cfg.value.gameCard?.rebuyQty) < 0
     || !Number.isInteger(Number(cfg.value.gameCard?.addOnQty)) || Number(cfg.value.gameCard?.addOnQty) < 0
-    || !['initial','rebuyChips','addOnChips'].every(k => Number.isInteger(Number(cfg.value.chipConfig?.[k])) && Number(cfg.value.chipConfig[k]) > 0))) {
-    err.value='请配置游戏卡道具及报名、Rebuy、Add-on 所需张数'; return
+    || !['initial','rebuyChips','addOnChips'].every(k => Number.isInteger(Number(cfg.value.chipConfig?.[k])) && Number(cfg.value.chipConfig[k]) > 0)
+    || !['rebuyLimit','addOnLimit','rebuyCutoffMinutes','addOnCutoffMinutes'].every(k => Number.isInteger(Number(cfg.value.liveEventRules?.[k])) && Number(cfg.value.liveEventRules[k]) >= 0))) {
+    err.value='请完整配置游戏卡、筹码、现场事件次数和开局后截止分钟数'; return
   }
   const c = cfg.value
   c.battleType = typeOptions.find(x=>x.value===form.value.battleType)?.api || 3
@@ -194,7 +197,10 @@ onMounted(async()=>{ await load(); openRequest() })
           <div class="form-row"><label>游戏卡道具</label><select v-model.number="cfg.gameCard.itemId" class="st-select"><option v-for="i in gameCardOptions" :key="i.id" :value="i.id">{{ i.name }}（#{{ i.id }}）</option></select></div>
           <div class="form-grid"><div class="form-row"><label>报名（张）</label><input v-model.number="cfg.gameCard.entryQty" type="number" min="1" step="1" class="st-input" /></div><div class="form-row"><label>每次 Rebuy（张，0 为关闭）</label><input v-model.number="cfg.gameCard.rebuyQty" type="number" min="0" step="1" class="st-input" /></div><div class="form-row"><label>每次 Add-on（张，0 为关闭）</label><input v-model.number="cfg.gameCard.addOnQty" type="number" min="0" step="1" class="st-input" /></div></div>
           <div class="form-grid"><div class="form-row"><label>Rebuy 筹码</label><input v-model.number="cfg.chipConfig.rebuyChips" type="number" min="1" step="1" class="st-input" /></div><div class="form-row"><label>Add-on 筹码</label><input v-model.number="cfg.chipConfig.addOnChips" type="number" min="1" step="1" class="st-input" /></div></div>
-          <div class="hint">仅保存比赛规则；套餐购买、卡余额扣减和筹码发放在后续阶段联通。Rebuy/Add-on 不再单独收 POS 现金。</div>
+          <div class="section-title">现场事件次数与截止（按本场快照执行）</div>
+          <div class="form-grid"><div class="form-row"><label>每人 Rebuy 次数（0 不限）</label><input v-model.number="cfg.liveEventRules.rebuyLimit" type="number" min="0" step="1" class="st-input" /></div><div class="form-row"><label>每人 Add-on 次数（0 不限）</label><input v-model.number="cfg.liveEventRules.addOnLimit" type="number" min="0" step="1" class="st-input" /></div></div>
+          <div class="form-grid"><div class="form-row"><label>Rebuy 截止（实际开局后分钟，0 不限）</label><input v-model.number="cfg.liveEventRules.rebuyCutoffMinutes" type="number" min="0" step="1" class="st-input" /></div><div class="form-row"><label>Add-on 截止（实际开局后分钟，0 不限）</label><input v-model.number="cfg.liveEventRules.addOnCutoffMinutes" type="number" min="0" step="1" class="st-input" /></div></div>
+          <div class="hint">卡数、发码、次数和截止均在建赛时冻结。游戏卡张数为 0 表示关闭对应事件；Rebuy 须先记录筹码归零，Add-on 不改变在场人数。两者均不单独收 POS 现金。</div>
         </template>
         <template v-else>
         <div class="section-title">入场券</div>

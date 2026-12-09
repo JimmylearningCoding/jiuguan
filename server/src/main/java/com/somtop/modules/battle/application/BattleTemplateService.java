@@ -241,6 +241,12 @@ public class BattleTemplateService {
                     throw new BusinessException(ErrorCode.BAD_REQUEST, "请配置报名、Rebuy 和 Add-on 的正整数筹码数量");
                 }
             }
+            JsonNode rules = cfg.path("liveEventRules");
+            for (String field : List.of("rebuyLimit", "addOnLimit", "rebuyCutoffMinutes", "addOnCutoffMinutes")) {
+                if (!rules.path(field).isIntegralNumber() || rules.path(field).asLong() < 0 || rules.path(field).asLong() > Integer.MAX_VALUE) {
+                    throw new BusinessException(ErrorCode.BAD_REQUEST, "请配置 Rebuy/Add-on 的非负整数次数和开局后截止分钟数");
+                }
+            }
         }
         if (!cfg.has("settlementMode")) cfg.put("settlementMode", "auto");
         if (!cfg.has("rewardRanks")) cfg.put("rewardRanks", 0);

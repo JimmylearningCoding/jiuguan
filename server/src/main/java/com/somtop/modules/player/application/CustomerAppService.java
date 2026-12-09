@@ -60,7 +60,9 @@ public class CustomerAppService {
     }
 
     public Map<String, Object> battle(Long id) {
-        Map<String, Object> battle = map(jdbc.queryForMap("SELECT b.id,b.name,b.status,b.room_name AS roomName,b.open_time AS openTime,b.start_time AS startTime,b.snapshot_json AS snapshotJson FROM bt_battle b WHERE b.id=? AND b.tenant_id=? AND b.store_id=? AND b.deleted_at IS NULL", id, TenantContext.tenantId(), TenantContext.storeId()));
+        List<Map<String, Object>> rows = jdbc.queryForList("SELECT b.id,b.name,b.status,b.room_name AS roomName,b.open_time AS openTime,b.start_time AS startTime,b.snapshot_json AS snapshotJson FROM bt_battle b WHERE b.id=? AND b.tenant_id=? AND b.store_id=? AND b.deleted_at IS NULL", id, TenantContext.tenantId(), TenantContext.storeId());
+        if (rows.isEmpty()) throw new BusinessException(ErrorCode.NOT_FOUND, "比赛不存在");
+        Map<String, Object> battle = map(rows.get(0));
         Object snapshot = battle.remove("snapshotJson");
         if (snapshot != null) {
             try {
@@ -69,14 +71,37 @@ public class CustomerAppService {
                     long itemId = card.path("itemId").asLong(0);
                     battle.put("gameCard", Map.of("itemId", itemId, "entryQty", card.path("entryQty").asInt(),
                             "rebuyQty", card.path("rebuyQty").asInt(), "addOnQty", card.path("addOnQty").asInt()));
+                    JsonNode config = objectMapper.readTree(snapshot.toString()).path("config");
+                    JsonNode chips = config.path("chipConfig");
+                    battle.put("chipConfig", Map.of("initial", chips.path("initial").asLong(),
+                            "rebuyChips", chips.path("rebuyChips").asLong(), "addOnChips", chips.path("addOnChips").asLong()));
+                    JsonNode rules = config.path("liveEventRules");
+                    battle.put("liveEventRules", Map.of("rebuyLimit", rules.path("rebuyLimit").asInt(),
+                            "addOnLimit", rules.path("addOnLimit").asInt(),
+                            "rebuyCutoffMinutes", rules.path("rebuyCutoffMinutes").asInt(),
+                            "addOnCutoffMinutes", rules.path("addOnCutoffMinutes").asInt()));
                     Long balance = jdbc.queryForObject("SELECT COALESCE(SUM(b.remaining),0) FROM as_item_batch b JOIN as_player p ON p.id=b.player_id AND p.tenant_id=b.tenant_id AND p.store_id=b.store_id WHERE p.customer_id=? AND p.deleted_at IS NULL AND b.tenant_id=? AND b.store_id=? AND b.item_id=? AND b.remaining>0 AND b.deleted_at IS NULL AND (b.expire_at IS NULL OR b.expire_at>NOW(3))", Long.class, TenantContext.userId(), TenantContext.tenantId(), TenantContext.storeId(), itemId);
                     battle.put("entryCardBalance", balance == null ? 0 : balance);
                 }
             } catch (Exception ignored) { /* Older battles may have no usable snapshot. */ }
         }
         List<Map<String, Object>> tables = jdbc.queryForList("SELECT id,room_id AS roomId,table_name AS tableName,seat_count AS seatCount FROM bt_battle_table WHERE battle_id=? AND tenant_id=? AND store_id=? AND deleted_at IS NULL ORDER BY id", id, TenantContext.tenantId(), TenantContext.storeId());
-        List<Map<String, Object>> players = jdbc.queryForList("SELECT p.name,bp.table_id AS tableId,bp.seat_no AS seatNo,bp.status,(p.customer_id=?) AS isMe FROM bt_battle_player bp JOIN as_player p ON p.id=bp.player_id WHERE bp.battle_id=? AND bp.tenant_id=? AND bp.store_id=? AND bp.deleted_at IS NULL ORDER BY bp.id", TenantContext.userId(), id, TenantContext.tenantId(), TenantContext.storeId());
-        return Map.of("battle", battle, "tables", tables, "players", players);
+        List<Map<String, Object>> players = jdbc.queryForList("SELECT p.name,bp.table_id AS tableId,bp.seat_no AS seatNo,bp.status,(p.customer_id=?) AS isMe," +
+                "CASE WHEN p.customer_id=? THEN bp.chips END AS chips,CASE WHEN p.customer_id=? THEN bp.rebuy_count END AS rebuyCount," +
+                "CASE WHEN p.customer_id=? THEN bp.add_on_count END AS addOnCount,CASE WHEN p.customer_id=? THEN bp.rank_no END AS rankNo " +
+                "FROM bt_battle_player bp JOIN as_player p ON p.id=bp.player_id " +
+                "WHERE bp.battle_id=? AND bp.tenant_id=? AND bp.store_id=? AND bp.deleted_at IS NULL ORDER BY bp.id",
+                TenantContext.userId(), TenantContext.userId(), TenantContext.userId(), TenantContext.userId(), TenantContext.userId(),
+                id, TenantContext.tenantId(), TenantContext.storeId());
+        PlayerEntity me = playerMapper.findByCustomer(TenantContext.tenantId(), TenantContext.storeId(), TenantContext.userId());
+        List<Map<String, Object>> myItemLogs = me == null ? List.of() : jdbc.queryForList(
+                "SELECT l.id,l.item_id AS itemId,i.name AS itemName,i.item_type AS itemType,i.unit,l.batch_id AS batchId," +
+                        "l.change_qty AS changeQty,l.biz_type AS bizType,l.remark,l.created_at AS createdAt " +
+                        "FROM as_item_log l LEFT JOIN it_item i ON i.id=l.item_id AND i.tenant_id=l.tenant_id AND i.store_id=l.store_id " +
+                        "WHERE l.tenant_id=? AND l.store_id=? AND l.player_id=? AND l.biz_id=? " +
+                        "AND l.biz_type IN ('BATTLE_JOIN','BATTLE_REBUY','BATTLE_ADD_ON','BATTLE_REWARD') AND l.deleted_at IS NULL ORDER BY l.id DESC LIMIT 20",
+                TenantContext.tenantId(), TenantContext.storeId(), me.id, "BATTLE-" + id);
+        return Map.of("battle", battle, "tables", tables, "players", players, "myItemLogs", myItemLogs);
     }
 
     public Map<String, Object> seat(Long roomId, Integer seatNo) {

@@ -3,18 +3,24 @@ package com.somtop.modules.battle.api;
 import com.somtop.common.api.ApiResult;
 import com.somtop.modules.battle.api.dto.BattleDtos.*;
 import com.somtop.modules.battle.application.BattleService;
+import com.somtop.modules.battle.application.BattleTableAssignmentService;
 import jakarta.validation.Valid;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 
 @RestController
 @RequestMapping("/api/v1/battles")
 public class BattleController {
     private final BattleService service;
-    public BattleController(BattleService service) { this.service = service; }
+    private final BattleTableAssignmentService assignments;
+    public BattleController(BattleService service, BattleTableAssignmentService assignments) {
+        this.service = service;
+        this.assignments = assignments;
+    }
 
     @GetMapping
     @PreAuthorize("@perm.has('battle:view')")
@@ -40,6 +46,44 @@ public class BattleController {
     @PreAuthorize("@perm.has('battle:view')")
     public ApiResult<BattleDetailVO> detail(@PathVariable Long id) { return ApiResult.ok(service.detail(id)); }
 
+    @GetMapping("/{id}/table-assignments")
+    @PreAuthorize("@perm.has('battle:view')")
+    public ApiResult<TableAssignmentBoardVO> assignments(@PathVariable Long id) {
+        return ApiResult.ok(assignments.board(id));
+    }
+
+    @PostMapping("/{id}/tables/{tableId}/claim")
+    @PreAuthorize("@perm.has('battle:create')")
+    public ApiResult<TableAssignmentBoardVO> claimTable(@PathVariable Long id, @PathVariable Long tableId) {
+        try { return ApiResult.ok(assignments.claim(id, tableId)); }
+        catch (RuntimeException e) {
+            assignments.recordAssignmentFailure(id, tableId, "BATTLE_TABLE_CLAIM", e.getMessage());
+            throw e;
+        }
+    }
+
+    @PostMapping("/{id}/tables/{tableId}/transfer")
+    @PreAuthorize("@perm.has('battle:create')")
+    public ApiResult<TableAssignmentBoardVO> transferTable(@PathVariable Long id, @PathVariable Long tableId,
+                                                           @Valid @RequestBody TransferAssignmentRequest request) {
+        try { return ApiResult.ok(assignments.transfer(id, tableId, request.dealerId(), request.reason())); }
+        catch (RuntimeException e) {
+            assignments.recordAssignmentFailure(id, tableId, "BATTLE_TABLE_TRANSFER", e.getMessage());
+            throw e;
+        }
+    }
+
+    @PostMapping("/{id}/tables/{tableId}/revoke")
+    @PreAuthorize("@perm.has('battle:create')")
+    public ApiResult<TableAssignmentBoardVO> revokeTable(@PathVariable Long id, @PathVariable Long tableId,
+                                                         @RequestBody(required = false) RevokeAssignmentRequest request) {
+        try { return ApiResult.ok(assignments.revoke(id, tableId, request == null ? null : request.reason())); }
+        catch (RuntimeException e) {
+            assignments.recordAssignmentFailure(id, tableId, "BATTLE_TABLE_REVOKE", e.getMessage());
+            throw e;
+        }
+    }
+
     @PostMapping("/{id}/open-seating")
     @PreAuthorize("@perm.has('battle:create')")
     public ApiResult<BattleDetailVO> open(@PathVariable Long id) { return ApiResult.ok(service.open(id)); }
@@ -61,25 +105,51 @@ public class BattleController {
         return ApiResult.ok(service.seat(id, sid, request));
     }
 
+    @PostMapping("/{id}/players/{sid}/chips-zero")
+    @PreAuthorize("@perm.has('battle:create')")
+    public ApiResult<BattleDetailVO> zeroChips(@PathVariable Long id, @PathVariable String sid,
+                                               @Valid @RequestBody LiveEventRequest request,
+                                               @RequestHeader(value = "Idempotency-Key", required = false) String idemKey) {
+        return playerOperation(id, sid, request.tableId(), "BATTLE_CHIPS_ZERO",
+                () -> ApiResult.ok(service.zeroChips(id, sid, request.tableId(), idemKey)));
+    }
+
     @PostMapping("/{id}/players/{sid}/rebuy")
     @PreAuthorize("@perm.has('battle:create')")
     public ApiResult<BattleDetailVO> rebuy(@PathVariable Long id, @PathVariable String sid,
-                                           @RequestBody(required = false) RebuyRequest request,
+                                           @Valid @RequestBody LiveEventRequest request,
                                            @RequestHeader(value = "Idempotency-Key", required = false) String idemKey) {
-        RebuyRequest req = new RebuyRequest(sid, request == null ? null : request.payMethod());
-        return ApiResult.ok(service.rebuy(id, req, idemKey));
+        return playerOperation(id, sid, request.tableId(), "BATTLE_REBUY",
+                () -> ApiResult.ok(service.rebuy(id, sid, request.tableId(), idemKey)));
+    }
+
+    @PostMapping("/{id}/players/{sid}/add-on")
+    @PreAuthorize("@perm.has('battle:create')")
+    public ApiResult<BattleDetailVO> addOn(@PathVariable Long id, @PathVariable String sid,
+                                           @Valid @RequestBody LiveEventRequest request,
+                                           @RequestHeader(value = "Idempotency-Key", required = false) String idemKey) {
+        return playerOperation(id, sid, request.tableId(), "BATTLE_ADD_ON",
+                () -> ApiResult.ok(service.addOn(id, sid, request.tableId(), idemKey)));
     }
 
     @PostMapping("/{id}/players/{sid}/drop")
     @PreAuthorize("@perm.has('battle:create')")
-    public ApiResult<BattleDetailVO> drop(@PathVariable Long id, @PathVariable String sid) {
-        return ApiResult.ok(service.drop(id, sid));
+    public ApiResult<BattleDetailVO> drop(@PathVariable Long id, @PathVariable String sid,
+                                          @RequestBody(required = false) DropRequest request,
+                                          @RequestHeader(value = "Idempotency-Key", required = false) String idemKey) {
+        Long tableId = request == null ? null : request.tableId();
+        return playerOperation(id, sid, tableId, "BATTLE_DROP", () -> ApiResult.ok(service.drop(id, sid, tableId,
+                request == null ? null : request.reason(), idemKey)));
     }
 
     @PostMapping("/{id}/players/{sid}/withdraw")
     @PreAuthorize("@perm.has('battle:create')")
-    public ApiResult<BattleDetailVO> withdraw(@PathVariable Long id, @PathVariable String sid) {
-        return ApiResult.ok(service.withdraw(id, sid));
+    public ApiResult<BattleDetailVO> withdraw(@PathVariable Long id, @PathVariable String sid,
+                                              @RequestBody(required = false) WithdrawRequest request,
+                                              @RequestHeader(value = "Idempotency-Key", required = false) String idemKey) {
+        Long tableId = request == null ? null : request.tableId();
+        return playerOperation(id, sid, tableId, "BATTLE_WITHDRAW", () -> ApiResult.ok(service.withdraw(id, sid, tableId,
+                request == null ? null : request.reason(), idemKey)));
     }
 
     @PostMapping("/{id}/settlement")
@@ -105,5 +175,13 @@ public class BattleController {
     public ApiResult<WorkLogVO> updateWorkLog(@PathVariable Long id, @PathVariable Long logId,
                                               @RequestBody WorkLogUpdateRequest request) {
         return ApiResult.ok(service.updateWorkLog(id, logId, request));
+    }
+
+    private <T> T playerOperation(Long battleId, String sid, Long tableId, String actionType, Supplier<T> operation) {
+        try { return operation.get(); }
+        catch (RuntimeException e) {
+            assignments.recordPlayerFailure(battleId, sid, tableId, actionType, e.getMessage());
+            throw e;
+        }
     }
 }
