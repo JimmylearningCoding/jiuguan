@@ -3,9 +3,10 @@ package com.somtop.modules.rank.api;
 import com.somtop.common.api.ApiResult;
 import com.somtop.modules.player.application.CustomerAppService;
 import org.springframework.security.access.prepost.PreAuthorize;
-import org.springframework.web.bind.annotation.GetMapping;
+import com.somtop.modules.rank.application.RankSystemService;
+import org.springframework.web.bind.annotation.*;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
+
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -17,10 +18,28 @@ import java.util.Map;
 public class RankAdminController {
     private final CustomerAppService customerAppService;
     private final JdbcTemplate jdbc;
-    public RankAdminController(CustomerAppService customerAppService, JdbcTemplate jdbc) {
+    private final RankSystemService rankSystemService;
+    public RankAdminController(CustomerAppService customerAppService, JdbcTemplate jdbc, RankSystemService rankSystemService) {
         this.customerAppService = customerAppService;
         this.jdbc = jdbc;
+        this.rankSystemService = rankSystemService;
     }
+
+    @GetMapping("/system")
+    @PreAuthorize("@perm.has('rank:view')")
+    public ApiResult<Map<String, Object>> system() { return ApiResult.ok(rankSystemService.system()); }
+
+    @PutMapping("/system")
+    @PreAuthorize("@perm.has('store:update')")
+    public ApiResult<Map<String, Object>> save(@RequestBody Map<String, Object> body) { return ApiResult.ok(rankSystemService.save(body)); }
+
+    @PostMapping("/system/import-defaults")
+    @PreAuthorize("@perm.has('store:update')")
+    public ApiResult<Map<String, Object>> importDefaults(@RequestParam(required = false) Long seasonId) { return ApiResult.ok(rankSystemService.importDefaults(seasonId)); }
+
+    @PostMapping("/system/sync-next")
+    @PreAuthorize("@perm.has('store:update')")
+    public ApiResult<Map<String, Object>> syncNext() { return ApiResult.ok(rankSystemService.syncNext()); }
 
     @GetMapping("/overview")
     @PreAuthorize("@perm.has('rank:view')")

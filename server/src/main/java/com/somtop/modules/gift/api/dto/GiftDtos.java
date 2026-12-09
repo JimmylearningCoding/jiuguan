@@ -9,8 +9,9 @@ import java.util.List;
 public final class GiftDtos {
     private GiftDtos() {}
     public record GiftContentRequest(String rewardType, Long rewardItemId, Integer quantity, Integer expireDays) {}
-    public record GiftRequest(@NotBlank String name, String category, String description, String unit,
+    public record GiftRequest(@NotBlank String name, String category, String description, String iconUrl, String unit,
                               Integer status, List<GiftContentRequest> contents) {}
+    public record GiftStatusRequest(Boolean enabled, Integer status) {}
     public record IssueRequest(@NotBlank String playerSid, Long giftId,
                                Integer expireDays, String remark) {}
     public record RedeemRequest(@NotBlank String code) {}

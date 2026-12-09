@@ -10,6 +10,8 @@ import AdminSeats from './AdminSeats.vue'
 import AdminNotices from './AdminNotices.vue'
 import AdminBattleTemplates from './AdminBattleTemplates.vue'
 import AdminBattleRecords from './AdminBattleRecords.vue'
+import AdminGifts from './AdminGifts.vue'
+import AdminRankSystem from './AdminRankSystem.vue'
 
 const token = ref(sessionStorage.getItem('somtop.accessToken') || '')
 const username = ref('admin'); const password = ref('admin123'); const tenantCode = ref('somtop')
@@ -78,13 +80,15 @@ onMounted(async()=>{ if(token.value){ try{ user.value=await me() }catch{ doLogou
         <AdminDashboard v-if="view==='dashboard'" />
         <AdminPlayers v-else-if="isPlayers" :mode="view" :sid="assetSid" @open-assets="openAssets" />
         <AdminOrders v-else-if="view==='orders'" />
-        <AdminOps v-else-if="['gifts','finance','rank','catalog','users','roles','worklogs','payment-ledger','payment-settings','business-data','exports'].includes(view)" :mode="view" />
+        <AdminOps v-else-if="['finance','catalog','users','roles','worklogs','payment-ledger','payment-settings','business-data','exports'].includes(view)" :mode="view" />
         <AdminOrders v-else-if="view==='bar-orders'" />
         <AdminCatalog v-else-if="view==='item-definitions'" />
         <AdminSeats v-else-if="view==='seats'" />
         <AdminNotices v-else-if="view==='notices'" />
         <AdminBattleTemplates v-else-if="view==='battle-settings'" />
         <AdminBattleRecords v-else-if="view==='battles'" />
+        <AdminGifts v-else-if="view==='gifts'" />
+        <AdminRankSystem v-else-if="view==='rank'" />
         <div v-else-if="view==='groupbuy-settings' || view==='groupbuy-ledger'" class="st-panel" style="text-align:center;padding:70px 20px"><div class="st-kicker">GROUP BUY</div><h2>功能未上线</h2><p class="st-muted">本期不接美团/抖音，不建核销台账，不做退款。</p><span class="st-tag gray">PLACEHOLDER</span></div>
       </div>
     </main>

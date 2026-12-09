@@ -41,16 +41,19 @@ public class GiftService {
     }
 
     public List<Map<String, Object>> listGifts() {
-        List<Map<String, Object>> gifts = jdbc.queryForList("SELECT id,name,category,description,unit,status FROM mk_gift WHERE tenant_id=? AND store_id=? AND deleted_at IS NULL ORDER BY id", tenantId(), storeId());
+        List<Map<String, Object>> gifts = jdbc.queryForList("SELECT g.id,g.name,g.category,g.description,g.icon_url AS iconUrl,g.unit,g.status," +
+                "(SELECT COUNT(DISTINCT v.player_id) FROM mk_gift_voucher v WHERE v.tenant_id=g.tenant_id AND v.store_id=g.store_id AND v.gift_id=g.id AND v.status=0 AND v.deleted_at IS NULL) AS holderCount," +
+                "(SELECT COUNT(v.id) FROM mk_gift_voucher v WHERE v.tenant_id=g.tenant_id AND v.store_id=g.store_id AND v.gift_id=g.id AND v.status=0 AND v.deleted_at IS NULL) AS heldQuantity " +
+                "FROM mk_gift g WHERE g.tenant_id=? AND g.store_id=? AND g.deleted_at IS NULL ORDER BY g.id", tenantId(), storeId());
         for (Map<String, Object> g : gifts) g.put("contents", contents(((Number) g.get("id")).longValue()));
         return gifts;
     }
 
     @Transactional
     public Map<String, Object> createGift(GiftRequest req) {
-        long id = insert("INSERT INTO mk_gift(tenant_id,store_id,name,category,description,unit,status) VALUES(?,?,?,?,?,?,?)",
+        long id = insert("INSERT INTO mk_gift(tenant_id,store_id,name,category,description,icon_url,unit,status) VALUES(?,?,?,?,?,?,?,?)",
                 tenantId(), storeId(), req.name(), req.category() == null ? "GENERAL" : req.category(),
-                req.description(), req.unit(), req.status() == null ? 1 : req.status());
+                req.description(), req.iconUrl(), req.unit(), req.status() == null ? 1 : req.status());
         saveContents(id, req.contents());
         auditService.record("GIFT_CREATE", "GIFT", id, 1, Map.of("name", req.name()));
         return Map.of("id", id, "name", req.name());
@@ -58,13 +61,21 @@ public class GiftService {
 
     @Transactional
     public void updateGift(Long id, GiftRequest req) {
-        int n = jdbc.update("UPDATE mk_gift SET name=?,category=?,description=?,unit=?,status=?,updated_at=NOW(3) WHERE id=? AND tenant_id=? AND store_id=? AND deleted_at IS NULL",
-                req.name(), req.category() == null ? "GENERAL" : req.category(), req.description(), req.unit(),
+        int n = jdbc.update("UPDATE mk_gift SET name=?,category=?,description=?,icon_url=?,unit=?,status=?,updated_at=NOW(3) WHERE id=? AND tenant_id=? AND store_id=? AND deleted_at IS NULL",
+                req.name(), req.category() == null ? "GENERAL" : req.category(), req.description(), req.iconUrl(), req.unit(),
                 req.status() == null ? 1 : req.status(), id, tenantId(), storeId());
         if (n == 0) throw new BusinessException(ErrorCode.NOT_FOUND, "礼包不存在");
         jdbc.update("DELETE FROM mk_gift_content WHERE tenant_id=? AND store_id=? AND gift_id=?", tenantId(), storeId(), id);
         saveContents(id, req.contents());
         auditService.record("GIFT_UPDATE", "GIFT", id, 1, Map.of("name", req.name()));
+    }
+
+    @Transactional
+    public void updateStatus(Long id, GiftStatusRequest req) {
+        int status = req.enabled() != null ? (req.enabled() ? 1 : 0) : (req.status() == null || req.status() == 0 ? 0 : 1);
+        int n = jdbc.update("UPDATE mk_gift SET status=?,updated_at=NOW(3) WHERE id=? AND tenant_id=? AND store_id=? AND deleted_at IS NULL", status, id, tenantId(), storeId());
+        if (n == 0) throw new BusinessException(ErrorCode.NOT_FOUND, "礼包不存在");
+        auditService.record("GIFT_STATUS", "GIFT", id, 1, Map.of("status", status));
     }
 
     @Transactional

@@ -31,6 +31,13 @@ public class GiftController {
         return ApiResult.ok(null);
     }
 
+    @PatchMapping("/{id}/status")
+    @PreAuthorize("@perm.has('gift:create')")
+    public ApiResult<Void> status(@PathVariable Long id, @RequestBody GiftStatusRequest req) {
+        service.updateStatus(id, req);
+        return ApiResult.ok(null);
+    }
+
     @PostMapping("/{id}/issue")
     @PreAuthorize("@perm.has('gift:issue')")
     public ApiResult<Map<String, Object>> issue(@PathVariable Long id, @Valid @RequestBody IssueRequest req,
