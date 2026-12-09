@@ -6,6 +6,7 @@ import com.somtop.modules.player.application.CustomerAppService;
 import com.somtop.modules.player.application.CustomerAssetService;
 import com.somtop.modules.order.application.OrderService;
 import com.somtop.modules.battle.application.BattleService;
+import com.somtop.modules.battle.api.dto.BattleDtos.SeatRequest;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
@@ -49,6 +50,17 @@ public class CustomerAppController {
     @PreAuthorize("@perm.has('customer:self')")
     public ApiResult<Map<String, Object>> join(@PathVariable Long id) {
         battleService.joinCustomer(id);
+        return ApiResult.ok(service.battle(id));
+    }
+
+    public record CustomerSeatRequest(Long roomId, Long tableId, Integer seatNo) {}
+
+    @PostMapping("/battles/{id}/seat")
+    @PreAuthorize("@perm.has('customer:self')")
+    public ApiResult<Map<String, Object>> confirmSeat(@PathVariable Long id, @RequestBody CustomerSeatRequest request) {
+        if (request.roomId() == null || request.tableId() == null || request.seatNo() == null)
+            throw new com.somtop.common.exception.BusinessException(com.somtop.common.api.ErrorCode.BAD_REQUEST, "请扫描有效的桌位码");
+        battleService.seatCustomer(id, new SeatRequest(request.tableId(), request.seatNo()), request.roomId());
         return ApiResult.ok(service.battle(id));
     }
 

@@ -22,6 +22,12 @@ const posReceived = ref(false)
 const confirmingPackage = ref(false)
 const packageKey = ref('')
 const selected = ref<any>(null)
+const seatTarget = ref<{tableId:number; seatNo:number; tableName:string}|null>(null)
+const seatSid = ref('')
+const seating = ref(false)
+const joinOpen = ref(false)
+const joinSid = ref('')
+const joiningPlayer = ref(false)
 const assets = ref<any>(null)
 const overview = ref<any>({})
 const workLogs = ref<any[]>([])
@@ -218,17 +224,34 @@ async function openBattle(b: any) {
   try { selected.value = await apiGet<any>(`/v1/battles/${b.id}`); error.value = '' } catch (e) { fail(e) }
 }
 async function reloadBattle() { if (selected.value) selected.value = await apiGet<any>(`/v1/battles/${selected.value.battle.id}`) }
-async function openSeating() { try { await apiPost(`/v1/battles/${selected.value.battle.id}/open-seating`); ok('已开放落座'); await reloadBattle() } catch (e) { fail(e) } }
-async function startBattle() { try { await apiPost(`/v1/battles/${selected.value.battle.id}/start`); ok('已开局'); await reloadBattle() } catch (e) { fail(e) } }
+async function openSeating() {
+  if (!window.confirm(`确认开放「${selected.value.battle.name}」落座？开放后顾客可扫码确认座位。`)) return
+  try { await apiPost(`/v1/battles/${selected.value.battle.id}/open-seating`); ok('已开放落座'); await reloadBattle() } catch (e) { fail(e) }
+}
+async function startBattle() {
+  const seated = selected.value.players.filter((p:any)=>p.status===1).length
+  if (!window.confirm(`确认开始「${selected.value.battle.name}」？目前 ${seated} 人落座，开始后顾客不能自行选座。`)) return
+  try { await apiPost(`/v1/battles/${selected.value.battle.id}/start`); ok('已开局'); await reloadBattle() } catch (e) { fail(e) }
+}
 async function joinPlayer() {
-  const sid = window.prompt('玩家 SID'); if (!sid) return
-  try { await apiPost(`/v1/battles/${selected.value.battle.id}/players`, { sid }); ok('已报名'); await reloadBattle() } catch (e) { fail(e) }
+  if (!joinSid.value || joiningPlayer.value) return
+  if (!window.confirm(`确认给 ${joinSid.value} 报名「${selected.value.battle.name}」？将按本场模板扣游戏卡。`)) return
+  joiningPlayer.value = true
+  try { await apiPost(`/v1/battles/${selected.value.battle.id}/players`, { sid:joinSid.value }); joinOpen.value=false; joinSid.value=''; ok('已报名'); await reloadBattle() } catch (e) { fail(e) } finally { joiningPlayer.value=false }
 }
 async function seatPlayer() {
-  const sid = window.prompt('玩家 SID'); if (!sid) return
-  const tableId = Number(window.prompt('牌桌 ID（详情里的 tables.id）', String(selected.value.tables[0]?.id || ''))); if (!tableId) return
-  const seatNo = Number(window.prompt('座位号', '1')); if (!seatNo) return
-  try { await apiPost(`/v1/battles/${selected.value.battle.id}/players/${sid}/seat`, { tableId, seatNo }); ok('已选座'); await reloadBattle() } catch (e) { fail(e) }
+  if (seating.value || !seatTarget.value || !seatSid.value || !selected.value) return
+  const target = seatTarget.value
+  if (!window.confirm(`确认将 ${seatSid.value} 安排在「${target.tableName}」${target.seatNo} 号座？`)) return
+  seating.value = true
+  try {
+    await apiPost(`/v1/battles/${selected.value.battle.id}/players/${encodeURIComponent(seatSid.value)}/seat`, { tableId: target.tableId, seatNo: target.seatNo })
+    seatTarget.value = null; seatSid.value = ''; ok('已落座'); await reloadBattle()
+  } catch (e) { fail(e); await reloadBattle() } finally { seating.value = false }
+}
+function chooseSeat(t:any, n:number) {
+  if (selected.value?.battle?.status!==1 || seatOf(t.id,n)) return
+  seatTarget.value={tableId:t.id,seatNo:n,tableName:t.tableName}; seatSid.value=''
 }
 async function rebuy() {
   const sid = window.prompt('玩家 SID'); if (!sid) return
@@ -384,9 +407,10 @@ onMounted(async () => { if (token.value) await boot() })
         <button class="back" @click="selected=null">‹ 返回比赛列表</button>
         <div class="battle-head"><div><h2>{{ selected.battle.name }}</h2><p>{{ selected.battle.templateName }} · {{ selected.battle.roomName }}</p><div class="chips"><span class="pill" :class="'s'+selected.battle.status">{{ statusText(selected.battle.status) }}</span><span class="tag-gold">现场赛</span></div></div></div>
         <div class="timeline"><div><span>开放</span><b>{{ selected.battle.openTime || '—' }}</b></div><div><span>落座</span><b>{{ selected.battle.startTime || '—' }}</b></div><div><span>玩家</span><b>{{ selected.players.length }} 人</b></div></div>
-        <div class="quick-actions"><button v-if="selected.battle.status===0" @click="openSeating">开始落座</button><button v-if="selected.battle.status===1" @click="startBattle">开始比赛</button><button @click="joinPlayer">报名</button><button @click="seatPlayer">选座</button><button @click="rebuy">Rebuy</button><button @click="drop">掉落</button><button @click="withdraw">退赛</button><button v-if="selected.battle.status===2" class="gold" @click="settle">结算</button><button class="danger" @click="voidBattle">删除/作废</button></div>
+        <div class="quick-actions"><button v-if="selected.battle.status===0" @click="openSeating">开放落座</button><button v-if="selected.battle.status===1" @click="startBattle">开始比赛</button><button v-if="selected.battle.status===0||selected.battle.status===1" @click="joinOpen=true;loadPlayers()">代报名</button><button v-if="selected.battle.status===1" @click="reloadBattle">刷新桌位</button><button v-if="selected.battle.status===2" @click="rebuy">Rebuy</button><button v-if="selected.battle.status===2" @click="drop">掉落</button><button v-if="selected.battle.status===2" @click="withdraw">退赛</button><button v-if="selected.battle.status===2" class="gold" @click="settle">结算</button><button class="danger" @click="voidBattle">删除/作废</button></div>
         <h3 class="sub">桌位视图</h3>
-        <div class="tables"><div class="table-card" v-for="t in selected.tables" :key="t.id"><div class="table-title">{{ t.tableName }}</div><div class="table-oval"><div class="seat" v-for="n in t.seatCount" :key="n" :class="{busy: seatOf(t.id,n)}"><small>{{ n }}</small><span>{{ seatOf(t.id,n)?.name || '空座' }}</span></div></div><div class="dealer-seat">裁判员位</div></div></div>
+        <div class="tables"><div class="table-card" v-for="t in selected.tables" :key="t.id"><div class="table-title">{{ t.tableName }}</div><div class="table-oval"><button type="button" class="seat" v-for="n in t.seatCount" :key="n" :class="{busy: seatOf(t.id,n)}" :disabled="selected.battle.status!==1||!!seatOf(t.id,n)" @click="chooseSeat(t,n)"><small>{{ n }}</small><span>{{ seatOf(t.id,n)?.name || '空座' }}</span></button></div><div class="dealer-seat">裁判员位</div></div></div>
+        <div v-if="selected.battle.status===1" class="st-h5-card"><p class="muted">点击空座可代落座；顾客也可扫描该座位码自行确认。开赛前请核对各桌人数。</p></div>
         <div class="st-h5-card"><div class="st-h5-row"><h3>玩家 {{ selected.players.length }}</h3></div><div class="player-row" v-for="p in selected.players" :key="p.id"><div><b>{{ p.name }}</b><small>{{ p.sid }} · {{ p.tableId ? '桌 '+p.tableId+' / 座 '+p.seatNo : '未落座' }} · Rebuy {{ p.rebuyCount }}</small></div><span class="pill">{{ playerStatus(p.status) }}</span></div></div>
       </template>
     </template>
@@ -427,6 +451,9 @@ onMounted(async () => { if (token.value) await boot() })
     <nav class="bottom" :style="{gridTemplateColumns:`repeat(${Object.values(visibleTabs).filter(Boolean).length + (canSwitchStore ? 1 : 0)},1fr)`}"><button v-if="visibleTabs.matches" :class="{on:tab==='matches'}" @click="goTab('matches')"><i>🏆</i>比赛</button><button v-if="visibleTabs.orders" :class="{on:tab==='orders'}" @click="goTab('orders')"><i>🍸</i>酒水</button><button v-if="visibleTabs.players" :class="{on:tab==='players'}" @click="goTab('players')"><i>👥</i>玩家</button><button v-if="visibleTabs.packages" :class="{on:tab==='packages'}" @click="goTab('packages')"><i>🎫</i>套餐</button><button v-if="visibleTabs.gifts" :class="{on:tab==='gifts'}" @click="goTab('gifts')"><i>🎁</i>礼包</button><button v-if="visibleTabs.overview" :class="{on:tab==='overview'}" @click="goTab('overview')"><i>📊</i>概况</button><button v-if="canSwitchStore" @click="storeModal=true"><i>🏪</i>换店</button></nav>
 
     <div v-if="storeModal" class="modal-bg" @click.self="!switching && (storeModal=false)"><div class="modal"><div class="modal-head"><b>切换门店</b><button class="ghost" :disabled="switching" @click="storeModal=false">关闭</button></div><p class="muted">切换后重新签发会话并清空旧店数据。</p><button class="batch store-choice" :class="{current:s.id===profile?.user?.storeId}" v-for="s in (profile?.stores || []).filter((s:any)=>s.status!==0)" :key="s.id" :disabled="switching || s.id===profile?.user?.storeId" @click="changeStore(s.id)"><span>{{ s.name }}<small>ID {{ s.id }} · {{ s.address || '暂无地址' }}</small></span><b>{{ s.id===profile?.user?.storeId ? '当前门店' : (switching ? '切换中…' : '切换') }}</b></button><button class="primary" style="margin-top:12px" :disabled="switching" @click="doLogout">退出登录</button></div></div>
+
+    <div v-if="seatTarget" class="modal-bg" @click.self="seatTarget=null"><div class="modal"><div class="modal-head"><b>代选座 · {{ seatTarget.tableName }} {{ seatTarget.seatNo }} 号</b><button class="ghost" @click="seatTarget=null">关闭</button></div><p class="muted">仅选择本场已报名且未落座的玩家。</p><select v-model="seatSid" class="st-select"><option value="">选择玩家</option><option v-for="p in selected?.players?.filter((x:any)=>x.status===0&&!x.tableId) || []" :key="p.sid" :value="p.sid">{{ p.name }} · {{ p.sid }}</option></select><button class="primary" :disabled="!seatSid||seating" @click="seatPlayer">{{ seating?'落座中…':'确认代落座' }}</button></div></div>
+    <div v-if="joinOpen" class="modal-bg" @click.self="joinOpen=false"><div class="modal"><div class="modal-head"><b>代报名 · {{ selected?.battle?.name }}</b><button class="ghost" @click="joinOpen=false">关闭</button></div><p class="muted">按商家比赛模板扣所选玩家的游戏卡；请先核对本人和卡余额。</p><div class="search"><input v-model="keyword" placeholder="按 SID / 昵称搜索" @keyup.enter="loadPlayers"><button @click="loadPlayers">搜索</button></div><select v-model="joinSid" class="st-select"><option value="">选择玩家</option><option v-for="p in players" :key="p.sid" :value="p.sid">{{ p.name }} · {{ p.sid }}</option></select><button class="primary" :disabled="!joinSid||joiningPlayer" @click="joinPlayer">{{ joiningPlayer?'报名中…':'确认代报名' }}</button></div></div>
 
     <div v-if="createOpen" class="modal-bg" @click.self="createOpen=false"><div class="modal">
       <div class="modal-head"><b>创建比赛</b><span>步骤 {{ step }}/5</span></div>

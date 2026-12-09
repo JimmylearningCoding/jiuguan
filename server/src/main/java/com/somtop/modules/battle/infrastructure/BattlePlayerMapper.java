@@ -31,8 +31,8 @@ public interface BattlePlayerMapper extends BaseMapper<BattlePlayerEntity> {
     int countByBattle(@Param("tenantId") Long tenantId, @Param("storeId") Long storeId, @Param("battleId") Long battleId);
 
     @InterceptorIgnore(tenantLine = "true")
-    @Select("SELECT COUNT(1) FROM bt_battle_player WHERE tenant_id=#{tenantId} AND store_id=#{storeId} AND battle_id=#{battleId} AND table_id=#{tableId} AND seat_no=#{seatNo} AND deleted_at IS NULL AND status IN (0,1)")
-    int seatOccupied(@Param("tenantId") Long tenantId, @Param("storeId") Long storeId, @Param("battleId") Long battleId,
+    @Select("SELECT id FROM bt_battle_player WHERE tenant_id=#{tenantId} AND store_id=#{storeId} AND battle_id=#{battleId} AND table_id=#{tableId} AND seat_no=#{seatNo} AND deleted_at IS NULL AND status IN (0,1) FOR UPDATE")
+    List<Long> lockOccupiedSeat(@Param("tenantId") Long tenantId, @Param("storeId") Long storeId, @Param("battleId") Long battleId,
                      @Param("tableId") Long tableId, @Param("seatNo") Integer seatNo);
 
     @InterceptorIgnore(tenantLine = "true")

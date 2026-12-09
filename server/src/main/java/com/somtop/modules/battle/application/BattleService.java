@@ -264,22 +264,39 @@ public class BattleService {
 
     @Transactional
     public BattleDetailVO seat(Long id, String sid, SeatRequest req) {
-        BattleEntity battle = lock(id);
-        if (battle.status != 0 && battle.status != 1 && battle.status != 2) {
-            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "当前状态不可选座");
-        }
         PlayerEntity player = appPlayerMapper.findEntityBySid(TenantContext.tenantId(), TenantContext.storeId(), sid);
         if (player == null) throw new BusinessException(ErrorCode.NOT_FOUND, "玩家不存在");
+        return seatPlayer(id, player, req, false);
+    }
+
+    @Transactional
+    public void seatCustomer(Long id, SeatRequest req, Long roomId) {
+        PlayerEntity player = appPlayerMapper.findByCustomer(TenantContext.tenantId(), TenantContext.storeId(), TenantContext.userId());
+        if (player == null) throw new BusinessException(ErrorCode.NOT_FOUND, "玩家资产尚未开通");
+        seatPlayer(id, player, req, true, roomId);
+    }
+
+    private BattleDetailVO seatPlayer(Long id, PlayerEntity player, SeatRequest req, boolean selfService) {
+        return seatPlayer(id, player, req, selfService, null);
+    }
+
+    private BattleDetailVO seatPlayer(Long id, PlayerEntity player, SeatRequest req, boolean selfService, Long roomId) {
+        BattleEntity battle = lock(id);
+        if (battle.status != 1 && (selfService || battle.status != 2))
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "仅开放落座时可选座");
         BattlePlayerEntity bp = playerMapper.lock(TenantContext.tenantId(), TenantContext.storeId(), id, player.id);
         if (bp == null) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "玩家未报名");
         if (bp.status == 3 || bp.status == 4) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "玩家已退赛/移除");
-        if (battle.status == 2 && bp.tableId != null) {
-            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "进行中只能给未落座/掉落玩家补座");
-        }
         BattleTableEntity table = tableMapper.findOne(req.tableId(), TenantContext.tenantId(), TenantContext.storeId(), id);
-        if (table == null) throw new BusinessException(ErrorCode.NOT_FOUND, "牌桌不存在");
+        if (table == null || (selfService && !Objects.equals(table.roomId, roomId)))
+            throw new BusinessException(ErrorCode.NOT_FOUND, "二维码对应的牌桌不属于本场比赛");
         if (req.seatNo() < 1 || req.seatNo() > table.seatCount) throw new BusinessException(ErrorCode.BAD_REQUEST, "座位号越界");
-        if (playerMapper.seatOccupied(TenantContext.tenantId(), TenantContext.storeId(), id, table.id, req.seatNo()) > 0) {
+        if (bp.tableId != null) {
+            if (bp.status == 1 && Objects.equals(bp.tableId, table.id) && Objects.equals(bp.seatNo, req.seatNo())) return detail(id);
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "玩家已有座位，请联系店长处理换座");
+        }
+        if (selfService && bp.status != 0) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "当前参赛状态不可自行落座");
+        if (!playerMapper.lockOccupiedSeat(TenantContext.tenantId(), TenantContext.storeId(), id, table.id, req.seatNo()).isEmpty()) {
             throw new BusinessException(ErrorCode.BUSINESS_ERROR, "座位已占用");
         }
         bp.tableId = table.id; bp.seatNo = req.seatNo(); bp.status = 1; bp.seatedAt = LocalDateTime.now();

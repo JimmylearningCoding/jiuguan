@@ -80,9 +80,10 @@ public class CustomerAppService {
     }
 
     public Map<String, Object> seat(Long roomId, Integer seatNo) {
+        if (roomId == null || seatNo == null || roomId <= 0 || seatNo <= 0) throw new BusinessException(com.somtop.common.api.ErrorCode.BAD_REQUEST, "桌位码无效");
         List<Map<String, Object>> rows = jdbc.queryForList("SELECT b.id AS battleId,b.name AS battleName,b.status,t.id AS tableId,t.table_name AS tableName,bp.seat_no AS seatNo,p.sid,p.name " +
-                "FROM bt_battle_table t JOIN bt_battle b ON b.id=t.battle_id LEFT JOIN bt_battle_player bp ON bp.table_id=t.id AND bp.seat_no=? AND bp.deleted_at IS NULL " +
-                "LEFT JOIN as_player p ON p.id=bp.player_id WHERE t.room_id=? AND t.tenant_id=? AND t.store_id=? AND b.status IN (1,2) AND b.deleted_at IS NULL ORDER BY b.id DESC LIMIT 1", seatNo, roomId, TenantContext.tenantId(), TenantContext.storeId());
+                "FROM bt_battle_table t JOIN bt_battle b ON b.id=t.battle_id LEFT JOIN bt_battle_player bp ON bp.table_id=t.id AND bp.seat_no=? AND bp.status=1 AND bp.deleted_at IS NULL " +
+                "LEFT JOIN as_player p ON p.id=bp.player_id WHERE t.room_id=? AND t.tenant_id=? AND t.store_id=? AND t.deleted_at IS NULL AND t.seat_count>=? AND b.status=1 AND b.deleted_at IS NULL ORDER BY b.id DESC LIMIT 1", seatNo, roomId, TenantContext.tenantId(), TenantContext.storeId(), seatNo);
         if (rows.isEmpty()) return Map.of("found", false);
         Map<String, Object> row = new HashMap<>(rows.get(0));
         row.put("found", true);

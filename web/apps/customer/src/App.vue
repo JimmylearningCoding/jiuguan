@@ -19,8 +19,9 @@ const privacyOpen = ref(localStorage.getItem('somtop.customer.privacy') !== 'acc
 const privacyAccepted = ref(localStorage.getItem('somtop.customer.privacy') === 'accepted')
 const smsSeconds = ref(0)
 let smsTimer: ReturnType<typeof setInterval> | undefined
-const seatIntent = ref<{ storeId: number; roomId: number; seatNo: number } | null>(null)
+const seatIntent = ref<{ storeId: number; battleId: number; tableId: number; roomId: number; seatNo: number } | null>(null)
 const seatResult = ref<any>(null)
+const seating = ref(false)
 const tab = ref<'home' | 'ranking' | 'rank' | 'order' | 'profile'>('home')
 
 const me = ref<any>(null)
@@ -180,7 +181,6 @@ async function boot() {
     const roomId = Number(initialParams.get('roomId') || 0)
     const seatNo = Number(initialParams.get('seatNo') || 0)
     if (sourceStoreId === storeId.value && roomId && seatNo) {
-      seatIntent.value = { storeId: sourceStoreId, roomId, seatNo }
       await querySeat(roomId, seatNo)
     }
   } catch (e) { fail(e) } finally { loading.value = false }
@@ -193,7 +193,10 @@ async function joinBattle() {
   joining.value = true
   try {
     battleDetail.value = await post<any>(`/v1/customer/battles/${battleDetail.value.battle.id}/join`)
-    await loadHome(); ok('游戏卡报名成功，座位请继续扫码确认')
+    await loadHome(); ok('游戏卡报名成功，请确认扫码座位')
+    const intent = seatIntent.value
+    if (intent && intent.battleId === battleDetail.value.battle.id)
+      await querySeat(intent.roomId, intent.seatNo)
   } catch (e) { fail(e) } finally { joining.value = false }
 }
 async function loadRankings() { rankings.value = await get<any[]>(`/v1/customer/rankings?type=${rankingType.value}&period=${rankingPeriod.value}`) }
@@ -253,11 +256,13 @@ async function refreshBattle() {
 }
 async function querySeat(roomId: number, seatNo: number, targetStoreId = storeId.value) {
   try {
+    seatIntent.value = null; seatResult.value = null
     if (targetStoreId !== storeId.value) { error.value = '二维码属于其他门店，请先切换门店'; return }
-    seatIntent.value = { storeId: targetStoreId, roomId, seatNo }
     const r: any = await get<any>(`/v1/customer/seat?roomId=${roomId}&seatNo=${seatNo}`)
     const detail = r.found ? await get<any>(`/v1/customer/battles/${r.battleId}`) : null
-    seatResult.value = { ...r, roomId, seatNo, gameCardItemId: detail?.battle?.gameCard?.itemId }
+    seatIntent.value = r.found ? { storeId: targetStoreId, battleId: r.battleId, tableId: r.tableId, roomId, seatNo } : null
+    seatResult.value = { ...r, roomId, seatNo, gameCardItemId: detail?.battle?.gameCard?.itemId,
+      myPlayer: detail?.players?.find((p:any) => p.isMe) }
     if (!packages.value.some((p:any) => p.id === selectedPackageId.value && p.gameCardItemId === seatResult.value.gameCardItemId)) selectedPackageId.value = 0
     if (!r.found) error.value = '未找到当前门店可落座的比赛'
   } catch (e) { fail(e) }
@@ -265,7 +270,24 @@ async function querySeat(roomId: number, seatNo: number, targetStoreId = storeId
 function openSeatBattle() {
   const id = seatResult.value?.battleId
   seatResult.value = null
-  if (id) openBattle({id})
+  if (id) showBattle(id, seatIntent.value?.tableId || null).then(() => {
+    history.pushState({ battlePage: true }, '', `${location.pathname}?storeId=${storeId.value}#/battle/${id}/table/${seatIntent.value?.tableId}`)
+  }).catch(fail)
+}
+async function confirmSeat() {
+  const intent = seatIntent.value
+  if (seating.value || !intent || intent.storeId !== storeId.value || !seatResult.value?.found ||
+      intent.battleId !== seatResult.value.battleId || intent.tableId !== seatResult.value.tableId ||
+      intent.roomId !== seatResult.value.roomId || intent.seatNo !== seatResult.value.seatNo) return
+  seating.value = true
+  try {
+    battleDetail.value = await post<any>(`/v1/customer/battles/${intent.battleId}/seat`,
+      { roomId: intent.roomId, tableId: intent.tableId, seatNo: intent.seatNo })
+    activeTableId.value = intent.tableId
+    seatResult.value = null
+    await loadHome()
+    ok(`${intent.seatNo} 号座已确认`)
+  } catch (e) { fail(e); await querySeat(intent.roomId, intent.seatNo) } finally { seating.value = false }
 }
 async function scanSeat() {
   const roomId = Number(window.prompt('桌号 roomId', '1')); if (!roomId) return
@@ -295,9 +317,17 @@ async function scanCamera() {
         try {
           const j = JSON.parse(raw); room = Number(j.roomId); seat = Number(j.seatNo); store = Number(j.storeId || storeId.value)
         } catch {
-          const m = raw.match(/(?:roomId|room)[=:](\d+).*?(?:seatNo|seat)[=:](\d+)/i)
-          const s = raw.match(/(?:storeId|store)[=:](\d+)/i)
-          if (m) { room = Number(m[1]); seat = Number(m[2]); store = s ? Number(s[1]) : storeId.value }
+          try {
+            const url = new URL(raw, location.origin)
+            room = Number(url.searchParams.get('roomId') || url.searchParams.get('room'))
+            seat = Number(url.searchParams.get('seatNo') || url.searchParams.get('seat'))
+            store = Number(url.searchParams.get('storeId') || storeId.value)
+          } catch { /* QR may be a plain key-value string. */ }
+          if (!room || !seat) {
+            const m = raw.match(/(?:roomId|room)[=:](\d+).*?(?:seatNo|seat)[=:](\d+)/i)
+            const s = raw.match(/(?:storeId|store)[=:](\d+)/i)
+            if (m) { room = Number(m[1]); seat = Number(m[2]); store = s ? Number(s[1]) : storeId.value }
+          }
         }
         if (room && seat) { await querySeat(room, seat, store); return }
         error.value = '二维码格式不正确'
@@ -424,7 +454,8 @@ onBeforeUnmount(() => { if (smsTimer) clearInterval(smsTimer); window.removeEven
       <p v-if="battleDetail?.battle?.gameCard" class="muted">游戏卡：报名 {{ battleDetail.battle.gameCard.entryQty }} 张 · Rebuy {{ battleDetail.battle.gameCard.rebuyQty }} 张 · Add-on {{ battleDetail.battle.gameCard.addOnQty }} 张</p>
       <div class="table-tabs"><button v-for="t in battleDetail?.tables || []" :key="t.id" :class="{on:t.id===activeTableId}" @click="selectBattleTable(t.id)">{{ t.tableName }}</button></div>
       <div v-if="activeTable" class="c-table"><b>{{ activeTable.tableName }} · {{ activeTable.seatCount }} 座</b><div class="seats"><span v-for="n in activeTable.seatCount" :key="n" :class="{on:(battleDetail.players||[]).find((p:any)=>p.tableId===activeTable.id&&p.seatNo===n)}">{{ (battleDetail.players||[]).find((p:any)=>p.tableId===activeTable.id&&p.seatNo===n)?.name || n }}</span></div></div>
-      <p class="muted">{{ myBattleStatus }}<template v-if="myBattlePlayer?.seatNo"> · {{ myBattlePlayer.seatNo }} 号座</template></p>
+      <p class="muted">{{ myBattleStatus }}<template v-if="myBattlePlayer?.seatNo"> · {{ battleDetail.tables.find((t:any)=>t.id===myBattlePlayer.tableId)?.tableName }} {{ myBattlePlayer.seatNo }} 号座</template></p>
+      <p v-if="seatIntent?.battleId === battleDetail?.battle?.id && !myBattlePlayer?.seatNo" class="debug">已记住扫码位置：{{ battleDetail.tables.find((t:any)=>t.id===seatIntent?.tableId)?.tableName }} {{ seatIntent?.seatNo }} 号座。报名后可确认。</p>
       <div v-if="!myBattlePlayer" class="c-card">
         <h3>选择商家套餐</h3>
         <p class="muted">所选套餐请出示给荷官，并在荷官 POS 机付款。荷官确认入账后，使用游戏卡报名；已有游戏卡也可直接报名。</p>
@@ -435,10 +466,20 @@ onBeforeUnmount(() => { if (smsTimer) clearInterval(smsTimer); window.removeEven
         <button class="c-primary" :disabled="joining || !battleDetail.battle.gameCard || (battleDetail.battle.entryCardBalance || 0) < battleDetail.battle.gameCard.entryQty" @click="joinBattle">{{ joining ? '报名中…' : '消耗游戏卡报名' }}</button>
         <p v-if="!battlePackages.length" class="muted">当前没有适用于本场的套餐，请联系荷官。</p>
       </div>
-      <button class="c-primary" style="margin-top:10px" @click="scanCamera">扫码确认座位</button>
+      <button v-if="battleDetail?.battle?.status===1" class="c-primary" style="margin-top:10px" @click="scanCamera">{{ myBattlePlayer?.seatNo ? '重扫核对座位' : '扫码确认座位' }}</button>
     </section>
     <div v-if="storeModal" class="c-modal-bg" @click.self="!switching && (storeModal=false)"><div class="c-modal"><div class="c-row"><h3>选择门店</h3><button class="st-btn ghost sm" :disabled="switching" @click="storeModal=false">关闭</button></div><p class="muted">切换后将重新签发会话，并清空旧店比赛、购物车、资产和订单页面数据。</p><button class="store-option" :class="{current:s.id===storeId}" v-for="s in stores" :key="s.id" :disabled="switching" @click="changeStore(s.id)"><span><b>{{ s.name }}</b><small>{{ s.address || '暂无地址' }} · ID {{ s.id }}</small></span><strong>{{ s.id===storeId ? '当前门店' : '选择' }}</strong></button><div v-if="!stores.length" class="c-empty">暂无门店，请联系工作人员</div></div></div>
-    <div v-if="seatResult" class="c-modal-bg" @click.self="seatResult=null"><div class="c-modal"><div class="c-row"><h3>座位确认</h3><button class="st-btn ghost sm" @click="seatResult=null">关闭</button></div><template v-if="seatResult.found"><p class="seat-place">{{ seatResult.battleName }}</p><p class="muted">{{ seatResult.tableName }} · {{ seatResult.seatNo }} 号座</p><p :class="seatResult.occupied ? 'error' : 'debug'">{{ seatResult.occupied ? `座位已占用：${seatResult.name}` : '目标座位当前空闲' }}</p><p class="muted">已保留扫码来源。请先选择套餐，在 POS 付款后请荷官确认入账，再用游戏卡报名。</p><select v-model.number="selectedPackageId" class="c-select"><option :value="0">选择套餐</option><option v-for="p in seatPackages" :key="p.id" :value="p.id">{{ p.name }} · {{ money(p.priceCent) }} · 游戏卡 {{ p.gameCardQty }} 张 / 酒卡 {{ p.drinkCardQty }} 张</option></select><p v-if="selectedPackageId" class="debug">向荷官出示 SID {{ home.assets?.sid || myAssets.sid }} 和套餐，选择本身不会扣款。</p><button class="c-primary ghost" @click="openSeatBattle">查看比赛并报名</button><p class="muted">报名后扫码确认落座将在 P04 完成。</p></template><p v-else class="error">未找到当前门店可落座的比赛，请联系工作人员。</p></div></div>
+    <div v-if="seatResult" class="c-modal-bg" @click.self="seatResult=null"><div class="c-modal">
+      <div class="c-row"><h3>座位确认</h3><button class="st-btn ghost sm" @click="seatResult=null">关闭</button></div>
+      <template v-if="seatResult.found">
+        <p class="seat-place">{{ seatResult.battleName }}</p><p class="muted">{{ seatResult.tableName }} · {{ seatResult.seatNo }} 号座</p>
+        <p :class="seatResult.occupied && !seatResult.myPlayer?.seatNo ? 'error' : 'debug'">{{ seatResult.occupied ? `座位已占用：${seatResult.name}` : '目标座位当前空闲' }}</p>
+        <template v-if="seatResult.myPlayer?.seatNo"><p class="muted">{{ seatResult.myPlayer.tableId===seatResult.tableId && seatResult.myPlayer.seatNo===seatResult.seatNo ? '这是你已确认的座位，重扫不会重复落座。' : '你已有座位。如需换座请联系店长。' }}</p><button class="c-primary ghost" @click="openSeatBattle">查看我的座位</button></template>
+        <template v-else-if="seatResult.occupied"><p class="error">请联系店长指引其他空座并重新扫码。</p></template>
+        <template v-else-if="seatResult.myPlayer?.status===0"><p class="muted">请核对桌号、座号后确认。提交时会重新检查座位。</p><button class="c-primary" :disabled="seating" @click="confirmSeat">{{ seating ? '确认中…' : '确认落座' }}</button></template>
+        <template v-else><p class="muted">请先用游戏卡报名本场。已有游戏卡可直接报名；需要套餐时请在荷官 POS 付款。</p><select v-model.number="selectedPackageId" class="c-select"><option :value="0">选择套餐</option><option v-for="p in seatPackages" :key="p.id" :value="p.id">{{ p.name }} · {{ money(p.priceCent) }} · 游戏卡 {{ p.gameCardQty }} 张 / 酒卡 {{ p.drinkCardQty }} 张</option></select><p v-if="selectedPackageId" class="debug">向荷官出示 SID {{ home.assets?.sid || myAssets.sid }} 和套餐，选择本身不会扣款。</p><button class="c-primary ghost" @click="openSeatBattle">查看比赛并报名</button></template>
+      </template><p v-else class="error">未找到当前门店开放落座的有效桌位，请联系工作人员。</p>
+    </div></div>
   </div>
 </template>
 
