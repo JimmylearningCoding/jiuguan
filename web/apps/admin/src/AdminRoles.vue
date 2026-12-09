@@ -10,7 +10,7 @@ const groups = computed(()=>{
   const map:any={dealer:'荷官端功能',player:'玩家管理',asset:'玩家资产',battle:'比赛',order:'订单',payment:'收款',finance:'财务',catalog:'商品',item:'商品',gift:'礼包',rank:'段位',store:'门店',user:'用户',role:'角色',dashboard:'运营',notice:'公告',report:'报表',system:'系统',seat:'座位',work:'工时',recharge:'充值',audit:'审计',file:'文件',groupbuy:'团购'}
   const g:any={}; for(const p of permissions.value){ const pterm=String(p.terminal); if(tab.value==='ADMIN' && pterm==='DEALER') continue; if(tab.value==='DEALER' && (pterm==='ADMIN' || p.permissionKey==='gift:redeem')) continue; const prefix=String(p.permissionKey).split(':')[0]; (g[map[prefix]||prefix]??=[]).push(p) } return g
 })
-const terminalPerms = computed(()=>new Set(permissions.value.filter(p=>tab.value==='DEALER'?String(p.terminal)==='DEALER':String(p.terminal)!=='DEALER').map(p=>p.permissionKey)))
+const terminalPerms = computed(()=>new Set(permissions.value.filter(p=>tab.value==='DEALER'?(String(p.terminal)==='DEALER' && p.permissionKey!=='gift:redeem'):String(p.terminal)!=='DEALER').map(p=>p.permissionKey)))
 const visibleRoles = computed(()=>roles.value.filter(r=>r.roleKey!=='SUPER_ADMIN' && r.terminal!=='CUSTOMER'))
 const isOwner = computed(()=>editing.value?.roleKey==='OWNER'||editing.value?.roleKey==='SUPER_ADMIN')
 const permCount=(r:any)=>(r.permissions||[]).filter((k:string)=>terminalPerms.value.has(k)).length
