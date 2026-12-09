@@ -12,10 +12,11 @@ import java.util.List;
 public final class BattleDtos {
     private BattleDtos() {}
 
-    public record TemplateRequest(@NotBlank String name, @NotBlank String code, @NotBlank String battleType,
-                                  @NotBlank String tableMode, JsonNode config) {}
-    public record TemplateVO(Long id, String name, String code, String battleType, String tableMode,
+    public record TemplateRequest(@NotBlank String name, String code, Integer modelId, @NotBlank String battleType,
+                                  String tableMode, Integer status, JsonNode config) {}
+    public record TemplateVO(Long id, Integer modelId, String name, String code, String battleType, String tableMode,
                              Integer status, Integer version, JsonNode config) {}
+    public record TemplateStatusRequest(Boolean enabled, Integer status) {}
     public record RoomRequest(@NotBlank String name, Integer seatCount, Integer status) {}
     public record RoomVO(Long id, String name, Integer seatCount, Integer status) {}
     public record BoothRequest(@NotBlank String name, Integer sort, Integer status) {}

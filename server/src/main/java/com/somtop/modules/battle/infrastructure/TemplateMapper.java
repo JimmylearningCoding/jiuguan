@@ -18,6 +18,10 @@ public interface TemplateMapper extends BaseMapper<BattleTemplateEntity> {
     BattleTemplateEntity findOne(@Param("id") Long id, @Param("tenantId") Long tenantId, @Param("storeId") Long storeId);
 
     @InterceptorIgnore(tenantLine = "true")
+    @Select("SELECT MAX(model_id) FROM bt_template WHERE tenant_id=#{tenantId} AND store_id=#{storeId} AND deleted_at IS NULL")
+    Integer maxModelId(@Param("tenantId") Long tenantId, @Param("storeId") Long storeId);
+
+    @InterceptorIgnore(tenantLine = "true")
     @Insert("INSERT INTO bt_template_version(tenant_id,store_id,template_id,template_version,snapshot_json) VALUES(#{tenantId},#{storeId},#{templateId},#{version},#{snapshot})")
     int insertVersion(@Param("tenantId") Long tenantId, @Param("storeId") Long storeId,
                       @Param("templateId") Long templateId, @Param("version") Integer version, @Param("snapshot") String snapshot);

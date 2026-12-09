@@ -7,6 +7,7 @@ import com.baomidou.mybatisplus.annotation.TableName;
 @TableName("bt_template")
 public class BattleTemplateEntity {
     @TableId(type = IdType.AUTO) public Long id;
+    public Integer modelId;
     public Long tenantId;
     public Long storeId;
     public String name;

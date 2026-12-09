@@ -29,6 +29,18 @@ public class BattleTemplateController {
         return ApiResult.ok(service.update(id, request));
     }
 
+    @PatchMapping("/battle-templates/{id}/status")
+    @PreAuthorize("@perm.has('battle:create')")
+    public ApiResult<TemplateVO> updateStatus(@PathVariable Long id, @RequestBody TemplateStatusRequest request) {
+        return ApiResult.ok(service.updateStatus(id, request));
+    }
+
+    @PostMapping("/battle-templates/initialize-defaults")
+    @PreAuthorize("@perm.has('battle:create')")
+    public ApiResult<List<TemplateVO>> initializeDefaults() {
+        return ApiResult.ok(service.initializeDefaults());
+    }
+
     @GetMapping("/rooms")
     @PreAuthorize("@perm.has('battle:view')")
     public ApiResult<List<RoomVO>> rooms() { return ApiResult.ok(service.rooms()); }

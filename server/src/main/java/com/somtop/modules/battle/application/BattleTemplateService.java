@@ -2,6 +2,7 @@ package com.somtop.modules.battle.application;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.somtop.common.api.ErrorCode;
 import com.somtop.common.context.TenantContext;
 import com.somtop.common.exception.BusinessException;
@@ -51,12 +52,17 @@ public class BattleTemplateService {
     public TemplateVO create(TemplateRequest req) {
         BattleTemplateEntity t = new BattleTemplateEntity();
         t.tenantId = TenantContext.tenantId(); t.storeId = TenantContext.storeId();
-        t.name = req.name(); t.code = req.code(); t.battleType = req.battleType(); t.tableMode = req.tableMode();
-        t.status = 1; t.templateVersion = 1;
-        t.configJson = json(req.config());
+        t.name = req.name().trim();
+        t.modelId = req.modelId() != null ? req.modelId() : nextModelId();
+        t.code = req.code() == null || req.code().isBlank() ? String.format("TPL-%03d", t.modelId) : req.code().trim();
+        t.battleType = normalizeType(req.battleType());
+        t.tableMode = normalizeMode(req.tableMode(), t.battleType);
+        t.status = req.status() == null ? 1 : (req.status() == 0 ? 0 : 1);
+        t.templateVersion = 1;
+        t.configJson = json(req.config() == null ? defaultConfig(t) : normalizeConfig(req.config(), t));
         templateMapper.insert(t);
         templateMapper.insertVersion(t.tenantId, t.storeId, t.id, t.templateVersion, t.configJson);
-        auditService.record("BATTLE_TEMPLATE_CREATE", "TEMPLATE", t.id, 1, Map.of("name", t.name, "code", t.code));
+        auditService.record("BATTLE_TEMPLATE_CREATE", "TEMPLATE", t.id, 1, Map.of("name", t.name, "modelId", t.modelId));
         return toVO(t);
     }
 
@@ -64,13 +70,42 @@ public class BattleTemplateService {
     public TemplateVO update(Long id, TemplateRequest req) {
         BattleTemplateEntity t = templateMapper.findOne(id, TenantContext.tenantId(), TenantContext.storeId());
         if (t == null) throw new BusinessException(ErrorCode.NOT_FOUND, "模板不存在");
-        t.name = req.name(); t.code = req.code(); t.battleType = req.battleType(); t.tableMode = req.tableMode();
-        t.configJson = json(req.config());
+        t.name = req.name().trim();
+        if (req.code() != null && !req.code().isBlank()) t.code = req.code().trim();
+        t.battleType = normalizeType(req.battleType());
+        t.tableMode = normalizeMode(req.tableMode(), t.battleType);
+        if (req.status() != null) t.status = req.status() == 0 ? 0 : 1;
+        t.configJson = json(req.config() == null ? parse(t.configJson) : normalizeConfig(req.config(), t));
         t.templateVersion = t.templateVersion == null ? 2 : t.templateVersion + 1;
         templateMapper.updateById(t);
         templateMapper.insertVersion(t.tenantId, t.storeId, t.id, t.templateVersion, t.configJson);
         auditService.record("BATTLE_TEMPLATE_UPDATE", "TEMPLATE", t.id, 1, Map.of("name", t.name, "version", t.templateVersion));
         return toVO(t);
+    }
+
+    @Transactional
+    public TemplateVO updateStatus(Long id, TemplateStatusRequest req) {
+        BattleTemplateEntity t = templateMapper.findOne(id, TenantContext.tenantId(), TenantContext.storeId());
+        if (t == null) throw new BusinessException(ErrorCode.NOT_FOUND, "模板不存在");
+        int status = req.enabled() != null ? (req.enabled() ? 1 : 0) : (req.status() != null ? (req.status() == 0 ? 0 : 1) : 1);
+        t.status = status;
+        ObjectNode cfg = (ObjectNode) parse(t.configJson);
+        cfg.put("enabled", status == 1);
+        t.configJson = cfg.toString();
+        templateMapper.updateById(t);
+        auditService.record("BATTLE_TEMPLATE_STATUS", "TEMPLATE", t.id, 1, Map.of("status", status));
+        return toVO(t);
+    }
+
+    @Transactional
+    public List<TemplateVO> initializeDefaults() {
+        if (!templateMapper.listByStore(TenantContext.tenantId(), TenantContext.storeId()).isEmpty()) return templates();
+        String[][] defaults = {{"听雨赛", "LEAGUE"}, {"午场欢乐赛", "ENTERTAINMENT"}, {"高阶赛", "HIGH_STAKES"}};
+        for (String[] d : defaults) {
+            TemplateRequest req = new TemplateRequest(d[0], null, null, d[1], d[1].equals("LEAGUE") ? "MULTI" : "SINGLE", 1, null);
+            create(req);
+        }
+        return templates();
     }
 
     public List<RoomVO> rooms() {
@@ -106,7 +141,59 @@ public class BattleTemplateService {
     }
 
     private TemplateVO toVO(BattleTemplateEntity t) {
-        return new TemplateVO(t.id, t.name, t.code, t.battleType, t.tableMode, t.status, t.templateVersion, parse(t.configJson));
+        return new TemplateVO(t.id, t.modelId, t.name, t.code, t.battleType, t.tableMode, t.status,
+                t.templateVersion, parse(t.configJson));
+    }
+
+    private int nextModelId() {
+        Integer max = templateMapper.maxModelId(TenantContext.tenantId(), TenantContext.storeId());
+        return (max == null ? 0 : max) + 1;
+    }
+
+    private String normalizeType(String type) {
+        if (type == null) return "LEAGUE";
+        return switch (type.trim().toUpperCase()) {
+            case "1", "LEAGUE" -> "LEAGUE";
+            case "3", "ENTERTAINMENT", "CASUAL" -> "ENTERTAINMENT";
+            case "4", "HIGH", "HIGH_STAKES", "HIGHSTAKES" -> "HIGH_STAKES";
+            default -> type.trim().toUpperCase();
+        };
+    }
+
+    private String normalizeMode(String mode, String type) {
+        if (!"LEAGUE".equals(type)) return "SINGLE";
+        return mode != null && mode.equalsIgnoreCase("MULTI") ? "MULTI" : "SINGLE";
+    }
+
+    private JsonNode normalizeConfig(JsonNode node, BattleTemplateEntity t) {
+        ObjectNode cfg = node.isObject() ? (ObjectNode) node.deepCopy() : objectMapper.createObjectNode();
+        cfg.put("battleType", "LEAGUE".equals(t.battleType) ? 1 : ("HIGH_STAKES".equals(t.battleType) ? 4 : 3));
+        cfg.put("tableMode", "MULTI".equals(t.tableMode) ? "multi" : "single");
+        cfg.put("enabled", t.status == 1);
+        if (!cfg.has("settlementMode")) cfg.put("settlementMode", "auto");
+        if (!cfg.has("rewardRanks")) cfg.put("rewardRanks", 0);
+        if (!cfg.has("entryTicket")) cfg.set("entryTicket", objectMapper.createObjectNode()
+                .put("displayItemId", 1).put("displayCount", 1));
+        if (!cfg.has("rebuyOptions")) cfg.set("rebuyOptions", objectMapper.createArrayNode());
+        if (!cfg.has("rewardsByRank")) cfg.set("rewardsByRank", objectMapper.createArrayNode());
+        if (!cfg.has("chipConfig")) cfg.set("chipConfig", objectMapper.createObjectNode().put("name", "标准筹码").put("initial", 20000));
+        return cfg;
+    }
+
+    private JsonNode defaultConfig(BattleTemplateEntity t) {
+        ObjectNode cfg = objectMapper.createObjectNode();
+        cfg.put("battleType", "LEAGUE".equals(t.battleType) ? 1 : ("HIGH_STAKES".equals(t.battleType) ? 4 : 3));
+        cfg.put("tableMode", "MULTI".equals(t.tableMode) ? "multi" : "single");
+        cfg.put("enabled", t.status == 1);
+        cfg.put("settlementMode", "auto");
+        cfg.put("rewardRanks", 0);
+        cfg.put("modularEnabled", true);
+        cfg.set("entryTicket", objectMapper.createObjectNode().put("displayItemId", 1).put("displayCount", 1));
+        cfg.set("rebuyOptions", objectMapper.createArrayNode());
+        cfg.set("rewardsByRank", objectMapper.createArrayNode());
+        cfg.set("chipConfig", objectMapper.createObjectNode().put("name", "标准筹码").put("initial", 20000));
+        cfg.set("blind", objectMapper.createArrayNode());
+        return cfg;
     }
 
     private JsonNode parse(String json) {
