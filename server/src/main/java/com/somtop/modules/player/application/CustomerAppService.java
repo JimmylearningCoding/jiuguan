@@ -1,5 +1,8 @@
 package com.somtop.modules.player.application;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
 import com.somtop.common.api.ErrorCode;
 import com.somtop.common.context.TenantContext;
 import com.somtop.common.exception.BusinessException;
@@ -23,13 +26,15 @@ public class CustomerAppService {
     private final PlayerMapper playerMapper;
     private final CustomerMapper customerMapper;
     private final AssetService assetService;
+    private final ObjectMapper objectMapper;
 
     public CustomerAppService(JdbcTemplate jdbc, PlayerMapper playerMapper, CustomerMapper customerMapper,
-                              AssetService assetService) {
+                              AssetService assetService, ObjectMapper objectMapper) {
         this.jdbc = jdbc;
         this.playerMapper = playerMapper;
         this.customerMapper = customerMapper;
         this.assetService = assetService;
+        this.objectMapper = objectMapper;
     }
 
     public Map<String, Object> home() {
@@ -55,9 +60,17 @@ public class CustomerAppService {
     }
 
     public Map<String, Object> battle(Long id) {
-        Map<String, Object> battle = map(jdbc.queryForMap("SELECT b.id,b.name,b.status,b.room_name AS roomName,b.open_time AS openTime,b.start_time AS startTime FROM bt_battle b WHERE b.id=? AND b.tenant_id=? AND b.store_id=? AND b.deleted_at IS NULL", id, TenantContext.tenantId(), TenantContext.storeId()));
+        Map<String, Object> battle = map(jdbc.queryForMap("SELECT b.id,b.name,b.status,b.room_name AS roomName,b.open_time AS openTime,b.start_time AS startTime,b.snapshot_json AS snapshotJson FROM bt_battle b WHERE b.id=? AND b.tenant_id=? AND b.store_id=? AND b.deleted_at IS NULL", id, TenantContext.tenantId(), TenantContext.storeId()));
+        Object snapshot = battle.remove("snapshotJson");
+        if (snapshot != null) {
+            try {
+                JsonNode card = objectMapper.readTree(snapshot.toString()).path("config").path("gameCard");
+                if (card.isObject()) battle.put("gameCard", Map.of("entryQty", card.path("entryQty").asInt(),
+                        "rebuyQty", card.path("rebuyQty").asInt(), "addOnQty", card.path("addOnQty").asInt()));
+            } catch (Exception ignored) { /* Older battles may have no usable snapshot. */ }
+        }
         List<Map<String, Object>> tables = jdbc.queryForList("SELECT id,room_id AS roomId,table_name AS tableName,seat_count AS seatCount FROM bt_battle_table WHERE battle_id=? AND tenant_id=? AND store_id=? AND deleted_at IS NULL ORDER BY id", id, TenantContext.tenantId(), TenantContext.storeId());
-        List<Map<String, Object>> players = jdbc.queryForList("SELECT bp.id,p.sid,p.name,bp.table_id AS tableId,bp.seat_no AS seatNo,bp.status,bp.rebuy_count AS rebuyCount,bp.rank_no AS rankNo,bp.score FROM bt_battle_player bp JOIN as_player p ON p.id=bp.player_id WHERE bp.battle_id=? AND bp.tenant_id=? AND bp.store_id=? AND bp.deleted_at IS NULL ORDER BY bp.id", id, TenantContext.tenantId(), TenantContext.storeId());
+        List<Map<String, Object>> players = jdbc.queryForList("SELECT p.name,bp.table_id AS tableId,bp.seat_no AS seatNo,bp.status,(p.customer_id=?) AS isMe FROM bt_battle_player bp JOIN as_player p ON p.id=bp.player_id WHERE bp.battle_id=? AND bp.tenant_id=? AND bp.store_id=? AND bp.deleted_at IS NULL ORDER BY bp.id", TenantContext.userId(), id, TenantContext.tenantId(), TenantContext.storeId());
         return Map.of("battle", battle, "tables", tables, "players", players);
     }
 
@@ -154,10 +167,21 @@ public class CustomerAppService {
 
     private Map<String, Object> assetBrief(PlayerEntity player) {
         AssetSummary s = assetService.summary(player.sid);
+        Set<Long> gameCardIds = new HashSet<>();
+        for (Map<String, Object> row : jdbc.queryForList("SELECT config_json AS configJson FROM bt_template WHERE tenant_id=? AND store_id=? AND status=1 AND battle_type IN ('SNG','MTT') AND deleted_at IS NULL", TenantContext.tenantId(), TenantContext.storeId())) {
+            try {
+                JsonNode card = objectMapper.readTree(String.valueOf(row.get("configJson"))).path("gameCard").path("itemId");
+                if (card.isIntegralNumber()) gameCardIds.add(card.asLong());
+            } catch (Exception ignored) { /* Existing templates may have no game-card configuration. */ }
+        }
+        long gameCardQty = s.itemBatches().stream().filter(b -> gameCardIds.contains(b.itemId))
+                .mapToLong(b -> b.remaining == null ? 0 : b.remaining).sum();
+        long drinkCardUnits = s.itemBatches().stream().filter(b -> "DRINK_CARD".equals(b.itemType))
+                .mapToLong(b -> b.remaining == null ? 0 : b.remaining).sum();
         return Map.of("playerId", player.id, "sid", player.sid, "name", player.name,
                 "principalCent", s.wallet().principalCent, "bonusCent", s.wallet().bonusCent,
                 "debtCent", s.debts().stream().filter(d -> d.status == 0).mapToLong(d -> d.amountCent - d.paidCent).sum(),
-                "itemCount", s.itemBatches().size());
+                "itemCount", s.itemBatches().size(), "gameCardQty", gameCardQty, "drinkCardUnits", drinkCardUnits);
     }
 
     private Map<String, Object> tierOf(List<Map<String, Object>> tiers, int score) {

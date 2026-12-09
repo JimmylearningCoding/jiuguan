@@ -14,6 +14,8 @@ import com.somtop.modules.battle.domain.RoomEntity;
 import com.somtop.modules.battle.infrastructure.BoothMapper;
 import com.somtop.modules.battle.infrastructure.RoomMapper;
 import com.somtop.modules.battle.infrastructure.TemplateMapper;
+import com.somtop.modules.item.infrastructure.ItemMapper;
+import com.somtop.modules.item.domain.ItemEntity;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -27,14 +29,16 @@ public class BattleTemplateService {
     private final BoothMapper boothMapper;
     private final ObjectMapper objectMapper;
     private final AuditService auditService;
+    private final ItemMapper itemMapper;
 
     public BattleTemplateService(TemplateMapper templateMapper, RoomMapper roomMapper, BoothMapper boothMapper,
-                                 ObjectMapper objectMapper, AuditService auditService) {
+                                 ObjectMapper objectMapper, AuditService auditService, ItemMapper itemMapper) {
         this.templateMapper = templateMapper;
         this.roomMapper = roomMapper;
         this.boothMapper = boothMapper;
         this.objectMapper = objectMapper;
         this.auditService = auditService;
+        this.itemMapper = itemMapper;
     }
 
     public List<TemplateVO> templates() {
@@ -59,7 +63,7 @@ public class BattleTemplateService {
         t.tableMode = normalizeMode(req.tableMode(), t.battleType);
         t.status = req.status() == null ? 1 : (req.status() == 0 ? 0 : 1);
         t.templateVersion = 1;
-        t.configJson = json(req.config() == null ? defaultConfig(t) : normalizeConfig(req.config(), t));
+        t.configJson = json(normalizeConfig(req.config() == null ? defaultConfig(t) : req.config(), t));
         templateMapper.insert(t);
         templateMapper.insertVersion(t.tenantId, t.storeId, t.id, t.templateVersion, t.configJson);
         auditService.record("BATTLE_TEMPLATE_CREATE", "TEMPLATE", t.id, 1, Map.of("name", t.name, "modelId", t.modelId));
@@ -75,7 +79,7 @@ public class BattleTemplateService {
         t.battleType = normalizeType(req.battleType());
         t.tableMode = normalizeMode(req.tableMode(), t.battleType);
         if (req.status() != null) t.status = req.status() == 0 ? 0 : 1;
-        t.configJson = json(req.config() == null ? parse(t.configJson) : normalizeConfig(req.config(), t));
+        t.configJson = json(normalizeConfig(req.config() == null ? parse(t.configJson) : req.config(), t));
         t.templateVersion = t.templateVersion == null ? 2 : t.templateVersion + 1;
         templateMapper.updateById(t);
         templateMapper.insertVersion(t.tenantId, t.storeId, t.id, t.templateVersion, t.configJson);
@@ -196,25 +200,48 @@ public class BattleTemplateService {
     }
 
     private String normalizeType(String type) {
-        if (type == null) return "LEAGUE";
+        if (type == null) throw new BusinessException(ErrorCode.BAD_REQUEST, "请选择比赛类型");
         return switch (type.trim().toUpperCase()) {
+            case "SNG" -> "SNG";
+            case "MTT" -> "MTT";
             case "1", "LEAGUE" -> "LEAGUE";
             case "3", "ENTERTAINMENT", "CASUAL" -> "ENTERTAINMENT";
             case "4", "HIGH", "HIGH_STAKES", "HIGHSTAKES" -> "HIGH_STAKES";
-            default -> type.trim().toUpperCase();
+            default -> throw new BusinessException(ErrorCode.BAD_REQUEST, "不支持的比赛类型");
         };
     }
 
     private String normalizeMode(String mode, String type) {
-        if (!"LEAGUE".equals(type)) return "SINGLE";
+        if (!"LEAGUE".equals(type) && !"MTT".equals(type)) return "SINGLE";
         return mode != null && mode.equalsIgnoreCase("MULTI") ? "MULTI" : "SINGLE";
     }
 
     private JsonNode normalizeConfig(JsonNode node, BattleTemplateEntity t) {
         ObjectNode cfg = node.isObject() ? (ObjectNode) node.deepCopy() : objectMapper.createObjectNode();
-        cfg.put("battleType", "LEAGUE".equals(t.battleType) ? 1 : ("HIGH_STAKES".equals(t.battleType) ? 4 : 3));
+        cfg.put("battleType", "LEAGUE".equals(t.battleType) || "MTT".equals(t.battleType) ? 1 : ("HIGH_STAKES".equals(t.battleType) ? 4 : 3));
         cfg.put("tableMode", "MULTI".equals(t.tableMode) ? "multi" : "single");
         cfg.put("enabled", t.status == 1);
+        if ("SNG".equals(t.battleType) || "MTT".equals(t.battleType)) {
+            JsonNode card = cfg.path("gameCard");
+            if (!card.isObject() || !card.path("itemId").isIntegralNumber() || card.path("itemId").asLong() <= 0
+                    || card.path("entryQty").asInt() < 1 || card.path("rebuyQty").asInt() < 0
+                    || card.path("addOnQty").asInt() < 0
+                    || !card.path("entryQty").isIntegralNumber()
+                    || !card.path("rebuyQty").isIntegralNumber()
+                    || !card.path("addOnQty").isIntegralNumber()) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "请配置游戏卡道具和报名/Rebuy/Add-on 所需张数");
+            }
+            ItemEntity item = itemMapper.findOne(card.path("itemId").asLong(), t.tenantId, t.storeId);
+            if (item == null || !"TICKET".equals(item.itemType)) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "游戏卡道具不存在或类型不正确");
+            }
+            JsonNode chips = cfg.path("chipConfig");
+            for (String field : List.of("initial", "rebuyChips", "addOnChips")) {
+                if (!chips.path(field).isIntegralNumber() || chips.path(field).asLong() <= 0) {
+                    throw new BusinessException(ErrorCode.BAD_REQUEST, "请配置报名、Rebuy 和 Add-on 的正整数筹码数量");
+                }
+            }
+        }
         if (!cfg.has("settlementMode")) cfg.put("settlementMode", "auto");
         if (!cfg.has("rewardRanks")) cfg.put("rewardRanks", 0);
         if (!cfg.has("entryTicket")) cfg.set("entryTicket", objectMapper.createObjectNode()
@@ -227,7 +254,7 @@ public class BattleTemplateService {
 
     private JsonNode defaultConfig(BattleTemplateEntity t) {
         ObjectNode cfg = objectMapper.createObjectNode();
-        cfg.put("battleType", "LEAGUE".equals(t.battleType) ? 1 : ("HIGH_STAKES".equals(t.battleType) ? 4 : 3));
+        cfg.put("battleType", "LEAGUE".equals(t.battleType) || "MTT".equals(t.battleType) ? 1 : ("HIGH_STAKES".equals(t.battleType) ? 4 : 3));
         cfg.put("tableMode", "MULTI".equals(t.tableMode) ? "multi" : "single");
         cfg.put("enabled", t.status == 1);
         cfg.put("settlementMode", "auto");

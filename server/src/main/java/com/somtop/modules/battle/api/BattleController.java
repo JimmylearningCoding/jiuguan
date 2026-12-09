@@ -31,8 +31,9 @@ public class BattleController {
 
     @PostMapping
     @PreAuthorize("@perm.has('battle:create')")
-    public ApiResult<BattleDetailVO> create(@Valid @RequestBody CreateBattleRequest request) {
-        return ApiResult.ok(service.create(request));
+    public ApiResult<BattleDetailVO> create(@Valid @RequestBody CreateBattleRequest request,
+                                           @RequestHeader(value = "Idempotency-Key", required = false) String idemKey) {
+        return ApiResult.ok(service.create(request, idemKey));
     }
 
     @GetMapping("/{id}")

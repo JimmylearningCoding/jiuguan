@@ -18,6 +18,10 @@ public interface RoomMapper extends BaseMapper<RoomEntity> {
     RoomEntity findOne(@Param("id") Long id, @Param("tenantId") Long tenantId, @Param("storeId") Long storeId);
 
     @InterceptorIgnore(tenantLine = "true")
+    @Select("SELECT * FROM bt_room WHERE id=#{id} AND tenant_id=#{tenantId} AND store_id=#{storeId} AND deleted_at IS NULL FOR UPDATE")
+    RoomEntity lockOne(@Param("id") Long id, @Param("tenantId") Long tenantId, @Param("storeId") Long storeId);
+
+    @InterceptorIgnore(tenantLine = "true")
     @Select("SELECT COALESCE(MAX(table_no),0) FROM bt_room WHERE tenant_id=#{tenantId} AND store_id=#{storeId} AND deleted_at IS NULL")
     Integer maxTableNo(@Param("tenantId") Long tenantId, @Param("storeId") Long storeId);
 

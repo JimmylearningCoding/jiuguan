@@ -37,6 +37,13 @@ const debts = ref<any[]>([])
 const gifts = ref<any[]>([])
 const battleDetail = ref<any>(null)
 const battleOpen = ref(false)
+const activeTableId = ref<number | null>(null)
+const activeTable = computed(() => (battleDetail.value?.tables || []).find((t: any) => t.id === activeTableId.value))
+const myBattlePlayer = computed(() => (battleDetail.value?.players || []).find((p: any) => p.isMe))
+const myBattleStatus = computed(() => {
+  if (!myBattlePlayer.value) return '尚未报名本场'
+  return ({ 0: '已报名，待落座', 1: '已落座', 2: '已掉落', 3: '已退赛', 4: '已移除' } as Record<number, string>)[myBattlePlayer.value.status] || '参赛状态待确认'
+})
 
 const currentStore = computed(() => home.value.store || {})
 const myAssets = computed(() => assets.value || home.value.assets || {})
@@ -130,7 +137,7 @@ async function doLogout() { try { await customerLogout() } finally { clearSessio
 function resetPrivateData() {
   home.value = {}; rankings.value = []; rankData.value = {}; orders.value = []; catalog.value = { categories: [], items: [] }
   cart.value = []; assets.value = null; debts.value = []; gifts.value = []
-  battleDetail.value = null; battleOpen.value = false; seatResult.value = null
+  battleDetail.value = null; battleOpen.value = false; seatResult.value = null; activeTableId.value = null
   tab.value = 'home'
 }
 async function loadStores() {
@@ -164,6 +171,7 @@ async function boot() {
     storeId.value = Number(me.value.storeId)
     localStorage.setItem('somtop.customer.storeId', String(storeId.value))
     await Promise.all([loadHome(), loadRankings(), loadRank(), loadOrders(), loadCatalog(), loadAssets(), loadStores()])
+    await syncBattleRoute()
     const roomId = Number(initialParams.get('roomId') || 0)
     const seatNo = Number(initialParams.get('seatNo') || 0)
     if (sourceStoreId === storeId.value && roomId && seatNo) {
@@ -186,8 +194,47 @@ async function loadAssets() {
 }
 async function changeRanking(t: 'rank' | 'card') { rankingType.value = t; await loadRankings() }
 async function changePeriod(p: 'all' | 'week' | 'month') { rankingPeriod.value = p; await loadRankings() }
-function openFirstBattle() { if (home.value.battles?.length) openBattle(home.value.battles[0]); else error.value = '暂无进行中的比赛' }
-async function openBattle(b: any) { try { battleDetail.value = await get<any>(`/v1/customer/battles/${b.id}`); battleOpen.value = true } catch (e) { fail(e) } }
+function openFirstBattle() { if (home.value.battles?.length) openBattle(home.value.battles[0]); else error.value = '暂无比赛' }
+function battleRoute() {
+  const match = location.hash.match(/^#\/battle\/(\d+)(?:\/table\/(\d+))?$/)
+  return match ? { battleId: Number(match[1]), tableId: match[2] ? Number(match[2]) : null } : null
+}
+async function showBattle(id: number, tableId: number | null = null) {
+  const detail = await get<any>(`/v1/customer/battles/${id}`)
+  battleDetail.value = detail
+  activeTableId.value = detail.tables?.some((t: any) => t.id === tableId) ? tableId : (detail.tables?.[0]?.id ?? null)
+  battleOpen.value = true
+}
+async function syncBattleRoute() {
+  const route = battleRoute()
+  if (!route) { battleOpen.value = false; battleDetail.value = null; return }
+  if (!token.value) return
+  try {
+    if (battleDetail.value?.battle?.id === route.battleId) activeTableId.value = battleDetail.value.tables?.some((t:any) => t.id === route.tableId) ? route.tableId : (battleDetail.value.tables?.[0]?.id ?? null)
+    else await showBattle(route.battleId, route.tableId)
+  } catch (e) { battleOpen.value = false; fail(e) }
+}
+async function openBattle(b: any) {
+  try {
+    await showBattle(b.id)
+    history.pushState({ battlePage: true }, '', `${location.pathname}?storeId=${storeId.value}#/battle/${b.id}`)
+  } catch (e) { fail(e) }
+}
+function selectBattleTable(id: number) {
+  activeTableId.value = id
+  history.replaceState(history.state, '', `${location.pathname}?storeId=${storeId.value}#/battle/${battleDetail.value.battle.id}/table/${id}`)
+}
+function closeBattle() {
+  if (history.state?.battlePage) history.back()
+  else {
+    history.replaceState(null, '', `${location.pathname}?storeId=${storeId.value}`)
+    battleOpen.value = false; battleDetail.value = null
+  }
+}
+async function refreshBattle() {
+  if (!battleDetail.value?.battle?.id) return
+  try { await showBattle(battleDetail.value.battle.id, activeTableId.value); await loadHome() } catch (e) { fail(e) }
+}
 async function querySeat(roomId: number, seatNo: number, targetStoreId = storeId.value) {
   try {
     if (targetStoreId !== storeId.value) { error.value = '二维码属于其他门店，请先切换门店'; return }
@@ -262,9 +309,11 @@ async function updateProfile() {
 }
 
 onMounted(async () => {
+  window.addEventListener('popstate', syncBattleRoute)
+  window.addEventListener('hashchange', syncBattleRoute)
   try { await loadStores(); if (token.value) await boot() } catch (e) { fail(e) }
 })
-onBeforeUnmount(() => { if (smsTimer) clearInterval(smsTimer) })
+onBeforeUnmount(() => { if (smsTimer) clearInterval(smsTimer); window.removeEventListener('popstate', syncBattleRoute); window.removeEventListener('hashchange', syncBattleRoute) })
 </script>
 
 <template>
@@ -288,12 +337,14 @@ onBeforeUnmount(() => { if (smsTimer) clearInterval(smsTimer) })
     <div class="c-wm">SOMTOP · {{ me?.nickname || '顾客' }}</div>
     <div v-if="notice" class="c-toast">{{ notice }}</div>
     <div v-if="error" class="c-error">{{ error }}</div>
+    <div v-show="!battleOpen">
     <template v-if="tab==='home'">
       <div class="c-hero"><img src="/somtop-hero.png" alt="SOMTOP" /><button class="store-pill" @click="storeModal=true">{{ currentStore.name || '当前门店' }} ⇄</button></div>
       <div class="c-card member">
         <div class="member-info"><div class="st-kicker" style="color:#c98287">MEMBER CLUB</div><h2>{{ me?.nickname || '会员' }} <span>{{ rankData.tier?.name || '未定级' }}</span></h2><p>赠金 {{ money(myAssets.bonusCent) }} · {{ rankData.score || 0 }} 段位分</p></div>
         <div class="member-balance"><small>会员资产</small><b>{{ money(myAssets.principalCent) }}</b><span>SID {{ me?.sid || myAssets.sid || '—' }}</span></div>
       </div>
+      <div class="c-card asset-summary"><span>游戏卡 <b>{{ myAssets.gameCardQty ?? 0 }} 张</b></span><span>酒卡 <b>{{ ((myAssets.drinkCardUnits ?? 0)/1000).toFixed(1) }} 张</b></span></div>
       <div class="c-quick">
         <button class="quick-card" @click="openFirstBattle"><div><b>店内比赛</b><p>查看进行中比赛</p></div><span class="suit">♠</span></button>
         <button class="quick-card" @click="tab='order'"><div><b>店内服务</b><p>查看店内服务</p></div><span class="suit gold">♣</span></button>
@@ -301,9 +352,9 @@ onBeforeUnmount(() => { if (smsTimer) clearInterval(smsTimer) })
       <div class="c-section"><h3>店内活动</h3><span @click="loadHome">查看全部 →</span></div>
       <div class="c-card" v-for="n in home.notices || []" :key="n.id"><div class="notice-title"><b>{{ n.title }}</b><span class="tag">{{ n.type }}</span></div><p class="muted">{{ n.body }}</p></div>
       <div v-if="!home.notices?.length" class="c-empty">店内暂无活动，敬请期待</div>
-      <div class="c-section"><h3>今日比赛</h3><span>{{ home.battles?.length || 0 }} 场</span></div>
-      <div class="c-card battle" v-for="b in home.battles || []" :key="b.id" @click="openBattle(b)"><div><b>{{ b.name }}</b><p class="muted">{{ b.roomName }} · {{ b.playerCount }} 人</p></div><span class="tag gold">{{ battleStatus(b.status) }}</span></div>
-      <div v-if="!home.battles?.length" class="c-empty">暂无进行中的比赛</div>
+      <div class="c-section"><h3>店内比赛</h3><button class="privacy-link" @click="loadHome">刷新</button><span>{{ home.battles?.length || 0 }} 场</span></div>
+      <div class="c-card battle" v-for="b in home.battles || []" :key="b.id" @click="openBattle(b)"><div><b>{{ b.name }}</b><p class="muted">{{ b.tableCount > 1 ? `${b.tableCount} 桌` : b.roomName }} · {{ b.playerCount }} 人</p></div><span class="tag gold">{{ battleStatus(b.status) }}</span></div>
+      <div v-if="!home.battles?.length" class="c-empty">当前暂无比赛</div>
     </template>
 
     <template v-if="tab==='ranking'">
@@ -341,7 +392,18 @@ onBeforeUnmount(() => { if (smsTimer) clearInterval(smsTimer) })
 
     <nav class="c-bottom"><button :class="{on:tab==='home'}" @click="tab='home';loadHome()"><i>⌂</i>首页</button><button :class="{on:tab==='ranking'}" @click="tab='ranking';changePeriod(rankingPeriod)"><i>♛</i>荣誉榜</button><button :class="{on:tab==='rank'}" @click="tab='rank';loadRank()"><i>◈</i>段位</button><button :class="{on:tab==='order'}" @click="tab='order';loadOrders()"><i>▤</i>服务</button><button :class="{on:tab==='profile'}" @click="tab='profile';loadAssets()"><i>◉</i>我的</button></nav>
 
-    <div v-if="battleOpen" class="c-modal-bg" @click.self="battleOpen=false"><div class="c-modal"><div class="c-row"><h3>{{ battleDetail?.battle?.name }}</h3><button class="st-btn ghost sm" @click="battleOpen=false">关闭</button></div><p class="muted">{{ battleDetail?.battle?.roomName }} · {{ battleStatus(battleDetail?.battle?.status) }}</p><div class="c-table" v-for="t in battleDetail?.tables || []" :key="t.id"><b>{{ t.tableName }}</b><div class="seats"><span v-for="n in t.seatCount" :key="n" :class="{on:(battleDetail.players||[]).find((p:any)=>p.tableId===t.id&&p.seatNo===n)}">{{ (battleDetail.players||[]).find((p:any)=>p.tableId===t.id&&p.seatNo===n)?.name || n }}</span></div></div><button class="c-primary" style="margin-top:10px" @click="scanCamera">扫码确认座位</button></div></div>
+    </div>
+
+    <section v-if="battleOpen" class="battle-page" aria-label="比赛桌况">
+      <div class="c-row battle-page-head"><button class="st-btn ghost sm" @click="closeBattle">‹ 返回</button><button class="st-btn ghost sm" @click="refreshBattle">刷新桌况</button></div>
+      <h2>{{ battleDetail?.battle?.name }}</h2>
+      <p class="muted">{{ currentStore.name }} · {{ (battleDetail?.tables || []).length }} 桌 · {{ battleStatus(battleDetail?.battle?.status) }} · {{ (battleDetail?.players || []).length }} 人</p>
+      <p v-if="battleDetail?.battle?.gameCard" class="muted">游戏卡：报名 {{ battleDetail.battle.gameCard.entryQty }} 张 · Rebuy {{ battleDetail.battle.gameCard.rebuyQty }} 张 · Add-on {{ battleDetail.battle.gameCard.addOnQty }} 张</p>
+      <div class="table-tabs"><button v-for="t in battleDetail?.tables || []" :key="t.id" :class="{on:t.id===activeTableId}" @click="selectBattleTable(t.id)">{{ t.tableName }}</button></div>
+      <div v-if="activeTable" class="c-table"><b>{{ activeTable.tableName }} · {{ activeTable.seatCount }} 座</b><div class="seats"><span v-for="n in activeTable.seatCount" :key="n" :class="{on:(battleDetail.players||[]).find((p:any)=>p.tableId===activeTable.id&&p.seatNo===n)}">{{ (battleDetail.players||[]).find((p:any)=>p.tableId===activeTable.id&&p.seatNo===n)?.name || n }}</span></div></div>
+      <p class="muted">{{ myBattleStatus }}<template v-if="myBattlePlayer?.seatNo"> · {{ myBattlePlayer.seatNo }} 号座</template></p>
+      <button class="c-primary" style="margin-top:10px" @click="scanCamera">扫码确认座位</button>
+    </section>
     <div v-if="storeModal" class="c-modal-bg" @click.self="!switching && (storeModal=false)"><div class="c-modal"><div class="c-row"><h3>选择门店</h3><button class="st-btn ghost sm" :disabled="switching" @click="storeModal=false">关闭</button></div><p class="muted">切换后将重新签发会话，并清空旧店比赛、购物车、资产和订单页面数据。</p><button class="store-option" :class="{current:s.id===storeId}" v-for="s in stores" :key="s.id" :disabled="switching" @click="changeStore(s.id)"><span><b>{{ s.name }}</b><small>{{ s.address || '暂无地址' }} · ID {{ s.id }}</small></span><strong>{{ s.id===storeId ? '当前门店' : '选择' }}</strong></button><div v-if="!stores.length" class="c-empty">暂无门店，请联系工作人员</div></div></div>
     <div v-if="seatResult" class="c-modal-bg" @click.self="seatResult=null"><div class="c-modal"><div class="c-row"><h3>座位确认</h3><button class="st-btn ghost sm" @click="seatResult=null">关闭</button></div><template v-if="seatResult.found"><p class="seat-place">{{ seatResult.battleName }}</p><p class="muted">{{ seatResult.tableName }} · {{ seatResult.seatNo }} 号座</p><p :class="seatResult.occupied ? 'error' : 'debug'">{{ seatResult.occupied ? `座位已占用：${seatResult.name}` : '目标座位当前空闲' }}</p><p class="muted">已保留扫码来源并完成登录回跳。实际落座将在后续报名与开放落座流程中办理。</p></template><p v-else class="error">未找到当前门店可落座的比赛，请联系工作人员。</p></div></div>
   </div>
@@ -351,7 +413,7 @@ onBeforeUnmount(() => { if (smsTimer) clearInterval(smsTimer) })
 .c-login{min-height:100vh;background:#050505;position:relative;z-index:1;padding-bottom:30px}.c-login-hero{height:280px;overflow:hidden;position:relative}.c-login-hero img{width:100%;height:100%;object-fit:cover}.c-login-hero:after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,transparent 50%,#050505 100%)}.c-login-card{margin:-70px 18px 0;position:relative;z-index:2;background:linear-gradient(160deg,#1c0d0f,#0b0b0b);border:1px solid #4a2024;border-radius:16px;padding:20px}.c-login-card h1{font-size:30px;margin:6px 0 3px}.c-login-card>p{font-size:11px;color:#b8aaa0;margin:0 0 12px}.c-field{margin-bottom:10px}.c-field>span{display:block;font-size:10px;color:#9a9288;margin-bottom:4px}.c-field input,.c-field select{width:100%;height:42px;border-radius:9px;border:1px solid #3a2a2b;background:#171514;color:#f4ede1;padding:0 11px;font-size:13px;outline:none}.c-field.code>div{display:flex;gap:7px}.c-field.code input{flex:1;min-width:0}.c-field.code button{border:1px solid #5a4a30;background:#1d1810;color:#d5ad74;border-radius:8px;padding:0 11px;font-size:11px;white-space:nowrap}.c-field.code button:disabled{opacity:.55}.c-primary{width:100%;min-height:44px;border:0;border-radius:9px;background:#ce4048;color:#fff;font-size:14px;font-weight:700;margin-top:8px}.c-primary.ghost{background:transparent;border:1px solid #5a4a30;color:#d5ad74}.debug{color:#d5ad74!important;font-size:11px}.error{color:#e0565f;font-size:11px}.privacy{font-size:9px;line-height:1.6;color:#6f6860;margin-top:9px}.privacy-link{border:0;background:transparent;color:#d5ad74;font-size:10px;padding:0 0 0 8px}.privacy-bg{position:fixed;inset:0;z-index:80;background:rgba(0,0,0,.88);display:grid;place-items:center;padding:24px}.privacy-modal{width:100%;max-width:360px;background:#151414;border:1px solid #4a2024;border-radius:14px;padding:20px}.privacy-modal h2{font-size:19px;text-align:center}.privacy-modal p{font-size:13px;line-height:1.8;color:#d8d0c4}.privacy-modal>div{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:16px}
 .c-app{max-width:430px;margin:0 auto;min-height:100vh;padding:0 14px 86px;position:relative;background:#080808;overflow:hidden}.c-toast{position:fixed;left:50%;bottom:88px;transform:translateX(-50%);z-index:60;background:#1d1810;border:1px solid #d5ad74;color:#f1cf78;border-radius:999px;padding:8px 14px;font-size:11px;max-width:90%;text-align:center}.c-error{position:fixed;left:50%;top:14px;transform:translateX(-50%);z-index:60;background:#2a1012;border:1px solid #6d262c;color:#f0a5a9;border-radius:8px;padding:7px 12px;font-size:11px;max-width:90%}.c-wm{position:fixed;inset:0;pointer-events:none;z-index:0;display:flex;align-items:center;justify-content:center;transform:rotate(-28deg);font-size:20px;color:rgba(206,64,72,.035);white-space:nowrap}.c-app>*:not(.c-wm){position:relative;z-index:1}
 .c-hero{margin:0 -14px;height:280px;position:relative;overflow:hidden}.c-hero img{width:100%;height:100%;object-fit:cover}.c-hero:after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,transparent 50%,#080808 100%)}.store-pill{position:absolute;left:14px;bottom:16px;z-index:2;background:rgba(10,10,10,.7);border:1px solid #ce4048;color:#f1cf78;border-radius:999px;padding:5px 10px;font-size:10px}
-.c-card{background:#151414;border:1px solid #f5ebdb14;border-radius:12px;padding:14px;margin-bottom:10px}.member{display:flex;justify-content:space-between;gap:10px;margin-top:-16px}.member h2{font-size:18px;margin:3px 0;display:flex;align-items:center;gap:6px}.member h2 span{font-size:9px;color:#d5ad74;border:1px solid #5a4a30;border-radius:999px;padding:2px 6px}.member p{font-size:10px;color:#9a9288;margin:0}.member-balance{text-align:right}.member-balance small{display:block;font-size:9px;color:#9a9288}.member-balance b{display:block;font-size:20px;color:#f1cf78}.member-balance span{font-size:8px;color:#6f6860}
+.c-card{background:#151414;border:1px solid #f5ebdb14;border-radius:12px;padding:14px;margin-bottom:10px}.member{display:flex;justify-content:space-between;gap:10px;margin-top:-16px}.member h2{font-size:18px;margin:3px 0;display:flex;align-items:center;gap:6px}.member h2 span{font-size:9px;color:#d5ad74;border:1px solid #5a4a30;border-radius:999px;padding:2px 6px}.member p{font-size:10px;color:#9a9288;margin:0}.member-balance{text-align:right}.member-balance small{display:block;font-size:9px;color:#9a9288}.member-balance b{display:block;font-size:20px;color:#f1cf78}.member-balance span{font-size:8px;color:#6f6860}.asset-summary{display:flex;justify-content:space-around;gap:12px;font-size:11px;color:#9a9288}.asset-summary b{color:#e8c47a;margin-left:4px}
 .c-quick{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px}.quick-card{min-height:96px;position:relative;text-align:left;background:linear-gradient(140deg,#1c0e10,#0d0b0b);border:1px solid #4a2024;border-radius:12px;padding:12px;overflow:hidden}.quick-card b{font-size:14px;color:#f4ede1}.quick-card p{font-size:9px;color:#9a9288;margin:4px 0 0}.suit{position:absolute;right:-4px;bottom:-18px;font-size:62px;color:#ce4048;opacity:.4}.suit.gold{color:#d5ad74}.c-section{display:flex;justify-content:space-between;align-items:center;margin:14px 0 7px}.c-section h3{font-size:14px;margin:0;color:#ce4048}.c-section span{font-size:10px;color:#9a9288}
 .notice-title{display:flex;justify-content:space-between;gap:8px}.notice-title b{font-size:12px}.muted{font-size:10px;color:#9a9288;line-height:1.7;margin:4px 0 0}.tag{font-size:8px;border:1px solid #3d3d3d;color:#9a9288;border-radius:999px;padding:2px 6px;white-space:nowrap}.tag.gold{color:#d5ad74;border-color:#5a4a30;background:#181410}.c-empty{text-align:center;color:#6f6860;font-size:11px;padding:20px 0}.battle{display:flex;justify-content:space-between;align-items:center}.battle b{font-size:12px}
 .c-title{text-align:center;font-size:17px;font-weight:700;padding:14px 0 12px;color:#f4ede1}.c-seg{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:8px}.c-seg.three{grid-template-columns:repeat(3,1fr)}.c-seg button{height:42px;border-radius:8px;border:1px solid #5a4a30;background:#171412;color:#9a9288;font-size:12px}.c-seg button.on{background:#2a1b14;color:#e8c47a;border-color:#d5ad74;font-weight:700}
@@ -360,5 +422,5 @@ onBeforeUnmount(() => { if (smsTimer) clearInterval(smsTimer) })
 .c-tabs{display:flex;gap:2px;border-bottom:1px solid #2b2b2f;margin:12px 0}.c-tabs span{padding:8px 8px;font-size:10px;color:#9a9288;border-bottom:2px solid transparent}.c-tabs span.on{color:#f4ede1;border-bottom-color:#ce4048}.c-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 0;border-bottom:1px solid #ffffff0a;font-size:11px;color:#d8d0c4}.c-row:last-child{border-bottom:0}.c-row h3{font-size:13px;margin:0}.c-row b{color:#f1cf78}.c-row b.plus{color:#7fc79a}.add{width:24px;height:24px;border-radius:50%;border:0;background:#ce4048;color:#fff;font-weight:800}.mini{background:#b52a32;border:0;color:#fff;border-radius:4px;padding:3px 6px;font-size:9px}
 .store-line{font-size:11px;color:#9a9288;margin-bottom:10px}.store-line b{color:#d5ad74}.profile-top{display:flex;align-items:center;gap:9px}.avatar{width:44px;height:44px;border-radius:50%;background:linear-gradient(135deg,#ce4048,#2a1114);display:grid;place-items:center;font-size:16px;font-weight:700;color:#fff}.profile-top h3{font-size:14px;margin:0}.profile-top .tag{margin-left:auto}.c-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:7px;margin-top:11px}.c-stats div{background:#0e0d0d;border:1px solid #2b2b2f;border-radius:7px;padding:8px}.c-stats small{display:block;font-size:8px;color:#9a9288}.c-stats b{display:block;font-size:13px;margin-top:2px;color:#f1cf78}
 .c-bottom{position:fixed;left:50%;bottom:0;transform:translateX(-50%);width:100%;max-width:430px;height:72px;background:#101012;border-top:1px solid #ffffff12;display:grid;grid-template-columns:repeat(5,1fr);align-items:center;padding-bottom:4px;z-index:10}.c-bottom button{border:0;background:transparent;color:#8a857c;display:flex;flex-direction:column;align-items:center;gap:2px;font-size:9px}.c-bottom button i{width:20px;height:20px;border:1px solid currentColor;border-radius:6px;display:grid;place-items:center;font-size:10px;font-style:normal}.c-bottom button.on{color:#ce4048}.c-bottom button.on i{border-color:#ce4048;background:rgba(206,64,72,.14)}
-.c-modal-bg{position:fixed;inset:0;background:rgba(0,0,0,.78);backdrop-filter:blur(4px);display:flex;align-items:flex-end;justify-content:center;z-index:30}.c-modal{width:100%;max-width:430px;background:#141416;border-radius:16px 16px 0 0;border-top:1px solid #5a4a30;padding:16px;max-height:80vh;overflow:auto}.c-table{margin-top:8px;padding:8px;background:#0b0b0b;border:1px solid #2b2b2f;border-radius:7px}.seats{display:grid;grid-template-columns:repeat(9,1fr);gap:3px;margin-top:6px}.seats span{background:#141416;border:1px solid #2b2b2f;border-radius:3px;text-align:center;font-size:7px;padding:4px 1px;overflow:hidden;text-overflow:ellipsis}.seats span.on{background:#2a1b14;border-color:#d5ad74;color:#d5ad74}.store-option{display:flex;width:100%;align-items:center;justify-content:space-between;text-align:left;gap:10px;padding:13px;margin:8px 0;background:#0b0b0b;border:1px solid #4a2024;border-radius:10px;color:#f4ede1}.store-option.current{border-color:#d5ad74}.store-option small{display:block;color:#9a9288;margin-top:5px;font-size:10px}.store-option strong{color:#d5ad74;font-size:11px;white-space:nowrap}.seat-place{font-size:18px;color:#f1cf78;font-weight:700}
+.c-modal-bg{position:fixed;inset:0;background:rgba(0,0,0,.78);backdrop-filter:blur(4px);display:flex;align-items:flex-end;justify-content:center;z-index:30}.c-modal{width:100%;max-width:430px;background:#141416;border-radius:16px 16px 0 0;border-top:1px solid #5a4a30;padding:16px;max-height:80vh;overflow:auto}.battle-page{padding:24px 0 30px;min-height:100vh}.battle-page-head{justify-content:space-between;margin-bottom:20px}.battle-page h2{font-size:20px;margin:0 0 10px}.table-tabs{display:flex;gap:6px;overflow-x:auto;margin-top:12px}.table-tabs button{white-space:nowrap;padding:7px 12px;border:1px solid #4a2024;border-radius:7px;background:#0b0b0b;color:#b8aaa0}.table-tabs button.on{border-color:#d5ad74;color:#d5ad74}.c-table{margin-top:8px;padding:8px;background:#0b0b0b;border:1px solid #2b2b2f;border-radius:7px}.seats{display:grid;grid-template-columns:repeat(9,1fr);gap:3px;margin-top:6px}.seats span{background:#141416;border:1px solid #2b2b2f;border-radius:3px;text-align:center;font-size:7px;padding:4px 1px;overflow:hidden;text-overflow:ellipsis}.seats span.on{background:#2a1b14;border-color:#d5ad74;color:#d5ad74}.store-option{display:flex;width:100%;align-items:center;justify-content:space-between;text-align:left;gap:10px;padding:13px;margin:8px 0;background:#0b0b0b;border:1px solid #4a2024;border-radius:10px;color:#f4ede1}.store-option.current{border-color:#d5ad74}.store-option small{display:block;color:#9a9288;margin-top:5px;font-size:10px}.store-option strong{color:#d5ad74;font-size:11px;white-space:nowrap}.seat-place{font-size:18px;color:#f1cf78;font-weight:700}
 </style>

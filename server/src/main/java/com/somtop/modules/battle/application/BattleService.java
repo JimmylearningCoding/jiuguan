@@ -101,15 +101,35 @@ public class BattleService {
     }
 
     @Transactional
-    public BattleDetailVO create(CreateBattleRequest req) {
+    public BattleDetailVO create(CreateBattleRequest req, String idemKey) {
+        if (idemKey != null && !idemKey.isBlank()) {
+            BattleActionEntity previous = actionMapper.findByIdem(idemKey);
+            if (previous != null) return priorCreate(previous);
+        }
         BattleTemplateEntity template = templateMapper.findOne(req.templateId(), TenantContext.tenantId(), TenantContext.storeId());
         if (template == null || template.status == null || template.status != 1) {
             throw new BusinessException(ErrorCode.BUSINESS_ERROR, "比赛模板不可用");
         }
+        if (req.roomIds() == null || req.roomIds().stream().anyMatch(Objects::isNull)
+                || req.roomIds().stream().distinct().count() != req.roomIds().size()) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "牌桌不能重复或为空");
+        }
+        if (("SINGLE".equalsIgnoreCase(template.tableMode) && req.roomIds().size() != 1)
+                || ("MULTI".equalsIgnoreCase(template.tableMode) && req.roomIds().size() < 2)) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "牌桌数量与比赛模板不符");
+        }
+        if (req.openTime() != null && req.startTime() != null && !req.startTime().isAfter(req.openTime())) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "开局时间必须晚于开放报名时间");
+        }
         List<RoomEntity> rooms = new ArrayList<>();
-        for (Long roomId : req.roomIds()) {
-            RoomEntity room = roomMapper.findOne(roomId, TenantContext.tenantId(), TenantContext.storeId());
+        // 按 ID 顺序锁牌桌，避免两次并发建赛各自通过占用检查。
+        for (Long roomId : req.roomIds().stream().sorted().toList()) {
+            RoomEntity room = roomMapper.lockOne(roomId, TenantContext.tenantId(), TenantContext.storeId());
             if (room == null || room.status == null || room.status != 1) throw new BusinessException(ErrorCode.BAD_REQUEST, "牌桌不存在");
+            if (idemKey != null && !idemKey.isBlank()) {
+                BattleActionEntity previous = actionMapper.findByIdem(idemKey);
+                if (previous != null) return priorCreate(previous);
+            }
             if (battleMapper.countActiveByRoom(TenantContext.tenantId(), TenantContext.storeId(), roomId) > 0) {
                 throw new BusinessException(ErrorCode.BUSINESS_ERROR, "牌桌已被进行中的比赛占用：" + room.name);
             }
@@ -135,9 +155,17 @@ public class BattleService {
             table.roomId = room.id; table.tableName = room.name; table.seatCount = room.seatCount;
             tableMapper.insert(table);
         }
-        action(battle.id, null, "CREATE", Map.of("templateId", template.id, "rooms", req.roomIds()), null);
+        action(battle.id, null, "CREATE", Map.of("templateId", template.id, "rooms", req.roomIds()), idemKey);
         auditService.record("BATTLE_CREATE", "BATTLE", battle.id, 1, Map.of("name", battle.name, "templateId", template.id));
         return detail(battle.id);
+    }
+
+    private BattleDetailVO priorCreate(BattleActionEntity previous) {
+        if (!"CREATE".equals(previous.actionType) || !Objects.equals(previous.tenantId, TenantContext.tenantId())
+                || !Objects.equals(previous.storeId, TenantContext.storeId())) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "幂等键已被其他操作使用");
+        }
+        return detail(previous.battleId);
     }
 
     @Transactional

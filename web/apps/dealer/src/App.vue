@@ -2,7 +2,6 @@
 import { computed, onMounted, ref } from 'vue'
 import { http, login, logout, me, switchStore, type ApiResult } from '@somtop/api-client'
 import DateTimePicker from '@somtop/ui/src/DateTimePicker.vue'
-
 const token = ref(sessionStorage.getItem('somtop.accessToken') || '')
 const account = ref({ tenantCode: 'somtop', username: localStorage.getItem('somtop.dealer.username') || '', password: '' })
 const rememberUsername = ref(localStorage.getItem('somtop.dealer.remember') === '1')
@@ -24,9 +23,11 @@ const gifts = ref<any[]>([])
 const redeemCode = ref('')
 const redeemResult = ref<any>(null)
 const keyword = ref('')
-const statusFilter = ref<number | undefined>(2)
+const statusFilter = ref<number | undefined>(0)
 
 const createOpen = ref(false)
+const creating = ref(false)
+const createKey = ref('')
 const step = ref(1)
 const pad2 = (n: number) => String(n).padStart(2, '0')
 function localDateTime(d: Date) { return `${d.getFullYear()}-${pad2(d.getMonth()+1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}` }
@@ -37,7 +38,14 @@ function defaultTimes() {
   return { open: localDateTime(open), start: localDateTime(start) }
 }
 const initialTimes = defaultTimes()
-const form = ref({ templateId: 0, roomId: 0, name: '', openTime: initialTimes.open, startTime: initialTimes.start })
+const form = ref({ templateId: 0, roomIds: [] as number[], name: '', openTime: initialTimes.open, startTime: initialTimes.start })
+const selectedTemplate = computed(() => templates.value.find(t => t.id === form.value.templateId))
+const isMulti = computed(() => String(selectedTemplate.value?.tableMode).toUpperCase() === 'MULTI')
+const cardCosts = (config: any) => config?.gameCard
+function toggleRoom(roomId: number) {
+  form.value.roomIds = form.value.roomIds.includes(roomId)
+    ? form.value.roomIds.filter(id => id !== roomId) : [...form.value.roomIds, roomId]
+}
 
 const tabTitle = computed(() => ({ matches: selected.value ? '比赛详情' : '比赛管理', orders: '酒水订单', players: assets.value ? '玩家资产' : '玩家管理', gifts: '礼包核销', overview: '经营概况' }[tab.value]))
 const currentStore = computed(() => (profile.value?.stores || []).find((s: any) => s.id === profile.value?.user?.storeId))
@@ -109,7 +117,7 @@ function resetBusinessData() {
   matches.value = []; templates.value = []; rooms.value = []; orders.value = []; players.value = []
   gifts.value = []; workLogs.value = []; overview.value = {}; selected.value = null; assets.value = null
   redeemResult.value = null; redeemCode.value = ''; keyword.value = ''; createOpen.value = false
-  form.value.templateId = 0; form.value.roomId = 0; form.value.name = ''
+  form.value.templateId = 0; form.value.roomIds = []; form.value.name = ''
   const first = Object.entries(visibleTabs.value).find(([, visible]) => visible)?.[0] as typeof tab.value | undefined
   tab.value = first || 'matches'
 }
@@ -123,9 +131,8 @@ async function boot() {
     if (!visibleTabs.value[tab.value]) resetBusinessData()
     if (visibleTabs.value.matches) {
       const [t, r] = await Promise.all([apiGet<any[]>('/v1/battle-templates'), apiGet<any[]>('/v1/rooms')])
-      templates.value = t; rooms.value = r
-      if (!form.value.templateId && t[0]) form.value.templateId = t[0].id
-      if (!form.value.roomId && r[0]) form.value.roomId = r[0].id
+      templates.value = t.filter(x => x.status === 1); rooms.value = r.filter(x => x.status === 1)
+      if (!form.value.templateId && templates.value[0]) form.value.templateId = templates.value[0].id
     }
     const jobs: Promise<void>[] = []
     if (visibleTabs.value.matches) jobs.push(loadMatches())
@@ -237,6 +244,8 @@ async function voidBattle() {
 }
 
 function openCreate() {
+  createKey.value = crypto.randomUUID()
+  form.value.templateId = templates.value[0]?.id || 0; form.value.roomIds = []
   if (!form.value.openTime) { const t = defaultTimes(); form.value.openTime = t.open; form.value.startTime = t.start }
   step.value = 1; createOpen.value = true
 }
@@ -247,7 +256,9 @@ function toApiDateTime(value: string) {
 function nextStep() {
   error.value = ''
   if (step.value === 1 && !form.value.templateId) { error.value = '请选择模板'; return }
-  if (step.value === 2 && !form.value.roomId) { error.value = '请选择牌桌'; return }
+  if (step.value === 2 && (isMulti.value ? form.value.roomIds.length < 2 : form.value.roomIds.length !== 1)) {
+    error.value = isMulti.value ? '多桌比赛至少选择两张牌桌' : '单桌比赛只能选择一张牌桌'; return
+  }
   if (step.value === 3 && !form.value.name.trim()) { error.value = '请输入比赛名称'; return }
   if (step.value === 4) {
     if (!form.value.openTime || !form.value.startTime) { error.value = '请选择开放和开局时间'; return }
@@ -256,10 +267,12 @@ function nextStep() {
   step.value = Math.min(5, step.value + 1)
 }
 async function submitCreate() {
+  if (creating.value) return
+  creating.value = true
   try {
-    const res = await apiPost<any>('/v1/battles', { templateId: form.value.templateId, roomIds: [form.value.roomId], name: form.value.name, openTime: toApiDateTime(form.value.openTime), startTime: toApiDateTime(form.value.startTime) })
+    const res = await apiPost<any>('/v1/battles', { templateId: form.value.templateId, roomIds: form.value.roomIds, name: form.value.name, openTime: toApiDateTime(form.value.openTime), startTime: toApiDateTime(form.value.startTime) }, createKey.value)
     createOpen.value = false; ok('比赛已创建'); selected.value = res; await loadMatches()
-  } catch (e) { fail(e) }
+  } catch (e) { fail(e) } finally { creating.value = false }
 }
 
 async function payOrder(o: any) {
@@ -324,7 +337,7 @@ onMounted(async () => { if (token.value) await boot() })
   <div v-else class="h5">
     <div class="wm">{{ storeName }} · {{ profile?.user?.displayName || '荷官' }} · {{ profile?.user?.username || '' }}</div>
     <header class="h5-head">
-      <div><h1>{{ tab==='matches' && !selected ? storeName : tabTitle }}</h1><p v-if="tab==='matches' && !selected">管理未开始和进行中比赛，已完成或已删除比赛请去 GM 后台查看</p><p v-else>{{ storeName }}</p></div>
+      <div><h1>{{ tab==='matches' && !selected ? storeName : tabTitle }}</h1><p v-if="tab==='matches' && !selected">管理未开始、开放落座和进行中的比赛</p><p v-else>{{ storeName }}</p></div>
       <button class="head-btn" @click="doLogout">退出</button>
     </header>
     <p v-if="error" class="error session-error">{{ error }}</p>
@@ -333,13 +346,13 @@ onMounted(async () => { if (token.value) await boot() })
     <template v-if="tab === 'matches'">
       <template v-if="!selected">
         <div class="hero-actions"><button class="h5-btn gold" @click="openCreate">＋ 创建比赛</button><button class="h5-btn ghost" @click="refresh">刷新</button></div>
-        <div class="seg"><button :class="{on: statusFilter===0}" @click="statusFilter=0; loadMatches()">未开始</button><button :class="{on: statusFilter===2}" @click="statusFilter=2; loadMatches()">进行中</button></div>
+        <div class="seg three"><button :class="{on: statusFilter===0}" @click="statusFilter=0; loadMatches()">未开始</button><button :class="{on: statusFilter===1}" @click="statusFilter=1; loadMatches()">开放落座</button><button :class="{on: statusFilter===2}" @click="statusFilter=2; loadMatches()">进行中</button></div>
         <div class="list">
           <div class="match" v-for="m in matches" :key="m.id">
             <div class="match-top"><b>{{ m.name }}</b><span class="pill" :class="'s'+m.status">{{ statusText(m.status) }}</span></div>
             <div class="meta"><span>开放报名</span><b>{{ fmt(m.openTime) || '—' }}</b></div>
             <div class="meta"><span>人数</span><b>{{ m.playerCount }} 人</b></div>
-            <div class="card-actions"><button class="h5-btn ghost sm" @click="openBattle(m)">查看 / 编辑</button><button class="h5-btn danger sm" @click="openBattle(m)">进入现场</button></div>
+            <div class="card-actions"><button class="h5-btn ghost sm" @click="openBattle(m)">查看详情</button><button class="h5-btn danger sm" @click="openBattle(m)">进入现场</button></div>
           </div>
           <div v-if="!matches.length" class="empty">暂无比赛</div>
         </div>
@@ -380,7 +393,26 @@ onMounted(async () => { if (token.value) await boot() })
 
     <div v-if="storeModal" class="modal-bg" @click.self="!switching && (storeModal=false)"><div class="modal"><div class="modal-head"><b>切换门店</b><button class="ghost" :disabled="switching" @click="storeModal=false">关闭</button></div><p class="muted">切换后重新签发会话并清空旧店数据。</p><button class="batch store-choice" :class="{current:s.id===profile?.user?.storeId}" v-for="s in (profile?.stores || []).filter((s:any)=>s.status!==0)" :key="s.id" :disabled="switching || s.id===profile?.user?.storeId" @click="changeStore(s.id)"><span>{{ s.name }}<small>ID {{ s.id }} · {{ s.address || '暂无地址' }}</small></span><b>{{ s.id===profile?.user?.storeId ? '当前门店' : (switching ? '切换中…' : '切换') }}</b></button><button class="primary" style="margin-top:12px" :disabled="switching" @click="doLogout">退出登录</button></div></div>
 
-    <div v-if="createOpen" class="modal-bg" @click.self="createOpen=false"><div class="modal"><div class="modal-head"><b>创建比赛</b><span>步骤 {{ step }}/5</span></div><div class="steps"><i v-for="n in 5" :key="n" :class="{on:n<=step}"></i></div><div v-if="step===1"><p class="label">选择比赛类型</p><select v-model.number="form.templateId"><option v-for="t in templates" :key="t.id" :value="t.id">{{ t.name }}</option></select></div><div v-if="step===2"><p class="label">选用牌桌</p><select v-model.number="form.roomId"><option v-for="r in rooms" :key="r.id" :value="r.id">{{ r.name }} · {{ r.seatCount }} 座</option></select></div><div v-if="step===3"><p class="label">比赛名称</p><input v-model="form.name" placeholder="例如：听雨赛" /></div><div v-if="step===4"><p class="label">开放报名时间</p><DateTimePicker v-model="form.openTime" mode="datetime" placeholder="选择开放报名时间" /><p class="label" style="margin-top:8px">正式开局时间</p><DateTimePicker v-model="form.startTime" mode="datetime" placeholder="选择正式开局时间" /><p class="muted" style="margin-top:4px">点击时间框选择日期和时间，无需手动输入格式</p></div><div v-if="step===5" class="confirm"><p>类型：{{ templates.find(t=>t.id===form.templateId)?.name }}</p><p>牌桌：{{ rooms.find(r=>r.id===form.roomId)?.name }}</p><p>名称：{{ form.name }}</p><p>开放：{{ form.openTime.replace('T',' ') }}</p><p>开局：{{ form.startTime.replace('T',' ') }}</p></div><p v-if="error" class="error">{{ error }}</p><div class="modal-actions"><button v-if="step>1" @click="step--">上一步</button><button v-if="step<5" class="primary" @click="nextStep">下一步</button><button v-else class="primary" @click="submitCreate">提交</button></div></div></div>
+    <div v-if="createOpen" class="modal-bg" @click.self="createOpen=false"><div class="modal">
+      <div class="modal-head"><b>创建比赛</b><span>步骤 {{ step }}/5</span></div>
+      <div class="steps"><i v-for="n in 5" :key="n" :class="{on:n<=step}"></i></div>
+      <div v-if="step===1">
+        <p class="label">选择后台比赛模板</p>
+        <select v-model.number="form.templateId" @change="form.roomIds=[]"><option v-for="t in templates" :key="t.id" :value="t.id">{{ t.name }} · {{ t.tableMode==='MULTI' ? '多桌' : '单桌' }}</option></select>
+        <p v-if="cardCosts(selectedTemplate?.config)" class="muted">游戏卡：报名 {{ cardCosts(selectedTemplate?.config).entryQty }} 张 · Rebuy {{ cardCosts(selectedTemplate?.config).rebuyQty }} 张 · Add-on {{ cardCosts(selectedTemplate?.config).addOnQty }} 张</p>
+        <p v-if="selectedTemplate?.config?.chipConfig" class="muted">筹码：报名 {{ selectedTemplate.config.chipConfig.initial }} · Rebuy {{ selectedTemplate.config.chipConfig.rebuyChips ?? '待配置' }} · Add-on {{ selectedTemplate.config.chipConfig.addOnChips ?? '待配置' }}</p>
+      </div>
+      <div v-if="step===2">
+        <p class="label">选用牌桌（{{ isMulti ? '至少两桌' : '单桌' }}）</p>
+        <div v-for="r in rooms" :key="r.id" class="room-choice"><label><input type="checkbox" :checked="form.roomIds.includes(r.id)" :disabled="!isMulti && !form.roomIds.includes(r.id) && form.roomIds.length>0" @change="toggleRoom(r.id)" />{{ r.name }} · {{ r.seatCount }} 座</label></div>
+        <p v-if="!rooms.length" class="muted">暂无可用牌桌</p>
+      </div>
+      <div v-if="step===3"><p class="label">比赛名称</p><input v-model="form.name" placeholder="例如：听雨赛" /></div>
+      <div v-if="step===4"><p class="label">开放报名时间</p><DateTimePicker v-model="form.openTime" mode="datetime" placeholder="选择开放报名时间" /><p class="label" style="margin-top:8px">正式开局时间</p><DateTimePicker v-model="form.startTime" mode="datetime" placeholder="选择正式开局时间" /><p class="muted" style="margin-top:4px">点击时间框选择日期和时间，无需手动输入格式</p></div>
+      <div v-if="step===5" class="confirm"><p>类型：{{ selectedTemplate?.name }}</p><p>牌桌：{{ rooms.filter(r=>form.roomIds.includes(r.id)).map(r=>r.name).join(' / ') }}</p><p>名称：{{ form.name }}</p><p>开放：{{ form.openTime.replace('T',' ') }}</p><p>开局：{{ form.startTime.replace('T',' ') }}</p></div>
+      <p v-if="error" class="error">{{ error }}</p>
+      <div class="modal-actions"><button v-if="step>1" :disabled="creating" @click="step--">上一步</button><button v-if="step<5" class="primary" @click="nextStep">下一步</button><button v-else class="primary" :disabled="creating" @click="submitCreate">{{ creating ? '创建中…' : '提交' }}</button></div>
+    </div></div>
   </div>
 </template>
 
@@ -391,7 +423,7 @@ h1{font-size:32px;margin:8px 0 4px}.login p{color:var(--st-muted);font-size:12px
 .h5{max-width:430px;margin:0 auto;min-height:100vh;padding:18px 16px 92px;position:relative;overflow:hidden}.wm{position:fixed;inset:0;z-index:0;pointer-events:none;display:flex;align-items:center;justify-content:center;font-size:18px;color:rgba(201,170,110,.035);transform:rotate(-28deg);white-space:nowrap}.h5>*:not(.wm){position:relative;z-index:1}
 .h5-head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:14px}.h5-head h1{font-size:23px;margin:0;line-height:1.2}.h5-head p{font-size:11px;color:var(--st-muted);margin:4px 0 0;line-height:1.5}.head-btn{background:transparent;border:1px solid #3d3d3d;color:#cfc7bb;border-radius:6px;padding:7px 10px;font-size:11px}
 .hero-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:12px 0}.h5-btn{display:flex;align-items:center;justify-content:center;min-height:44px;border-radius:9px;border:1px solid #c9aa6e;background:#c9aa6e;color:#1b150b;font-size:13px;font-weight:700;padding:0 10px}.h5-btn.gold{background:#c9aa6e;border-color:#c9aa6e;color:#1b150b}.h5-btn.ghost{background:transparent;border-color:#3d3d3d;color:#cfc7bb}.h5-btn.danger{background:transparent;border-color:#6d262c;color:#f08a8f}.h5-btn.sm{min-height:36px;font-size:11px}.h5-btn.primary{background:#c9aa6e;border-color:#c9aa6e;color:#1b150b}
-.seg{display:grid;grid-template-columns:1fr 1fr;gap:6px;border:1px solid #3a332c;border-radius:999px;padding:4px;margin-bottom:12px}.seg button{border:0;background:transparent;color:#9c9489;border-radius:999px;padding:9px 8px;font-size:12px}.seg button.on{background:#2a241b;color:#e8d3ad;border:1px solid #5a4a30}
+.seg{display:grid;grid-template-columns:1fr 1fr;gap:6px;border:1px solid #3a332c;border-radius:999px;padding:4px;margin-bottom:12px}.seg.three{grid-template-columns:repeat(3,minmax(0,1fr))}.seg button{border:0;background:transparent;color:#9c9489;border-radius:999px;padding:9px 8px;font-size:12px}.seg button.on{background:#2a241b;color:#e8d3ad;border:1px solid #5a4a30}
 .list{margin-top:8px}.match,.order,.player-row,.table-card,.wallet div,.batch{background:#1b1916;border:1px solid #ffffff14;border-radius:10px}.match{padding:12px;margin-bottom:8px}.match-top{display:flex;justify-content:space-between;align-items:center}.match-top b{font-size:14px}.meta{display:flex;gap:8px;align-items:center;font-size:10px;color:#9c9489;padding:5px 0;border-bottom:1px solid #ffffff0a}.meta b{color:#d8d0c4;font-weight:500}.card-actions{display:flex;gap:6px;margin-top:9px}.card-actions>*{flex:1}.pill{font-size:9px;color:#c9aa6e;border:1px solid #5a4a30;background:#181410;padding:3px 7px;border-radius:999px;white-space:nowrap}.pill.s2{color:#e0565f;border-color:#5c2025;background:#1b1113}.pill.s3{color:#7fc79a;border-color:#2f5a3e;background:#101a14}.pill.s4{color:#918980;border-color:#343438;background:#101012}
 .empty{text-align:center;color:#6f6961;font-size:11px;padding:24px 0}.back{background:transparent;border:0;color:#9c9489;font-size:12px;padding:4px 0 10px}.battle-head{background:#1b1916;border:1px solid #ffffff14;border-radius:10px;padding:12px}.battle-head h2{font-size:17px;margin:0}.battle-head p{font-size:10px;color:#9c9489;margin:4px 0 6px}.chips{display:flex;gap:5px}.tag-gold{font-size:9px;border:1px solid #2f5a3e;color:#7fc79a;border-radius:999px;padding:3px 7px}
 .timeline{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin:8px 0}.timeline div{background:#1b1916;border:1px solid #ffffff14;border-radius:7px;padding:7px}.timeline span{display:block;font-size:9px;color:#9c9489}.timeline b{display:block;font-size:10px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -400,5 +432,5 @@ h1{font-size:32px;margin:8px 0 4px}.login p{color:var(--st-muted);font-size:12px
 .player-row{display:flex;justify-content:space-between;align-items:center;padding:10px;margin-bottom:5px}.player-row b{font-size:12px}.player-row small{display:block;color:#9c9489;font-size:9px;margin-top:3px}.player-row.clickable{cursor:pointer}.money{text-align:right}.money b{display:block;font-size:12px}.money small{font-size:9px;color:#9c9489}
 .order{padding:11px;margin-bottom:7px}.order-top{display:flex;justify-content:space-between;font-size:12px}.order-meta{font-size:9px;color:#9c9489;margin-top:5px}.search{display:flex;gap:6px;margin:8px 0}.search input{flex:1;background:#171514;border:1px solid #3a352e;color:#f5f2eb;border-radius:7px;padding:10px;font-size:12px}.search button{background:#c9aa6e;color:#1b150b;border:0;border-radius:7px;padding:0 12px;font-weight:700}.wallet{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin:8px 0}.wallet div{padding:9px}.wallet small{display:block;color:#9c9489;font-size:9px}.wallet b{display:block;font-size:16px;margin-top:3px}.batch{display:flex;align-items:center;gap:6px;padding:9px;margin-bottom:5px;font-size:11px}.batch b{margin-left:auto;color:#d5ad74}.batch small{display:block;color:#6f6961;font-size:9px}.mini{background:#b52a32;border:0;color:#fff;border-radius:4px;padding:4px 6px;font-size:9px}.ok{color:#7fc79a;font-size:11px}.muted{color:#9c9489;font-size:10px;line-height:1.5}
 .bottom{position:fixed;left:50%;bottom:0;transform:translateX(-50%);width:100%;max-width:430px;display:grid;grid-template-columns:repeat(6,1fr);padding:7px 0 13px;background:#101012;border-top:1px solid #242428;z-index:10}.bottom button{border:0;background:transparent;color:#8a857c;display:flex;flex-direction:column;align-items:center;gap:2px;font-size:9px}.bottom button i{width:20px;height:20px;border:1px solid currentColor;border-radius:6px;display:grid;place-items:center;font-size:10px;font-style:normal}.bottom button.on{color:#c9aa6e}.bottom button.on i{border-color:#c9aa6e;background:rgba(201,170,110,.14)}
-.modal-bg{position:fixed;inset:0;background:rgba(0,0,0,.75);backdrop-filter:blur(4px);display:flex;align-items:flex-end;justify-content:center;z-index:30}.modal{width:100%;max-width:430px;background:#141416;border-radius:16px 16px 0 0;padding:16px;border-top:1px solid #5a4a30;max-height:82vh;overflow:auto}.modal-head{display:flex;justify-content:space-between;align-items:center;padding-bottom:10px;border-bottom:1px solid #2b2b2f;margin-bottom:10px}.modal-head b{font-size:14px}.modal-head span{font-size:10px;color:#9c9489}.ghost{background:transparent;color:#9c9489;border:1px solid #343438;border-radius:6px;padding:5px 8px;font-size:10px}.steps{display:flex;gap:5px;margin:8px 0}.steps i{height:3px;flex:1;background:#2b2b2f;border-radius:2px}.steps i.on{background:#c9aa6e}.label{color:#9c9489;font-size:11px;margin:8px 0 5px}.modal select,.modal input{width:100%;background:#0b0b0c;border:1px solid #343438;color:#f4ede1;border-radius:6px;padding:10px;margin-bottom:6px;font-size:12px}.confirm p{font-size:12px;color:#cfc7bb;margin:5px 0}.modal-actions{display:flex;gap:8px;margin-top:12px}.modal-actions button{flex:1;border:1px solid #343438;border-radius:7px;padding:10px;background:#141416;color:#cfc7bb;font-size:12px}.modal-actions .primary{background:#c9aa6e;color:#1b150b;border:0;font-weight:800}.modal .primary{width:100%;padding:10px;border:0;border-radius:7px;background:#c9aa6e;color:#1b150b;font-weight:800}
+.modal-bg{position:fixed;inset:0;background:rgba(0,0,0,.75);backdrop-filter:blur(4px);display:flex;align-items:flex-end;justify-content:center;z-index:30}.modal{width:100%;max-width:430px;background:#141416;border-radius:16px 16px 0 0;padding:16px;border-top:1px solid #5a4a30;max-height:82vh;overflow:auto}.modal-head{display:flex;justify-content:space-between;align-items:center;padding-bottom:10px;border-bottom:1px solid #2b2b2f;margin-bottom:10px}.modal-head b{font-size:14px}.modal-head span{font-size:10px;color:#9c9489}.ghost{background:transparent;color:#9c9489;border:1px solid #343438;border-radius:6px;padding:5px 8px;font-size:10px}.steps{display:flex;gap:5px;margin:8px 0}.steps i{height:3px;flex:1;background:#2b2b2f;border-radius:2px}.steps i.on{background:#c9aa6e}.label{color:#9c9489;font-size:11px;margin:8px 0 5px}.modal select,.modal input{width:100%;background:#0b0b0c;border:1px solid #343438;color:#f4ede1;border-radius:6px;padding:10px;margin-bottom:6px;font-size:12px}.room-choice label{display:flex;align-items:center;gap:9px;padding:8px 3px;font-size:12px}.modal .room-choice input{width:18px;height:18px;margin:0;padding:0;accent-color:#c9aa6e}.confirm p{font-size:12px;color:#cfc7bb;margin:5px 0}.modal-actions{display:flex;gap:8px;margin-top:12px}.modal-actions button{flex:1;border:1px solid #343438;border-radius:7px;padding:10px;background:#141416;color:#cfc7bb;font-size:12px}.modal-actions .primary{background:#c9aa6e;color:#1b150b;border:0;font-weight:800}.modal .primary{width:100%;padding:10px;border:0;border-radius:7px;background:#c9aa6e;color:#1b150b;font-weight:800}
 </style>
