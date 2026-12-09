@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 """M8 端到端冒烟：礼包发放/核销/幂等、周月榜、段位权益、财务日结、图片上传。"""
 import base64, json, os, sys, time, uuid, urllib.error, urllib.request, http.cookiejar
+from datetime import date, timedelta
 BASE = os.environ.get("BASE_URL", "http://127.0.0.1:8080").rstrip("/")
 passed = 0
 def check(name, cond, detail=""):
@@ -84,7 +85,7 @@ def main():
     # 财务日结（使用未来空账期，避免与现场日结冲突）
     s, x = call(a, "GET", "/api/v1/finance/reconciliation", token=admin)
     check("reconciliation", s == 200 and "grossCent" in x["data"], str(x))
-    finance_date = "2031-01-" + str(10 + int(suffix[-1]))
+    finance_date = (date(2035, 1, 1) + timedelta(days=int(suffix[-4:]) % 3000)).isoformat()
     s, x = call(a, "POST", "/api/v1/finance/closes", {"date": finance_date, "remark": "M8 smoke"}, admin)
     check("finance close", s == 200 and x["data"]["status"] == 1, str(x))
     s, x = call(a, "POST", "/api/v1/finance/closes", {"date": finance_date, "remark": "dup"}, admin)

@@ -10,10 +10,12 @@ public class ItemEntity {
     public Long tenantId;
     public Long storeId;
     public String itemType;
+    public Long categoryId;
     public String name;
     public String unit;
     public String description;
     public String iconUrl;
+    public Integer sort;
     public Integer sellStatus;
     public Integer isCore;
 }

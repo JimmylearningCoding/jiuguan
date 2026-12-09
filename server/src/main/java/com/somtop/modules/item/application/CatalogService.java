@@ -7,6 +7,7 @@ import com.somtop.modules.audit.application.AuditService;
 import com.somtop.modules.item.api.dto.CatalogDtos.*;
 import com.somtop.modules.item.domain.*;
 import com.somtop.modules.item.infrastructure.*;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -20,14 +21,16 @@ public class CatalogService {
     private final SkuMapper skuMapper;
     private final ComponentMapper componentMapper;
     private final AuditService auditService;
+    private final JdbcTemplate jdbc;
 
     public CatalogService(CategoryMapper categoryMapper, ItemMapper itemMapper, SkuMapper skuMapper,
-                          ComponentMapper componentMapper, AuditService auditService) {
+                          ComponentMapper componentMapper, AuditService auditService, JdbcTemplate jdbc) {
         this.categoryMapper = categoryMapper;
         this.itemMapper = itemMapper;
         this.skuMapper = skuMapper;
         this.componentMapper = componentMapper;
         this.auditService = auditService;
+        this.jdbc = jdbc;
     }
 
     public CatalogVO list(boolean sellingOnly) {
@@ -80,13 +83,14 @@ public class CatalogService {
         validateType(req.itemType());
         ItemEntity item = new ItemEntity();
         item.tenantId = TenantContext.tenantId(); item.storeId = TenantContext.storeId();
-        item.itemType = req.itemType(); item.name = req.name(); item.unit = req.unit();
-        item.description = req.description(); item.iconUrl = req.iconUrl();
+        item.itemType = req.itemType(); item.categoryId = req.categoryId(); item.name = req.name(); item.unit = req.unit();
+        item.description = req.description(); item.iconUrl = req.iconUrl(); item.sort = req.sort() == null ? 0 : req.sort();
         item.sellStatus = req.sellStatus() == null ? 1 : req.sellStatus();
         item.isCore = req.isCore() == null ? 0 : req.isCore();
         itemMapper.insert(item);
         saveSkus(item.id, req.skus());
         saveComponents(item.id, req.components());
+        saveOptionGroups(item.id, req.optionGroups());
         auditService.record("CATALOG_ITEM_CREATE", "ITEM", item.id, 1, Map.of("name", item.name, "type", item.itemType));
         return toVO(item);
     }
@@ -96,13 +100,14 @@ public class CatalogService {
         ItemEntity item = itemMapper.findOne(id, TenantContext.tenantId(), TenantContext.storeId());
         if (item == null) throw new BusinessException(ErrorCode.NOT_FOUND, "商品不存在");
         validateType(req.itemType());
-        item.itemType = req.itemType(); item.name = req.name(); item.unit = req.unit();
-        item.description = req.description(); item.iconUrl = req.iconUrl();
+        item.itemType = req.itemType(); item.categoryId = req.categoryId(); item.name = req.name(); item.unit = req.unit();
+        item.description = req.description(); item.iconUrl = req.iconUrl(); item.sort = req.sort() == null ? 0 : req.sort();
         if (req.sellStatus() != null) item.sellStatus = req.sellStatus();
         if (req.isCore() != null) item.isCore = req.isCore();
         itemMapper.updateById(item);
         if (req.skus() != null) { skuMapper.deleteByItem(item.tenantId, item.storeId, item.id); saveSkus(item.id, req.skus()); }
         if (req.components() != null) { componentMapper.deleteByPackage(item.tenantId, item.storeId, item.id); saveComponents(item.id, req.components()); }
+        if (req.optionGroups() != null) { saveOptionGroups(item.id, req.optionGroups(), true); }
         auditService.record("CATALOG_ITEM_UPDATE", "ITEM", item.id, 1, Map.of("name", item.name));
         return toVO(item);
     }
@@ -114,6 +119,47 @@ public class CatalogService {
         item.sellStatus = 0;
         itemMapper.updateById(item);
         auditService.record("CATALOG_ITEM_DISABLE", "ITEM", id, 1, Map.of("name", item.name));
+    }
+
+    @Transactional
+    public void reorderItem(Long id, Integer sort) {
+        ItemEntity item = itemMapper.findOne(id, TenantContext.tenantId(), TenantContext.storeId());
+        if (item == null) throw new BusinessException(ErrorCode.NOT_FOUND, "商品不存在");
+        item.sort = sort == null ? 0 : sort;
+        itemMapper.updateById(item);
+        auditService.record("CATALOG_ITEM_SORT", "ITEM", id, 1, Map.of("sort", item.sort));
+    }
+
+    private void saveOptionGroups(Long itemId, List<OptionGroupInput> groups) { saveOptionGroups(itemId, groups, false); }
+
+    private void saveOptionGroups(Long itemId, List<OptionGroupInput> groups, boolean replace) {
+        if (groups == null) return;
+        if (replace) {
+            jdbc.update("DELETE FROM it_option WHERE tenant_id=? AND store_id=? AND group_id IN (SELECT id FROM it_option_group WHERE item_id=? AND tenant_id=? AND store_id=?)", TenantContext.tenantId(), TenantContext.storeId(), itemId, TenantContext.tenantId(), TenantContext.storeId());
+            jdbc.update("DELETE FROM it_option_group WHERE tenant_id=? AND store_id=? AND item_id=?", TenantContext.tenantId(), TenantContext.storeId(), itemId);
+        }
+        int sort = 0;
+        for (OptionGroupInput g : groups) {
+            if (g.name() == null || g.name().isBlank()) continue;
+            jdbc.update("INSERT INTO it_option_group(tenant_id,store_id,item_id,name,selection_type,sort) VALUES(?,?,?,?,?,?)",
+                    TenantContext.tenantId(), TenantContext.storeId(), itemId, g.name(), g.selectionType() == null ? 1 : g.selectionType(), g.sort() == null ? sort : g.sort());
+            Long gid = jdbc.queryForObject("SELECT LAST_INSERT_ID()", Long.class);
+            if (g.values() != null) for (int i = 0; i < g.values().size(); i++) {
+                String v = g.values().get(i);
+                if (v == null || v.isBlank()) continue;
+                jdbc.update("INSERT INTO it_option(tenant_id,store_id,group_id,name,sort) VALUES(?,?,?,?,?)", TenantContext.tenantId(), TenantContext.storeId(), gid, v.trim(), i * 10);
+            }
+            sort += 10;
+        }
+    }
+
+    private List<OptionGroupVO> optionGroups(Long itemId) {
+        List<Map<String, Object>> groups = jdbc.queryForList("SELECT id,name,selection_type AS selectionType,sort FROM it_option_group WHERE tenant_id=? AND store_id=? AND item_id=? AND deleted_at IS NULL ORDER BY sort,id", TenantContext.tenantId(), TenantContext.storeId(), itemId);
+        return groups.stream().map(g -> {
+            Long gid = ((Number) g.get("id")).longValue();
+            List<String> values = jdbc.queryForList("SELECT name FROM it_option WHERE tenant_id=? AND store_id=? AND group_id=? AND deleted_at IS NULL ORDER BY sort,id", String.class, TenantContext.tenantId(), TenantContext.storeId(), gid);
+            return new OptionGroupVO(gid, String.valueOf(g.get("name")), ((Number) g.get("selectionType")).intValue(), values, ((Number) g.get("sort")).intValue());
+        }).toList();
     }
 
     private void saveSkus(Long itemId, List<SkuInput> skus) {
@@ -150,6 +196,6 @@ public class CatalogService {
                 .map(s -> new SkuVO(s.id, s.skuCode, s.specsJson, s.cashPriceCent, s.unitsPrice)).toList();
         List<ComponentVO> comps = componentMapper.listByPackage(i.tenantId, i.storeId, i.id).stream()
                 .map(c -> new ComponentVO(c.id, c.compItemId, c.compType, c.quantity, c.expireDays)).toList();
-        return new ItemVO(i.id, i.itemType, i.name, i.unit, i.description, i.iconUrl, i.sellStatus, i.isCore, skus, comps);
+        return new ItemVO(i.id, i.itemType, i.categoryId, i.name, i.unit, i.description, i.iconUrl, i.sellStatus, i.isCore, i.sort, skus, comps, optionGroups(i.id));
     }
 }

@@ -52,6 +52,13 @@ public class CatalogController {
         return ApiResult.ok(catalogService.updateItem(id, request));
     }
 
+    @PatchMapping("/items/{id}/sort")
+    @PreAuthorize("@perm.has('catalog:update')")
+    public ApiResult<Void> reorderItem(@PathVariable Long id, @RequestBody java.util.Map<String, Integer> body) {
+        catalogService.reorderItem(id, body.get("sort"));
+        return ApiResult.ok(null);
+    }
+
     @DeleteMapping("/items/{id}")
     @PreAuthorize("@perm.has('catalog:update')")
     public ApiResult<Void> disableItem(@PathVariable Long id) {

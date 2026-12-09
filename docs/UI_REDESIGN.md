@@ -84,7 +84,7 @@ BASE_URL=http://127.0.0.1:8080 python3 server/scripts/redesign_smoke.py
 
 **14 项 PASS**：后台看板、设置保存、Logo 保存、公告新建/顾客首页可见/删除、工时、榜单/`tierName`、用户/角色、Rebuy 第一次成功/第二次 422。
 
-既有 M1–M9：**238 项 PASS** + 设计重构 14 + 超级管理员 10 = **262 项 PASS**。
+既有 M1–M9：**238 项 PASS** + 设计重构 14 + 超级管理员 10 + 商品配置 12 = **274 项 PASS**。
 
 ### 浏览器
 
