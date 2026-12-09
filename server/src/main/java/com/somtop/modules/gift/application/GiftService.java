@@ -149,9 +149,14 @@ public class GiftService {
                 assetService.grantItemForBiz(tenantId(), storeId(), playerId, ((Number) itemId).longValue(), qty,
                         "GIFT_REDEEM", "VOUCHER-" + voucherId, idemKey + ":" + index + ":" + contentId, "礼包核销", expireDays);
             } else if (itemId != null && ("PHYSICAL".equals(type) || "PRODUCT".equals(type))) {
+                List<Map<String, Object>> products = jdbc.queryForList("SELECT stock FROM mk_reward_product WHERE id=? AND tenant_id=? AND store_id=? AND deleted_at IS NULL", ((Number) itemId).longValue(), tenantId(), storeId());
+                if (products.isEmpty()) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "实物库存不足或奖励不存在");
+                int stockBefore = ((Number) products.get(0).get("stock")).intValue();
                 int updated = jdbc.update("UPDATE mk_reward_product SET stock=stock-?,updated_at=NOW(3) WHERE id=? AND tenant_id=? AND store_id=? AND stock>=? AND deleted_at IS NULL",
                         qty, ((Number) itemId).longValue(), tenantId(), storeId(), qty);
                 if (updated == 0) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "实物库存不足或奖励不存在");
+                jdbc.update("INSERT INTO mk_reward_product_log(tenant_id,store_id,product_id,stock_before,change_qty,stock_after,operation_type,biz_id,operator_id,remark) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                        tenantId(), storeId(), ((Number) itemId).longValue(), stockBefore, -qty, stockBefore - qty, "REDEEM", "VOUCHER-" + voucherId, TenantContext.userId(), "礼包核销出库");
             }
             insert("INSERT INTO mk_gift_redeem(tenant_id,store_id,voucher_id,content_id,quantity,operator_id,redeemed_at,idempotency_key) VALUES(?,?,?,?,?,?,NOW(3),?)",
                     tenantId(), storeId(), voucherId, contentId, qty, TenantContext.userId(), index == 0 ? idemKey : null);

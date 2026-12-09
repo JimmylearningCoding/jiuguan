@@ -1,0 +1,21 @@
+CREATE TABLE IF NOT EXISTS `mk_reward_product_log` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键',
+  `tenant_id` BIGINT UNSIGNED NOT NULL,
+  `store_id` BIGINT UNSIGNED NOT NULL,
+  `product_id` BIGINT UNSIGNED NOT NULL COMMENT '奖励实物',
+  `stock_before` INT NOT NULL DEFAULT 0,
+  `change_qty` INT NOT NULL DEFAULT 0,
+  `stock_after` INT NOT NULL DEFAULT 0,
+  `operation_type` VARCHAR(20) NOT NULL COMMENT 'PURCHASE/REDEEM/ADJUST/LOSS/CHECK',
+  `biz_id` VARCHAR(64) DEFAULT NULL,
+  `operator_id` BIGINT UNSIGNED DEFAULT NULL,
+  `remark` VARCHAR(255) DEFAULT NULL,
+  `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  `updated_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  `created_by` BIGINT UNSIGNED DEFAULT NULL,
+  `updated_by` BIGINT UNSIGNED DEFAULT NULL,
+  `deleted_at` DATETIME(3) DEFAULT NULL,
+  `version` INT UNSIGNED NOT NULL DEFAULT 1,
+  PRIMARY KEY (`id`),
+  KEY `idx_reward_stock_log` (`tenant_id`,`store_id`,`product_id`,`created_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='奖励实物库存流水';

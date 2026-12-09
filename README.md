@@ -188,7 +188,7 @@ curl http://localhost:8080/actuator/health
 # {"status":"UP"}
 ```
 
-Flyway 会自动执行 `V1`–`V21`，**不要手工建表**。
+Flyway 会自动执行 `V1`–`V22`，**不要手工建表**。
 
 ### 3. 前端
 
@@ -230,6 +230,7 @@ BASE_URL=http://127.0.0.1:8080 python3 scripts/battle_records_seats_smoke.py
 BASE_URL=http://127.0.0.1:8080 python3 scripts/gift_rank_smoke.py
 BASE_URL=http://127.0.0.1:8080 python3 scripts/wine_smoke.py
 BASE_URL=http://127.0.0.1:8080 python3 scripts/business_data_smoke.py
+BASE_URL=http://127.0.0.1:8080 python3 scripts/report_smoke.py
 ```
 
 预期：
@@ -254,7 +255,8 @@ UI 配套 14
 礼包/段位系统 14
 酒卡与酒水套餐 11
 经营数据汇总 9
-合计 346 PASS
+报表导出 11
+合计 357 PASS
 ```
 
 > smoke 会写入演示数据；不要拿它跑生产库。
@@ -354,7 +356,7 @@ docker compose --env-file .env logs -f app
 jiuguan/
 ├── server/                 # Spring Boot 后端
 │   ├── src/main/java/com/somtop/
-│   ├── src/main/resources/db/migration/  # Flyway V1–V21
+│   ├── src/main/resources/db/migration/  # Flyway V1–V22
 │   ├── scripts/            # smoke 脚本
 │   └── Dockerfile
 ├── web/                    # npm workspaces
@@ -462,6 +464,7 @@ docker rm -f somtop-mysql-local somtop-redis-local
 - [礼包管理/段位系统复刻记录](docs/GIFT_RANK_MODULES.md)
 - [酒卡与酒水套餐复刻记录](docs/WINE_PACKAGES_MODULE.md)
 - [经营数据汇总复刻记录](docs/BUSINESS_DATA_MODULE.md)
+- [报表导出复刻记录](docs/REPORT_EXPORT_MODULE.md)
 - [时间输入规范：公告/比赛/平台到期日](docs/NOTICE_MODULE.md#八时间输入改造)
 - [M9 实施报告](docs/M9_IMPLEMENTATION.md)
 - [M10 生产上线方案](docs/M10_PLAN.md)
