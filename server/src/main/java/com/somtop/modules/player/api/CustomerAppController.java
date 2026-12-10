@@ -30,6 +30,11 @@ public class CustomerAppController {
 
     public record ProfileRequest(String nickname, String avatarUrl) {}
 
+    @GetMapping("/public/battle-rooms")
+    public ApiResult<Map<String, Object>> publicBattleRooms(@RequestParam(required = false) Long storeId) {
+        return ApiResult.ok(service.publicBattleRooms(storeId));
+    }
+
     @GetMapping("/public/home")
     public ApiResult<Map<String, Object>> publicHome(@RequestParam(required = false) Long storeId) {
         return ApiResult.ok(service.publicHome(storeId));

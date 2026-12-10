@@ -62,6 +62,69 @@ public class CustomerAppService {
                 "topRanking", List.of(), "public", true);
     }
 
+    /** Public room/table overview for the customer battles page; no SID/phone/private data. */
+    public Map<String, Object> publicBattleRooms(Long storeId) {
+        List<Map<String, Object>> stores = jdbc.queryForList(
+                "SELECT id,tenant_id AS tenantId,name FROM tn_store WHERE deleted_at IS NULL AND status<>0" +
+                        (storeId == null ? " ORDER BY id LIMIT 1" : " AND id=? LIMIT 1"),
+                storeId == null ? new Object[]{} : new Object[]{storeId});
+        if (stores.isEmpty()) throw new BusinessException(ErrorCode.NOT_FOUND, "门店不存在或未营业");
+        Map<String, Object> store = stores.get(0);
+        Long tenantId = ((Number) store.get("tenantId")).longValue();
+        Long id = ((Number) store.get("id")).longValue();
+        List<Map<String, Object>> rooms = jdbc.queryForList(
+                "SELECT id,name,seat_count AS seatCount FROM bt_room WHERE tenant_id=? AND store_id=? " +
+                        "AND status=1 AND deleted_at IS NULL ORDER BY table_no,id", tenantId, id);
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (Map<String, Object> room : rooms) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            Long roomId = ((Number) room.get("id")).longValue();
+            int seatCount = ((Number) room.get("seatCount")).intValue();
+            item.put("roomId", roomId);
+            item.put("roomName", room.get("name"));
+            item.put("seatCount", seatCount);
+            List<Map<String, Object>> battleRows = jdbc.queryForList(
+                    "SELECT b.id AS battleId,b.name AS battleName,b.status AS battleStatus,t.id AS tableId,t.table_name AS tableName " +
+                            "FROM bt_battle_table t JOIN bt_battle b ON b.id=t.battle_id AND b.tenant_id=t.tenant_id AND b.store_id=t.store_id " +
+                            "WHERE t.room_id=? AND t.tenant_id=? AND t.store_id=? AND t.deleted_at IS NULL AND b.deleted_at IS NULL " +
+                            "AND b.status IN (0,1,2) ORDER BY b.id DESC LIMIT 1", roomId, tenantId, id);
+            List<Map<String, Object>> seats = new ArrayList<>();
+            if (battleRows.isEmpty()) {
+                item.put("status", "IDLE");
+                item.put("battleId", null); item.put("battleName", null); item.put("battleStatus", null); item.put("tableId", null);
+                item.put("playerCount", 0); item.put("emptySeats", seatCount);
+            } else {
+                Map<String, Object> b = battleRows.get(0);
+                Long battleId = ((Number) b.get("battleId")).longValue();
+                Long tableId = ((Number) b.get("tableId")).longValue();
+                List<Map<String, Object>> seated = jdbc.queryForList(
+                        "SELECT bp.seat_no AS seatNo,p.name,p.avatar_url AS avatarUrl FROM bt_battle_player bp " +
+                                "JOIN as_player p ON p.id=bp.player_id AND p.tenant_id=bp.tenant_id AND p.store_id=bp.store_id " +
+                                "WHERE bp.table_id=? AND bp.tenant_id=? AND bp.store_id=? AND bp.seat_no IS NOT NULL AND bp.deleted_at IS NULL",
+                        tableId, tenantId, id);
+                Map<Integer, Map<String, Object>> bySeat = new HashMap<>();
+                for (Map<String, Object> p : seated) bySeat.put(((Number) p.get("seatNo")).intValue(), p);
+                for (int n = 1; n <= seatCount; n++) {
+                    Map<String, Object> p = bySeat.get(n);
+                    Map<String, Object> seat = new LinkedHashMap<>();
+                    seat.put("seatNo", n);
+                    seat.put("status", p == null ? "EMPTY" : "OCCUPIED");
+                    seat.put("playerName", p == null ? null : p.get("name"));
+                    seat.put("avatarUrl", p == null ? null : p.get("avatarUrl"));
+                    seats.add(seat);
+                }
+                item.put("status", "ACTIVE");
+                item.put("battleId", battleId); item.put("battleName", b.get("battleName"));
+                item.put("battleStatus", b.get("battleStatus")); item.put("tableId", tableId);
+                item.put("tableName", b.get("tableName")); item.put("playerCount", seated.size());
+                item.put("emptySeats", Math.max(0, seatCount - seated.size()));
+            }
+            item.put("seats", seats);
+            result.add(item);
+        }
+        return Map.of("store", Map.of("id", id, "name", store.get("name")), "rooms", result);
+    }
+
     public Map<String, Object> home() {
         Long tenantId = TenantContext.tenantId(), storeId = TenantContext.storeId(), customerId = TenantContext.userId();
         Map<String, Object> store = map(jdbc.queryForMap("SELECT id,name,address,logo_url AS logoUrl,banner_url AS bannerUrl FROM tn_store WHERE id=? AND tenant_id=? AND deleted_at IS NULL", storeId, tenantId));

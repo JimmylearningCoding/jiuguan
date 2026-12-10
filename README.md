@@ -242,6 +242,7 @@ BASE_URL=http://127.0.0.1:8080 python3 scripts/worklog_smoke.py
 BASE_URL=http://127.0.0.1:8080 python3 scripts/user_role_smoke.py
 BASE_URL=http://127.0.0.1:8080 python3 scripts/player_binding_smoke.py
 BASE_URL=http://127.0.0.1:8080 python3 scripts/customer_registration_smoke.py
+BASE_URL=http://127.0.0.1:8080 python3 scripts/customer_battle_rooms_smoke.py
 ```
 
 H5 合并后 smoke 契约已按新规则改造（含顾客即玩家/注册；工时套件无可编辑比赛时做只读回退）；测试服务使用：
@@ -260,8 +261,8 @@ UI 重构 16 / 超级管理员 10 / 商品配置 12
 比赛记录/座位管理 10 / 礼包/段位 14
 酒卡与酒水套餐 11 / 经营数据汇总 9
 报表导出 11 / 工时明细 6+ / 用户/角色 20
-顾客即玩家 10 / 顾客注册 10
-合计 412 PASS
+顾客即玩家 10 / 顾客注册 10 / 顾客桌况 8
+合计 420 PASS
 ```
 
 H5 分支后端单元测试另有：
@@ -270,7 +271,7 @@ H5 分支后端单元测试另有：
 49 PASS
 ```
 
-V29 顾客即玩家、注册/头像裁剪/默认头像、用户协议独立页、后台玩家头像、公开顾客首页、扫码隐私和 H5 自动续期已验证构建。
+V29 顾客即玩家、注册/头像裁剪/默认头像、用户协议独立页、后台玩家头像、公开顾客首页、顾客桌况页、扫码隐私和 H5 自动续期已验证构建。
 
 > smoke 会写入演示数据；不要拿它跑生产库。
 
