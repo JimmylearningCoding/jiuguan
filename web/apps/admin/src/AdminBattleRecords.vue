@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { http, type ApiResult } from '@somtop/api-client'
 import DateTimePicker from '@somtop/ui/src/DateTimePicker.vue'
 
+const props = defineProps<{ initialStatus?: number }>()
 const rows = ref<any[]>([])
 const templates = ref<any[]>([])
 const rooms = ref<any[]>([])
@@ -10,10 +11,11 @@ const items = ref<any[]>([])
 const total = ref(0)
 const page = ref(1)
 const pageSize = 20
-const filters = ref<any>({ status:'', battleId:'', templateId:'', playerSid:'', createdFrom:'', createdTo:'' })
+const filters = ref<any>({ status:props.initialStatus ?? '', battleId:'', templateId:'', playerSid:'', createdFrom:'', createdTo:'' })
 const loading = ref(false); const err = ref(''); const msg = ref('')
 const detailOpen = ref(false); const detail = ref<any>(null); const detailLoading = ref(false)
-const createOpen = ref(false); const createForm = ref<any>({templateId:0,roomId:0,name:'',openTime:'',startTime:''})
+const createOpen = ref(false); const createForm = ref<any>({templateId:0,roomId:0,name:'',openTime:'',startTime:'',rebuyLimit:0})
+const createErr = ref('')
 const workOpen = ref(false); const workBattleId = ref<number|null>(null); const workLogs = ref<any[]>([]); const workEdit = ref<any>(null)
 
 const statusOptions = [
@@ -68,19 +70,29 @@ async function saveWork(){
   try { const x=await http.put<ApiResult<any>>(`/v1/battles/${workBattleId.value}/work-logs/${workEdit.value.id}`,{minutes:Number(workEdit.value.minutes),status:Number(workEdit.value.status)}); if(x.code!==0) throw new Error(x.message); msg.value='工时已更新'; workOpen.value=false } catch(e){ err.value=e instanceof Error?e.message:'工时保存失败' }
 }
 function localInput(d:Date){ const p=(n:number)=>String(n).padStart(2,'0'); return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}` }
+function selectedTemplateLimit(){
+  const template=templates.value.find(t=>Number(t.id)===Number(createForm.value.templateId))
+  return Number(template?.config?.liveEventRules?.rebuyLimit ?? template?.config?.rebuyLimit ?? 0)
+}
+function onTemplateChange(){ createForm.value.rebuyLimit=selectedTemplateLimit() }
 function openCreate(){
+  createErr.value=''
   const now=new Date(); const open=new Date(now); open.setHours(19,0,0,0); if(open.getTime()<=Date.now()) open.setDate(open.getDate()+1)
   const start=new Date(open); start.setHours(open.getHours()+1)
-  createForm.value={ templateId:templates.value.find(t=>Number(t.status)===1)?.id||0, roomId:rooms.value.find(r=>r.status!==0)?.id||0, name:'', openTime:localInput(open), startTime:localInput(start) }
+  createForm.value={ templateId:templates.value.find(t=>Number(t.status)===1)?.id||0, roomId:rooms.value.find(r=>r.status!==0)?.id||0, name:'', openTime:localInput(open), startTime:localInput(start), rebuyLimit:0 }
+  onTemplateChange()
   createOpen.value=true
 }
 async function saveCreate(){
-  if(!createForm.value.name.trim()){ err.value='请输入比赛名称'; return }
+  createErr.value=''
+  if(!createForm.value.name.trim()){ createErr.value='请输入比赛名称'; return }
+  if(createForm.value.rebuyLimit==='' || !Number.isInteger(Number(createForm.value.rebuyLimit)) || Number(createForm.value.rebuyLimit)<0){ createErr.value='Rebuy 上限须为非负整数'; return }
   const toApi=(v:string)=>v? v.replace('T',' ')+(v.length===16?':00':''):v
-  try { const r=await http.post<ApiResult<any>>('/v1/battles',{ templateId:Number(createForm.value.templateId), roomIds:[Number(createForm.value.roomId)], name:createForm.value.name.trim(), openTime:toApi(createForm.value.openTime), startTime:toApi(createForm.value.startTime) }); if(r.code!==0) throw new Error(r.message); createOpen.value=false; msg.value='比赛已创建'; await load() } catch(e){ err.value=e instanceof Error?e.message:'创建失败' }
+  try { const r=await http.post<ApiResult<any>>('/v1/battles',{ templateId:Number(createForm.value.templateId), roomIds:[Number(createForm.value.roomId)], name:createForm.value.name.trim(), openTime:toApi(createForm.value.openTime), startTime:toApi(createForm.value.startTime), rebuyLimit:Number(createForm.value.rebuyLimit) }); if(r.code!==0) throw new Error(r.message); createOpen.value=false; msg.value='比赛已创建'; await load() } catch(e){ createErr.value=e instanceof Error?e.message:'创建失败' }
 }
 function closeDetail(){ detailOpen.value=false; detail.value=null }
 onMounted(async()=>{
+  if (props.initialStatus !== undefined) filters.value.status = props.initialStatus
   await load()
   try { const [t,c,r]=await Promise.all([http.get<ApiResult<any[]>>('/v1/battle-templates'),http.get<ApiResult<any>>('/v1/catalog'),http.get<ApiResult<any[]>>('/v1/rooms')]); if(t.code===0) templates.value=t.data||[]; if(c.code===0) items.value=c.data.items||[]; if(r.code===0) rooms.value=r.data||[] } catch { /* optional filters */ }
 })
@@ -98,14 +110,14 @@ onMounted(async()=>{
       <div class="st-pagination"><span>Total {{ total }}</span><span>{{ pageSize }}/page</span><button class="st-btn ghost sm" :disabled="page<=1" @click="prev">上一页</button><span>{{ page }} / {{ Math.max(1,Math.ceil(total/pageSize)) }}</span><button class="st-btn ghost sm" :disabled="page*pageSize>=total" @click="next">下一页</button></div>
     </div>
 
-    <div v-if="createOpen" class="st-modal-bg" @click.self="createOpen=false"><div class="st-modal"><div class="st-panel-head"><h2>新增比赛</h2><button class="st-btn ghost sm" @click="createOpen=false">关闭</button></div><div class="form-row"><label>比赛名称</label><input v-model="createForm.name" class="st-input" placeholder="例如：听雨赛"/></div><div class="form-grid"><div class="form-row"><label>比赛模板</label><select v-model.number="createForm.templateId" class="st-select"><option v-for="t in templates.filter(x=>Number(x.status)===1)" :key="t.id" :value="t.id">{{ t.name }}</option></select></div><div class="form-row"><label>牌桌</label><select v-model.number="createForm.roomId" class="st-select"><option v-for="r in rooms.filter(x=>x.status!==0)" :key="r.id" :value="r.id">{{ r.name }} · {{ r.seatCount || 9 }}座</option></select></div></div><div class="form-grid"><div class="form-row"><label>开放报名</label><DateTimePicker v-model="createForm.openTime" mode="datetime" placeholder="选择开放时间"/></div><div class="form-row"><label>预计开局</label><DateTimePicker v-model="createForm.startTime" mode="datetime" placeholder="选择开局时间"/></div></div><button class="st-btn primary" style="width:100%" @click="saveCreate">创建比赛</button></div></div>
+    <div v-if="createOpen" class="st-modal-bg" @click.self="createOpen=false"><div class="st-modal"><div class="st-panel-head"><h2>新增比赛</h2><button class="st-btn ghost sm" @click="createOpen=false">关闭</button></div><div class="form-row"><label>比赛名称</label><input v-model="createForm.name" class="st-input" placeholder="例如：听雨赛"/></div><div class="form-grid"><div class="form-row"><label>比赛模板</label><select v-model.number="createForm.templateId" class="st-select" @change="onTemplateChange"><option v-for="t in templates.filter(x=>Number(x.status)===1)" :key="t.id" :value="t.id">{{ t.name }}</option></select></div><div class="form-row"><label>牌桌</label><select v-model.number="createForm.roomId" class="st-select"><option v-for="r in rooms.filter(x=>x.status!==0)" :key="r.id" :value="r.id">{{ r.name }} · {{ r.seatCount || 9 }}座</option></select></div></div><div class="form-grid"><div class="form-row"><label>开放报名</label><DateTimePicker v-model="createForm.openTime" mode="datetime" placeholder="选择开放时间"/></div><div class="form-row"><label>预计开局</label><DateTimePicker v-model="createForm.startTime" mode="datetime" placeholder="选择开局时间"/></div></div><div class="form-row"><label for="battle-rebuy-limit">每位玩家 Rebuy 上限</label><input id="battle-rebuy-limit" v-model.number="createForm.rebuyLimit" type="number" min="0" step="1" class="st-input"/><p class="st-tiny">仅适用于本场比赛，0 表示不限次数；默认取自所选模板。</p></div><p v-if="createErr" class="st-notice red" role="alert">{{ createErr }}</p><button class="st-btn primary" style="width:100%" @click="saveCreate">创建比赛</button></div></div>
 
     <div v-if="detailOpen" class="detail-bg"><div class="detail">
       <div class="detail-head"><div><button class="st-btn ghost sm" @click="closeDetail">← 返回</button><h2>{{ detail?.battle?.name || '比赛详情' }}</h2><span class="st-tiny" v-if="detail">#{{ detail.battle.id }} · {{ detail.battle.templateName }} · {{ statusText(detail.battle.status) }}</span></div><button class="st-btn ghost sm" @click="detail && openDetail(detail.battle)">刷新</button></div>
       <div v-if="detailLoading" class="st-empty">加载中…</div>
       <template v-else-if="detail">
         <div class="meta-grid"><div><span>比赛类型</span><b>{{ typeText(detail.battle.battleType) }}</b></div><div><span>状态</span><b>{{ statusText(detail.battle.status) }}</b></div><div><span>牌桌</span><b>{{ detail.battle.tableNames || detail.battle.roomName || '—' }}</b></div><div><span>经手人</span><b>{{ detail.battle.createdByName || '—' }}</b></div><div><span>玩家</span><b>{{ detail.players?.length || 0 }}</b></div><div><span>创建时间</span><b>{{ fmt(detail.battle.createdAt) }}</b></div><div><span>报名时间</span><b>{{ fmt(detail.battle.openTime) }}</b></div><div><span>预计开局</span><b>{{ fmt(detail.battle.expectedStartAt) }}</b></div><div><span>实际开局</span><b>{{ fmt(detail.battle.startTime) }}</b></div><div><span>结算时间</span><b>{{ fmt(detail.battle.settledAt) }}</b></div><div><span>实际结束</span><b>{{ fmt(detail.battle.endTime) }}</b></div><div><span>备注</span><b>{{ detail.battle.remark || '—' }}</b></div></div>
-        <div class="st-panel inner"><div class="st-panel-head"><h3>模板规则</h3><span class="st-tiny">创建比赛时保存的只读快照</span></div><div class="meta-grid"><div><span>模板名称</span><b>{{ detail.battle.templateName }}</b></div><div><span>模板版本</span><b>v{{ detail.battle.templateVersion || '—' }}</b></div><div><span>比赛模式</span><b>{{ detail.config?.tableMode || detail.battle.tableMode || 'single' }}</b></div><div><span>结算模式</span><b>{{ detail.config?.settlementMode || 'auto' }}</b></div><div><span>入场门票</span><b>{{ itemName(entry.displayItemId) }} × {{ entry.displayCount || 1 }}</b></div><div><span>初始筹码</span><b>{{ chip.initial || detail.config?.startingChips || '—' }}</b></div><div><span>Rebuy 档位</span><b>{{ (detail.config?.rebuyOptions||[]).length || 0 }} 档</b></div><div><span>奖励名次</span><b>{{ detail.config?.rewardRanks || rewards.length || 0 }}</b></div></div></div>
+        <div class="st-panel inner"><div class="st-panel-head"><h3>模板规则</h3><span class="st-tiny">创建比赛时保存的只读快照</span></div><div class="meta-grid"><div><span>模板名称</span><b>{{ detail.battle.templateName }}</b></div><div><span>模板版本</span><b>v{{ detail.battle.templateVersion || '—' }}</b></div><div><span>比赛模式</span><b>{{ detail.config?.tableMode || detail.battle.tableMode || 'single' }}</b></div><div><span>结算模式</span><b>{{ detail.config?.settlementMode || 'auto' }}</b></div><div><span>入场门票</span><b>{{ itemName(entry.displayItemId) }} × {{ entry.displayCount || 1 }}</b></div><div><span>初始筹码</span><b>{{ chip.initial || detail.config?.startingChips || '—' }}</b></div><div><span>Rebuy 档位</span><b>{{ (detail.config?.rebuyOptions||[]).length || 0 }} 档</b></div><div><span>每人 Rebuy 上限</span><b>{{ detail.config?.liveEventRules?.rebuyLimit ?? detail.config?.rebuyLimit ?? 0 }}（0 不限）</b></div><div><span>奖励名次</span><b>{{ detail.config?.rewardRanks || rewards.length || 0 }}</b></div></div></div>
         <div class="st-panel inner" v-if="blind.length"><div class="st-panel-head"><h3>盲注级别</h3></div><table class="st-table"><thead><tr><th>级别</th><th>SB</th><th>BB</th><th>Ante</th><th>时长（分钟）</th></tr></thead><tbody><tr v-for="(b,i) in blind" :key="i"><td>{{ i+1 }}</td><td>{{ b.sb }}</td><td>{{ b.bb }}</td><td>{{ b.ante }}</td><td>{{ b.dur }}</td></tr></tbody></table></div>
         <div class="st-panel inner"><div class="st-panel-head"><h3>名次奖励配置</h3></div><table class="st-table" v-if="rewards.length"><thead><tr><th>名次</th><th>积分</th><th>奖励内容</th></tr></thead><tbody><tr v-for="r in rewards" :key="r.rank"><td>第 {{ r.rank }} 名</td><td>{{ r.score ?? '—' }}</td><td><span v-for="(it,i) in (r.items||[])" :key="i">{{ itemName(it.itemId) }} × {{ it.count }}<br/></span><span v-if="!r.items?.length">{{ r.itemId?itemName(r.itemId)+' × '+(r.qty||1):'—' }}</span></td></tr></tbody></table><div v-else class="st-tiny">未配置固定名次奖励</div></div>
         <div class="st-panel inner"><div class="st-panel-head"><h3>牌桌座位</h3></div><div class="seat-map"><div v-for="s in seatRows" :key="s.table.id+'-'+s.seatNo" class="seat-cell" :class="{occupied:s.player}"><div class="st-tiny">{{ s.table.tableName }} · {{ s.seatNo }}号位</div><b>{{ s.player ? s.player.name : '空闲' }}</b><span v-if="s.player" class="st-tiny">{{ s.player.sid }} · {{ s.player.rebuyCount }} Rebuy</span></div></div></div>

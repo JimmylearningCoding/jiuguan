@@ -17,7 +17,6 @@ import com.somtop.modules.identity.infrastructure.MembershipMapper;
 import com.somtop.modules.player.domain.PlayerEntity;
 import com.somtop.modules.player.infrastructure.PlayerMapper;
 import com.somtop.modules.rank.application.RankRewardService;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -41,13 +40,12 @@ public class BattleService {
     private final ObjectMapper objectMapper;
     private final AuditService auditService;
     private final RankRewardService rankRewardService;
-    private final JdbcTemplate jdbc;
 
     public BattleService(BattleMapper battleMapper, BattleTableMapper tableMapper, BattlePlayerMapper playerMapper,
                          BattleActionMapper actionMapper, WorkLogMapper workLogMapper, TemplateMapper templateMapper,
                          RoomMapper roomMapper, PlayerMapper appPlayerMapper, AssetService assetService,
                          MembershipMapper membershipMapper, ObjectMapper objectMapper, AuditService auditService,
-                         RankRewardService rankRewardService, JdbcTemplate jdbc) {
+                         RankRewardService rankRewardService) {
         this.battleMapper = battleMapper;
         this.tableMapper = tableMapper;
         this.playerMapper = playerMapper;
@@ -61,7 +59,6 @@ public class BattleService {
         this.objectMapper = objectMapper;
         this.auditService = auditService;
         this.rankRewardService = rankRewardService;
-        this.jdbc = jdbc;
     }
 
     public Map<String, Object> page(Integer status, Long battleId, Long templateId, String playerSid,
@@ -117,6 +114,16 @@ public class BattleService {
         }
         ObjectNode snapshot = objectMapper.createObjectNode();
         snapshot.set("config", parse(template.configJson));
+        if (req.rebuyLimit() != null) {
+            if (req.rebuyLimit() < 0) throw new BusinessException(ErrorCode.BAD_REQUEST, "Rebuy 上限不能小于 0");
+            if (!(snapshot.path("config") instanceof ObjectNode config)) {
+                throw new BusinessException(ErrorCode.BUSINESS_ERROR, "比赛模板配置不可用");
+            }
+            config.put("rebuyLimit", req.rebuyLimit());
+            if (config.path("liveEventRules").isObject()) {
+                ((ObjectNode) config.path("liveEventRules")).put("rebuyLimit", req.rebuyLimit());
+            }
+        }
         ArrayNode roomIds = snapshot.putArray("roomIds");
         rooms.forEach(r -> roomIds.add(r.id));
         snapshot.put("templateName", template.name);
@@ -247,8 +254,6 @@ public class BattleService {
         if (bp.status == 3 || bp.status == 4) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "玩家已退赛/移除");
         BattleConfig config = config(battle);
         int limit = config.rebuyLimitOrDefault();
-        int storeLimit = storeRebuyLimit();
-        if (storeLimit > 0 && (limit <= 0 || storeLimit < limit)) limit = storeLimit;
         if (limit > 0 && bp.rebuyCount >= limit) {
             throw new BusinessException(ErrorCode.BUSINESS_ERROR, "Rebuy 次数已达上限");
         }
@@ -293,14 +298,6 @@ public class BattleService {
         action(id, bp.playerId, "WITHDRAW", Map.of(), null);
         auditService.record("BATTLE_WITHDRAW", "BATTLE", id, 1, Map.of("playerId", bp.playerId));
         return detail(id);
-    }
-
-    private int storeRebuyLimit() {
-        try {
-            String json = jdbc.queryForObject("SELECT settings_json FROM tn_store WHERE id=? AND tenant_id=? AND deleted_at IS NULL", String.class, TenantContext.storeId(), TenantContext.tenantId());
-            JsonNode node = objectMapper.readTree(json);
-            return node.path("rebuyLimit").asInt(0);
-        } catch (Exception e) { return 0; }
     }
 
     @Transactional
