@@ -36,6 +36,12 @@ public class PlayerController {
         return ApiResult.ok(playerService.create(request.name(), request.phone(), request.avatarUrl()));
     }
 
+    @GetMapping("/pending-customers")
+    @PreAuthorize("@perm.has('player:view')")
+    public ApiResult<List<Map<String, Object>>> pendingCustomers(@RequestParam(required = false) String keyword) {
+        return ApiResult.ok(playerService.pendingCustomers(keyword));
+    }
+
     @PostMapping("/open-card")
     @PreAuthorize("@perm.has('player:create')")
     public ApiResult<PlayerVO> openCard(@Valid @RequestBody OpenCardRequest request) {

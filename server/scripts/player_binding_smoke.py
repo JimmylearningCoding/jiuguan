@@ -33,7 +33,9 @@ def main():
  # open card before the customer finishes registration
  phone='139'+suffix
  reg=start_customer(a,phone)
+ s,x=call(a,'GET','/api/v1/players/pending-customers?keyword='+phone,t=at); check('pending customer visible in admin list',s==200 and any(r['phone']==phone for r in x.get('data',[])),str(x)[:250])
  s,x=call(a,'POST','/api/v1/players/open-card',{'phone':phone,'name':'开卡冒烟'},at); check('open card before registration',s==200 and x['data']['customerId']>0,str(x)[:250]); sid=x['data']['sid']
+ s,x=call(a,'GET','/api/v1/players/pending-customers?keyword='+phone,t=at); check('pending customer leaves list after open',s==200 and not any(r['phone']==phone for r in x.get('data',[])),str(x)[:250])
  ct=register(a,reg,'开卡冒烟')
  s,x=call(a,'GET','/api/v1/customer/profile',t=ct); check('registered customer sees opened asset',s==200 and x['data']['player']['sid']==sid,str(x)[:250])
  s,x=call(a,'POST','/api/v1/players/open-card',{'phone':phone,'name':'重复'},at); check('open card idempotent',s==200 and x['data']['sid']==sid,str(x)[:200])

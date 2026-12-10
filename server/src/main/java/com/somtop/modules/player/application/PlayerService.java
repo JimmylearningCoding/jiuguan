@@ -38,6 +38,18 @@ public class PlayerService {
         this.jdbc = jdbc;
     }
 
+    public List<Map<String, Object>> pendingCustomers(String keyword) {
+        Long tenantId = TenantContext.tenantId(), storeId = TenantContext.storeId();
+        String kw = keyword == null || keyword.isBlank() ? null : keyword.trim();
+        return jdbc.queryForList("SELECT c.id,c.phone,c.nickname,c.avatar_url AS avatarUrl," +
+                "c.registration_completed AS registrationCompleted,c.created_at AS createdAt " +
+                "FROM id_customer c WHERE c.tenant_id=? AND c.deleted_at IS NULL " +
+                "AND NOT EXISTS (SELECT 1 FROM as_player p WHERE p.tenant_id=c.tenant_id AND p.store_id=? " +
+                "AND p.customer_id=c.id AND p.deleted_at IS NULL) " +
+                "AND (? IS NULL OR c.phone LIKE CONCAT('%',?,'%') OR c.nickname LIKE CONCAT('%',?,'%')) " +
+                "ORDER BY c.id DESC LIMIT 100", tenantId, storeId, kw, kw, kw);
+    }
+
     public PageResponse page(String keyword, int page, int pageSize) {
         int p = Math.max(1, page);
         int size = Math.min(100, Math.max(1, pageSize));
