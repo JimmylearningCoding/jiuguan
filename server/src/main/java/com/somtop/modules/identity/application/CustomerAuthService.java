@@ -212,6 +212,7 @@ public class CustomerAuthService {
         }
         playerService.autoBindUnlinked(principal.tenantId(), principal.storeId(), customer);
         return Map.of("id", customer.id, "phone", customer.phone, "nickname", customer.nickname,
+                "avatarUrl", customer.avatarUrl == null ? "" : customer.avatarUrl,
                 "audience", "customer", "tenantId", customer.tenantId, "storeId", principal.storeId());
     }
 

@@ -29,6 +29,19 @@ const regAgreed = ref(false)
 const regUploading = ref(false)
 const regSubmitting = ref(false)
 const regError = ref('')
+const agreementOpen = ref(false)
+const cropOpen = ref(false)
+const cropSrc = ref('')
+const cropImage = ref<HTMLImageElement | null>(null)
+const cropZoom = ref(1)
+const cropOffsetX = ref(0)
+const cropOffsetY = ref(0)
+const cropDragging = ref(false)
+const cropStart = { x: 0, y: 0, ox: 0, oy: 0 }
+const cropNaturalW = ref(0)
+const cropNaturalH = ref(0)
+const cropBaseScale = ref(1)
+const cropUploading = ref(false)
 const manualSeatOpen = ref(false)
 const manualRoom = ref(''); const manualSeatNo = ref(''); const manualSeatError = ref('')
 const profileOpen = ref(false); const profileName = ref(''); const profileError = ref('')
@@ -225,19 +238,80 @@ async function doLogin() {
   } catch (e) { fail(e) }
 }
 
-async function onRegistrationAvatar(e: Event) {
+function onRegistrationAvatar(e: Event) {
   const input = e.target as HTMLInputElement
   const file = input.files?.[0]
   input.value = ''
   if (!file) return
   if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) { regError.value = '仅支持 JPG / PNG / WebP 图片'; return }
   if (file.size > 5 * 1024 * 1024) { regError.value = '头像不能超过 5MB'; return }
-  regError.value = ''; regUploading.value = true
+  regError.value = ''
+  if (cropSrc.value) URL.revokeObjectURL(cropSrc.value)
+  cropSrc.value = URL.createObjectURL(file)
+  cropZoom.value = 1; cropOffsetX.value = 0; cropOffsetY.value = 0
+  cropOpen.value = true
+}
+
+function onCropImageLoad() {
+  const img = cropImage.value
+  if (!img) return
+  cropNaturalW.value = img.naturalWidth; cropNaturalH.value = img.naturalHeight
+  cropBaseScale.value = 280 / Math.min(cropNaturalW.value, cropNaturalH.value)
+  clampCrop()
+}
+
+function cropLimit(axis: 'x' | 'y') {
+  const natural = axis === 'x' ? cropNaturalW.value : cropNaturalH.value
+  const scaled = natural * cropBaseScale.value * cropZoom.value
+  return Math.max(0, (scaled - 280) / 2)
+}
+function clampCrop() {
+  const mx = cropLimit('x'), my = cropLimit('y')
+  cropOffsetX.value = Math.max(-mx, Math.min(mx, cropOffsetX.value))
+  cropOffsetY.value = Math.max(-my, Math.min(my, cropOffsetY.value))
+}
+function onCropZoom() {
+  clampCrop()
+}
+function startCropDrag(e: PointerEvent) {
+  cropDragging.value = true
+  cropStart.x = e.clientX; cropStart.y = e.clientY
+  cropStart.ox = cropOffsetX.value; cropStart.oy = cropOffsetY.value
+  ;(e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId)
+}
+function moveCropDrag(e: PointerEvent) {
+  if (!cropDragging.value) return
+  const maxX = cropLimit('x'), maxY = cropLimit('y')
+  cropOffsetX.value = Math.max(-maxX, Math.min(maxX, cropStart.ox + e.clientX - cropStart.x))
+  cropOffsetY.value = Math.max(-maxY, Math.min(maxY, cropStart.oy + e.clientY - cropStart.y))
+}
+function endCropDrag() { cropDragging.value = false }
+function closeCrop() {
+  cropOpen.value = false; cropDragging.value = false
+  if (cropSrc.value) URL.revokeObjectURL(cropSrc.value)
+  cropSrc.value = ''
+}
+async function confirmCrop() {
+  const img = cropImage.value
+  if (!img || cropUploading.value) return
+  const side = 280 / (cropBaseScale.value * cropZoom.value)
+  const sx = cropNaturalW.value / 2 - side / 2 - cropOffsetX.value / (cropBaseScale.value * cropZoom.value)
+  const sy = cropNaturalH.value / 2 - side / 2 - cropOffsetY.value / (cropBaseScale.value * cropZoom.value)
+  const canvas = document.createElement('canvas'); canvas.width = 512; canvas.height = 512
+  const ctx = canvas.getContext('2d'); if (!ctx) return
+  ctx.fillStyle = '#0b0b0b'; ctx.fillRect(0, 0, 512, 512)
+  ctx.drawImage(img, sx, sy, side, side, 0, 0, 512, 512)
+  cropUploading.value = true; regError.value = ''
   try {
+    const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.9))
+    if (!blob) throw new Error('头像处理失败')
+    const file = new File([blob], 'avatar.jpg', { type: 'image/jpeg' })
     const uploaded: any = await customerAvatarUpload(file, registrationToken.value)
     regAvatarUrl.value = uploaded.url
+    if (regAvatarPreview.value.startsWith('blob:')) URL.revokeObjectURL(regAvatarPreview.value)
     regAvatarPreview.value = URL.createObjectURL(file)
-  } catch (e) { regError.value = (e as any)?.message || '头像上传失败' } finally { regUploading.value = false }
+    closeCrop()
+  } catch (e) { regError.value = (e as any)?.message || '头像上传失败' } finally { cropUploading.value = false }
 }
 
 function backToLogin() {
@@ -618,11 +692,50 @@ onBeforeUnmount(() => {
       <p class="register-desc">首次登录需要设置昵称和头像，完成后即可使用会员身份、排行榜和比赛座位。</p>
       <div class="register-avatar-row"><div class="register-avatar"><img v-if="regAvatarPreview" :src="regAvatarPreview" alt="头像预览" /><span v-else>+</span></div><div><label class="register-upload"><input type="file" accept="image/jpeg,image/png,image/webp" :disabled="regUploading || regSubmitting" @change="onRegistrationAvatar" />{{ regUploading ? '上传中…' : '上传头像' }}</label><p class="muted">JPG / PNG / WebP，最大 5MB</p></div></div>
       <label class="c-field"><span>昵称</span><input v-model="regNickname" maxlength="20" placeholder="起个名字吧" :disabled="regSubmitting" /></label>
-      <label class="register-agree"><input v-model="regAgreed" type="checkbox" :disabled="regSubmitting" /> 阅读并同意《用户协议》与隐私提示</label>
+      <label class="register-agree"><input v-model="regAgreed" type="checkbox" :disabled="regSubmitting" /> 阅读并同意<button class="agreement-link" type="button" :disabled="regSubmitting" @click.prevent="agreementOpen=true">《用户协议》</button>与隐私提示</label>
       <p v-if="regError" class="error">{{ regError }}</p>
       <button class="c-primary" :disabled="regSubmitting || regUploading" @click="submitRegistration">{{ regSubmitting ? '注册中…' : '完成注册' }}</button>
       <button class="register-back" type="button" :disabled="regSubmitting" @click="backToLogin">返回登录</button>
     </div></div>
+    <div v-if="cropOpen" class="crop-bg">
+      <div class="crop-card">
+        <div class="crop-head"><div><div class="st-kicker">AVATAR</div><h3>裁剪头像</h3></div><button class="crop-close" type="button" :disabled="cropUploading" @click="closeCrop">×</button></div>
+        <div class="crop-stage" @pointerdown="startCropDrag" @pointermove="moveCropDrag" @pointerup="endCropDrag" @pointercancel="endCropDrag" @pointerleave="endCropDrag">
+          <img ref="cropImage" :src="cropSrc" alt="待裁剪头像" @load="onCropImageLoad" :style="{ width: `${cropNaturalW * cropBaseScale * cropZoom}px`, height: `${cropNaturalH * cropBaseScale * cropZoom}px`, left: `calc(50% + ${cropOffsetX}px)`, top: `calc(50% + ${cropOffsetY}px)` }" />
+          <div class="crop-mask"></div>
+        </div>
+        <div class="crop-controls"><span>缩放</span><input v-model.number="cropZoom" type="range" min="1" max="3" step="0.01" :disabled="cropUploading" @input="onCropZoom" /><span>{{ Math.round(cropZoom * 100) }}%</span></div>
+        <p class="crop-hint">拖动图片调整位置 · 使用滑块缩放 · 正方形区域将作为头像</p>
+        <div class="crop-actions"><button type="button" :disabled="cropUploading" @click="closeCrop">取消</button><button type="button" class="primary" :disabled="cropUploading || !cropNaturalW" @click="confirmCrop">{{ cropUploading ? '上传中…' : '使用这张头像' }}</button></div>
+      </div>
+    </div>
+    <div v-if="agreementOpen" class="agreement-page">
+      <header class="agreement-head"><button type="button" @click="agreementOpen=false">‹ 返回</button><b>用户协议</b><span></span></header>
+      <main class="agreement-body">
+        <h1>用户协议</h1>
+        <h2>特别提示</h2>
+        <p>请您在使用本店小程序或进入线下酒馆消费前，务必仔细阅读并充分理解本协议，特别是涉及免除或者限制责任的条款、未成年人保护条款、争议解决条款等。当您注册登录小程序或进入酒馆消费时，即表示您已充分阅读、理解并接受本协议的全部内容；如您不同意本协议的任何内容，请立即停止使用本服务。</p>
+        <p>本店是为消费者提供酒水、小吃及社交娱乐空间的实体经营场所，消费者在酒馆内的所有消费均需遵守国家法律法规及门店的现场管理规定。运营方有权根据业务发展需要，随时调整线上平台功能或线下酒馆的经营内容。</p>
+        <p>本店小程序提供纯绿色、健康、以休闲娱乐为目的的活动。平台内的所有游戏均使用「虚拟积分/金币」进行，严禁利用本平台进行任何形式的违规违法行为。虚拟积分/金币仅用于游戏内的排名与娱乐，不能兑换为法定货币、除门店以外的实物或其他现实世界的财产。</p>
+        <h2>1. 本店严禁未成年人进入消费</h2>
+        <p>运营方有权在入口处或消费过程中查验消费者的身份证件。若发现未成年人隐瞒年龄进入酒馆消费，运营方有权拒绝提供服务，且不承担因此产生的违约责任。所有用户应提供真实、准确的信息进行注册。未满18周岁的用户不得进行任何形式的充值或付费服务。</p>
+        <p>无论是线上还是线下，若发现未成年人冒用成年人身份进行游戏、充值或饮酒，运营方有权在核实后收回相关虚拟财产、拒绝退款，并封禁相关账号或拒绝其进入线下场所。</p>
+        <h2>2. 用户在使用本小程序或在线下酒馆消费时，严禁从事以下行为</h2>
+        <p>（1）非法交易：利用小程序组织、参与违法活动，或为违法活动提供条件（如建立私群、发布结算信息等）。</p>
+        <p>（2）私下进行虚拟积分/金币的买卖、转让、赠与或兑换现金（即「银商」行为）。</p>
+        <p>（3）违法违规与破坏秩序：发布或传播违反国家法律法规、危害国家安全、淫秽色情、暴力恐怖的信息；在门店内寻衅滋事、打架斗殴、酗酒闹事、大声喧哗影响他人，或从事任何损害酒馆形象及他人合法权益的行为；侮辱、诽谤、恐吓他人，或侵犯他人的知识产权、商业秘密及隐私权。</p>
+        <p>（4）破坏系统安全：对小程序进行反向工程、利用外挂、脚本等非法手段获取虚拟积分或干扰小程序正常运行。</p>
+        <h2>3. 线下酒馆注意事项</h2>
+        <p>本店允许自带酒水，将收取合理的【开瓶费/服务费】（具体金额以店内明示价目表为准）；运营方承诺所有收费项目均明码标价，不存在强制消费。</p>
+        <p>（1）消费者应理性饮酒，对自己的身体健康和饮酒行为负责。若消费者有酒精过敏、心脑血管疾病等不适宜饮酒的医学禁忌，请务必在饮酒前告知服务人员并自行克制。</p>
+        <p>（2）因消费者过量饮酒、隐瞒重大疾病或自身不当行为（如醉酒摔倒、斗殴等）导致的人身伤害或财产损失，运营方在尽到合理的安全保障义务（如提醒、劝阻、协助送医等）后，不承担赔偿责任。</p>
+        <p>（3）消费者应妥善保管好随身财物。如有遗失或损坏，除运营方存在故意或重大过失外，运营方不承担赔偿责任。</p>
+        <h2>附言</h2>
+        <p>（1）若用户违反以上提示，运营方有权视情节严重程度，采取包括但不限于警告、禁言、冻结线上账号、永久封号、拒绝提供线下服务、移交司法机关等措施，并有权要求用户赔偿因此给运营方或第三方造成的损失。</p>
+        <p>（2）因不可抗力（如自然灾害、战争、黑客攻击、电信部门技术调整、政府行为等）导致的服务中断、数据丢失或线下经营暂停，运营方不承担违约责任，但会尽力减少因此给用户造成的损失。</p>
+      </main>
+      <footer class="agreement-footer"><button type="button" class="c-primary" @click="agreementOpen=false; regAgreed=true">已阅读并同意</button></footer>
+    </div>
     <div v-if="loginOpen" class="privacy-bg" @click.self="loginOpen=false"><div class="c-login-card login-modal-card">
       <div class="st-kicker" style="color:#c98287">WELCOME TO SOMTOP</div><h1>登录 / 注册</h1><p>加入 SOMTOP 俱乐部，开启专属体验</p>
       <div class="c-field"><span>门店</span><select v-model.number="storeId"><option v-for="s in stores" :key="s.id" :value="s.id">{{ s.name }}</option></select></div>
@@ -783,6 +896,6 @@ onBeforeUnmount(() => {
 @media(max-height:600px){.c-modal{max-height:calc(100dvh - 12px);border-radius:12px 12px 0 0}}
 </style>
 <style scoped>
-.register-card{width:100%;max-width:390px;background:linear-gradient(160deg,#1c0d0f,#0b0b0b);border:1px solid #4a2024;border-radius:16px;padding:20px;max-height:90dvh;overflow:auto}.register-head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}.register-head h2{font-size:22px;margin:4px 0 0;color:#f4ede1}.register-close{width:36px;height:36px;border:1px solid #4a3a3a;background:transparent;color:#b8aaa0;border-radius:50%;font-size:20px}.register-desc{font-size:11px;color:#9a9288;line-height:1.7;margin:8px 0 14px}.register-avatar-row{display:flex;align-items:center;gap:14px;margin-bottom:16px}.register-avatar{width:72px;height:72px;border-radius:50%;border:1px solid #5a4a30;background:#171514;display:grid;place-items:center;color:#d5ad74;font-size:24px;overflow:hidden;flex:0 0 72px}.register-avatar img{width:100%;height:100%;object-fit:cover}.register-upload{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 14px;border:1px solid #5a4a30;border-radius:9px;color:#d5ad74;font-size:12px;cursor:pointer}.register-upload input{display:none}.register-avatar-row p{margin:6px 0 0;font-size:10px}.register-agree{display:flex;align-items:center;gap:8px;font-size:11px;color:#b8aaa0;margin:10px 0}.register-agree input{width:18px;height:18px;accent-color:#ce4048}.register-back{display:block;width:100%;border:0;background:transparent;color:#9a9288;font-size:11px;padding:12px 0 2px}.profile-card .avatar img{width:100%;height:100%;object-fit:cover;border-radius:50%}.c-login-card.login-modal-card{margin:0;max-width:430px;width:100%;max-height:90dvh;overflow:auto}
+.register-card{width:100%;max-width:390px;background:linear-gradient(160deg,#1c0d0f,#0b0b0b);border:1px solid #4a2024;border-radius:16px;padding:20px;max-height:90dvh;overflow:auto}.register-head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}.register-head h2{font-size:22px;margin:4px 0 0;color:#f4ede1}.register-close{width:36px;height:36px;border:1px solid #4a3a3a;background:transparent;color:#b8aaa0;border-radius:50%;font-size:20px}.register-desc{font-size:11px;color:#9a9288;line-height:1.7;margin:8px 0 14px}.register-avatar-row{display:flex;align-items:center;gap:14px;margin-bottom:16px}.register-avatar{width:72px;height:72px;border-radius:50%;border:1px solid #5a4a30;background:#171514;display:grid;place-items:center;color:#d5ad74;font-size:24px;overflow:hidden;flex:0 0 72px}.register-avatar img{width:100%;height:100%;object-fit:cover}.register-upload{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 14px;border:1px solid #5a4a30;border-radius:9px;color:#d5ad74;font-size:12px;cursor:pointer}.register-upload input{display:none}.register-avatar-row p{margin:6px 0 0;font-size:10px}.register-agree{display:flex;align-items:center;gap:8px;font-size:11px;color:#b8aaa0;margin:10px 0}.register-agree input{width:18px;height:18px;accent-color:#ce4048}.register-back{display:block;width:100%;border:0;background:transparent;color:#9a9288;font-size:11px;padding:12px 0 2px}.crop-bg{position:fixed;inset:0;z-index:100;background:rgba(0,0,0,.9);display:grid;place-items:center;padding:20px}.crop-card{width:100%;max-width:360px;background:#141416;border:1px solid #4a2024;border-radius:14px;padding:16px}.crop-head{display:flex;justify-content:space-between;align-items:flex-start}.crop-head h3{font-size:17px;margin:4px 0 10px;color:#f4ede1}.crop-close{width:34px;height:34px;border:1px solid #4a3a3a;background:transparent;color:#b8aaa0;border-radius:50%;font-size:18px}.crop-stage{width:280px;height:280px;max-width:100%;position:relative;margin:8px auto;overflow:hidden;background:#050505;border:1px solid #5a4a30;touch-action:none;cursor:grab;border-radius:8px}.crop-stage img{position:absolute;transform:translate(-50%,-50%);user-select:none;pointer-events:none;max-width:none}.crop-mask{position:absolute;inset:0;pointer-events:none;border:2px solid rgba(201,170,110,.85);border-radius:8px;box-shadow:0 0 0 999px rgba(0,0,0,.35) inset}.crop-controls{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:10px;color:#9a9288}.crop-controls input{flex:1;accent-color:#ce4048}.crop-hint{font-size:10px;color:#9a9288;line-height:1.6;text-align:center;margin:7px 0}.crop-actions{display:flex;gap:8px}.crop-actions button{flex:1;min-height:44px;border:1px solid #4a3a3a;border-radius:8px;background:#171514;color:#d8d0c4;font-size:12px}.crop-actions .primary{background:#ce4048;border-color:#ce4048;color:#fff;font-weight:700}.agreement-page{position:fixed;inset:0;z-index:95;background:#080808;display:flex;flex-direction:column;max-width:430px;margin:0 auto;padding-bottom:env(safe-area-inset-bottom,0px)}.agreement-head{display:flex;align-items:center;justify-content:space-between;padding:12px 14px;border-bottom:1px solid #ffffff12;color:#f4ede1;background:#080808;position:sticky;top:0;z-index:2}.agreement-head button{border:0;background:transparent;color:#d5ad74;font-size:12px;padding:8px 0;min-width:52px;text-align:left}.agreement-head b{font-size:14px}.agreement-head span{width:52px}.agreement-body{overflow:auto;padding:14px 18px 24px;flex:1;color:#b8aaa0;font-size:12px;line-height:1.85}.agreement-body h1{font-size:22px;color:#f4ede1;margin:4px 0 16px}.agreement-body h2{font-size:13px;color:#d5ad74;margin:18px 0 6px}.agreement-body p{margin:0 0 8px}.agreement-footer{padding:10px 14px calc(12px + env(safe-area-inset-bottom,0px));border-top:1px solid #ffffff12;background:#080808}.agreement-footer .c-primary{margin-top:0}.agreement-link{border:0;background:transparent;color:#d5ad74;font-size:11px;padding:0;text-decoration:underline}.profile-card .avatar img{width:100%;height:100%;object-fit:cover;border-radius:50%}.c-login-card.login-modal-card{margin:0;max-width:430px;width:100%;max-height:90dvh;overflow:auto}
 @media(max-width:380px){.c-public{padding-left:12px;padding-right:12px}.c-public .c-hero{margin-left:-12px;margin-right:-12px}}
 </style>
