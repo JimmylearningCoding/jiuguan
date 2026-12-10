@@ -191,7 +191,7 @@ async function boot() {
     if (!visibleTabs.value[tab.value]) resetBusinessData()
     if (visibleTabs.value.matches) {
       const [t, r] = await Promise.all([apiGet<any[]>('/v1/battle-templates'), apiGet<any[]>('/v1/rooms')])
-      templates.value = t.filter(x => x.status === 1); rooms.value = r.filter(x => x.status === 1)
+      templates.value = t.filter(x => x.status === 1 && x.config?.gameCard?.itemId); rooms.value = r.filter(x => x.status === 1)
       if (!form.value.templateId && templates.value[0]) form.value.templateId = templates.value[0].id
     }
     const jobs: Promise<void>[] = []

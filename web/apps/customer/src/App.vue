@@ -16,8 +16,10 @@ const loading = ref(false)
 const error = ref('')
 const notice = ref('')
 const online = ref(navigator.onLine)
-const privacyOpen = ref(localStorage.getItem('somtop.customer.privacy') !== 'accepted')
+const privacyOpen = ref(false)
 const privacyAccepted = ref(localStorage.getItem('somtop.customer.privacy') === 'accepted')
+const loginOpen = ref(false)
+const publicLoading = ref(false)
 const smsSeconds = ref(0)
 let smsTimer: ReturnType<typeof setInterval> | undefined
 const seatIntent = ref<{ storeId: number; battleId: number; tableId: number; roomId: number; seatNo: number } | null>(null)
@@ -199,9 +201,10 @@ async function doLogin() {
     localStorage.setItem('somtop.customer.storeId', String(storeId.value))
     code.value = ''; debugCode.value = ''
     await boot()
+    loginOpen.value = false
   } catch (e) { fail(e) }
 }
-async function doLogout() { try { if (navigator.onLine) await customerLogout() } finally { clearSession(); storeModal.value = false; seatResult.value = null; error.value = ''; notice.value = '' } }
+async function doLogout() { try { if (navigator.onLine) await customerLogout() } finally { clearSession(); storeModal.value = false; seatResult.value = null; error.value = ''; notice.value = ''; await loadPublicHome() } }
 
 function resetPrivateData() {
   home.value = {}; rankings.value = []; rankData.value = {}; orders.value = []; catalog.value = { categories: [], items: [] }
@@ -230,7 +233,8 @@ async function changeStore(id: number) {
     localStorage.setItem('somtop.customer.storeId', String(id))
     storeModal.value = false
     await loadStores()
-    if (token.value && await boot()) ok('已切换门店，数据已刷新')
+    if (!token.value) { await loadPublicHome(); return }
+    if (await boot()) ok('已切换门店，数据已刷新')
   } catch (e) { fail(e) } finally { switching.value = false }
 }
 
@@ -250,6 +254,21 @@ async function boot() {
     }
     return true
   } catch (e) { fail(e); return false } finally { loading.value = false }
+}
+async function loadPublicHome() {
+  if (!storeId.value) { const list = await customerStores(sourceStoreId || undefined); stores.value = list || []; storeId.value = stores.value[0]?.id || 0 }
+  if (!storeId.value) return
+  publicLoading.value = true
+  try {
+    const r = await http.get<ApiResult<any>>('/v1/customer/public/home', { params: { storeId: storeId.value } })
+    if (r.code !== 0) throw new Error(r.message)
+    home.value = r.data
+    if (!loginOpen.value) error.value = ''
+  } catch (e) { fail(e) } finally { publicLoading.value = false }
+}
+function openLogin() {
+  loginOpen.value = true
+  if (!privacyAccepted.value) privacyOpen.value = true
 }
 async function loadHome() { home.value = await get<any>('/v1/customer/home') }
 async function loadPackages() { packages.value = await get<any[]>('/v1/customer/packages') }
@@ -477,7 +496,7 @@ onMounted(async () => {
   window.addEventListener('hashchange', syncBattleRoute)
   window.addEventListener('offline', handleOffline)
   window.addEventListener('online', handleOnline)
-  try { await loadStores(); if (token.value) await boot() } catch (e) { fail(e) }
+  try { await loadStores(); if (token.value) await boot(); else await loadPublicHome() } catch (e) { fail(e) }
 })
 onBeforeUnmount(() => {
   if (smsTimer) clearInterval(smsTimer)
@@ -489,23 +508,34 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div v-if="!token" class="c-login">
-    <div class="c-login-hero"><img src="/somtop-hero.png" alt="SOMTOP 上头酒馆" /></div>
-    <p v-if="!online" class="c-offline" role="status">网络已断开：写操作已暂停且不会离线排队，恢复后可重试。</p>
-    <div class="c-login-card">
+  <div v-if="!token" class="c-login c-public">
+    <div class="c-hero"><img src="/somtop-hero.png" alt="SOMTOP 上头酒馆" /><button class="store-pill" @click="storeModal=true">{{ currentStore.name || '选择门店' }} ⇄</button></div>
+    <p v-if="!online" class="c-offline" role="status">网络已断开：数据可能过期，登录与写操作已暂停。</p>
+    <div class="c-card public-welcome">
       <div class="st-kicker" style="color:#c98287">WELCOME TO SOMTOP</div>
-      <h1>登录 / 注册</h1>
-      <p>加入 SOMTOP 俱乐部，开启专属体验</p>
+      <h2>{{ currentStore.name || '听花酒馆' }} · 会员俱乐部</h2>
+      <p class="muted">登录后查看会员资产、比赛桌况、专属活动与酒卡权益。</p>
+      <button class="c-primary" @click="openLogin">手机号登录 / 注册</button>
+    </div>
+    <div class="c-section"><h3>店内活动</h3><span>{{ (home.notices || []).length }} 条</span></div>
+    <div class="c-card" v-for="n in home.notices || []" :key="n.id"><div class="notice-title"><b>{{ n.title }}</b><span class="tag">{{ n.type }}</span></div><p class="muted">{{ n.body }}</p></div>
+    <div v-if="!(home.notices || []).length" class="c-empty">店内暂无活动，敬请期待</div>
+    <div class="c-section"><h3>店内比赛</h3><span>{{ (home.battles || []).length }} 场</span></div>
+    <button type="button" class="c-card battle battle-link" v-for="b in home.battles || []" :key="b.id" @click="openLogin"><div><b>{{ b.name }}</b><p class="muted">{{ b.tableCount > 1 ? `${b.tableCount} 桌` : b.roomName }} · {{ b.playerCount }} 人</p></div><span class="tag gold">{{ battleStatus(b.status) }}</span></button>
+    <div v-if="!(home.battles || []).length" class="c-empty">当前暂无比赛</div>
+    <nav class="c-bottom"><button class="on" @click="loadPublicHome().catch(fail)"><i>⌂</i>首页</button><button @click="openLogin"><i>♛</i>荣誉榜</button><button @click="openLogin"><i>◈</i>段位</button><button @click="openLogin"><i>▤</i>服务</button><button @click="openLogin"><i>◉</i>我的</button></nav>
+    <div v-if="storeModal" class="c-modal-bg" @click.self="storeModal=false"><div class="c-modal"><div class="c-row"><h3>选择门店</h3><button class="st-btn ghost sm" @click="storeModal=false">关闭</button></div><button class="store-option" :class="{current:s.id===storeId}" v-for="s in stores" :key="s.id" @click="changeStore(s.id)"><span><b>{{ s.name }}</b><small>{{ s.address || '暂无地址' }} · ID {{ s.id }}</small></span><strong>{{ s.id===storeId ? '当前门店' : '选择' }}</strong></button></div></div>
+    <div v-if="loginOpen" class="privacy-bg" @click.self="loginOpen=false"><div class="c-login-card login-modal-card">
+      <div class="st-kicker" style="color:#c98287">WELCOME TO SOMTOP</div><h1>登录 / 注册</h1><p>加入 SOMTOP 俱乐部，开启专属体验</p>
       <div class="c-field"><span>门店</span><select v-model.number="storeId"><option v-for="s in stores" :key="s.id" :value="s.id">{{ s.name }}</option></select></div>
       <div class="c-field"><span>手机号</span><input v-model="phone" inputmode="tel" autocomplete="tel" maxlength="11" placeholder="请输入手机号" /></div>
       <div class="c-field code"><span>验证码</span><div><input v-model="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="请输入验证码" /><button :disabled="smsSeconds>0" @click="sendCode">{{ smsSeconds>0 ? `${smsSeconds}s 后重发` : '获取验证码' }}</button></div></div>
       <p v-if="debugCode" class="debug">本地联调验证码：{{ debugCode }}</p><p v-if="error" class="error">{{ error }}</p>
       <button class="c-primary" :disabled="loading" @click="doLogin">{{ loading ? '登录中…' : '手机号登录' }}</button>
       <div class="privacy">手机号仅用于短信验证码登录；头像和昵称仅在主动填写后用于会员身份、排行榜与座位信息展示。<button class="privacy-link" @click="privacyOpen=true">查看隐私提示</button></div>
-    </div>
+    </div></div>
     <div v-if="privacyOpen" class="privacy-bg"><div class="privacy-modal"><h2>用户隐私保护提示</h2><p>手机号用于短信验证码登录，头像文件和昵称仅在您主动选择或填写后用于展示会员身份、排行榜与比赛座位信息。请确认并同意后继续使用。</p><div><button class="c-primary ghost" @click="rejectPrivacy">拒绝</button><button class="c-primary" @click="acceptPrivacy">同意</button></div></div></div>
   </div>
-
   <div v-else class="c-app">
     <div class="c-wm">SOMTOP · {{ me?.nickname || '顾客' }}</div>
     <p v-if="!online" class="c-offline" role="status">网络已断开：当前数据可能过期；写操作已暂停且不会离线排队，恢复后自动刷新。</p>
@@ -629,7 +659,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.c-login{min-height:100vh;background:#050505;position:relative;z-index:1;padding-bottom:30px}.c-login-hero{height:280px;overflow:hidden;position:relative}.c-login-hero img{width:100%;height:100%;object-fit:cover}.c-login-hero:after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,transparent 50%,#050505 100%)}.c-login-card{margin:-70px 18px 0;position:relative;z-index:2;background:linear-gradient(160deg,#1c0d0f,#0b0b0b);border:1px solid #4a2024;border-radius:16px;padding:20px}.c-login-card h1{font-size:30px;margin:6px 0 3px}.c-login-card>p{font-size:11px;color:#b8aaa0;margin:0 0 12px}.c-field{margin-bottom:10px}.c-field>span{display:block;font-size:10px;color:#9a9288;margin-bottom:4px}.c-field input,.c-field select{width:100%;height:42px;border-radius:9px;border:1px solid #3a2a2b;background:#171514;color:#f4ede1;padding:0 11px;font-size:13px;outline:none}.c-field.code>div{display:flex;gap:7px}.c-field.code input{flex:1;min-width:0}.c-field.code button{border:1px solid #5a4a30;background:#1d1810;color:#d5ad74;border-radius:8px;padding:0 11px;font-size:11px;white-space:nowrap}.c-field.code button:disabled{opacity:.55}.c-primary{width:100%;min-height:44px;border:0;border-radius:9px;background:#ce4048;color:#fff;font-size:14px;font-weight:700;margin-top:8px}.c-primary.ghost{background:transparent;border:1px solid #5a4a30;color:#d5ad74}.debug{color:#d5ad74!important;font-size:11px}.error{color:#e0565f;font-size:11px}.privacy{font-size:9px;line-height:1.6;color:#6f6860;margin-top:9px}.privacy-link{border:0;background:transparent;color:#d5ad74;font-size:10px;padding:0 0 0 8px}.privacy-bg{position:fixed;inset:0;z-index:80;background:rgba(0,0,0,.88);display:grid;place-items:center;padding:24px}.privacy-modal{width:100%;max-width:360px;background:#151414;border:1px solid #4a2024;border-radius:14px;padding:20px}.privacy-modal h2{font-size:19px;text-align:center}.privacy-modal p{font-size:13px;line-height:1.8;color:#d8d0c4}.privacy-modal>div{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:16px}
+.c-login{min-height:100vh;background:#050505;position:relative;z-index:1;padding-bottom:30px}.c-public{max-width:430px;margin:0 auto;padding:0 14px calc(86px + env(safe-area-inset-bottom,0px));overflow:hidden}.c-public .c-hero{margin-left:-14px;margin-right:-14px}.c-public .c-section{margin-top:16px}.public-welcome{margin-top:-18px;position:relative;z-index:2}.public-welcome h2{font-size:20px;margin:5px 0}.public-welcome .c-primary{margin-top:14px}.login-modal-card{margin:0;max-width:430px;width:100%;max-height:90dvh;overflow:auto;position:relative;z-index:2}.c-public .c-bottom{max-width:430px}.c-login-hero{height:280px;overflow:hidden;position:relative}.c-login-hero img{width:100%;height:100%;object-fit:cover}.c-login-hero:after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,transparent 50%,#050505 100%)}.c-login-card{margin:-70px 18px 0;position:relative;z-index:2;background:linear-gradient(160deg,#1c0d0f,#0b0b0b);border:1px solid #4a2024;border-radius:16px;padding:20px}.c-login-card h1{font-size:30px;margin:6px 0 3px}.c-login-card>p{font-size:11px;color:#b8aaa0;margin:0 0 12px}.c-field{margin-bottom:10px}.c-field>span{display:block;font-size:10px;color:#9a9288;margin-bottom:4px}.c-field input,.c-field select{width:100%;height:42px;border-radius:9px;border:1px solid #3a2a2b;background:#171514;color:#f4ede1;padding:0 11px;font-size:13px;outline:none}.c-field.code>div{display:flex;gap:7px}.c-field.code input{flex:1;min-width:0}.c-field.code button{border:1px solid #5a4a30;background:#1d1810;color:#d5ad74;border-radius:8px;padding:0 11px;font-size:11px;white-space:nowrap}.c-field.code button:disabled{opacity:.55}.c-primary{width:100%;min-height:44px;border:0;border-radius:9px;background:#ce4048;color:#fff;font-size:14px;font-weight:700;margin-top:8px}.c-primary.ghost{background:transparent;border:1px solid #5a4a30;color:#d5ad74}.debug{color:#d5ad74!important;font-size:11px}.error{color:#e0565f;font-size:11px}.privacy{font-size:9px;line-height:1.6;color:#6f6860;margin-top:9px}.privacy-link{border:0;background:transparent;color:#d5ad74;font-size:10px;padding:0 0 0 8px}.privacy-bg{position:fixed;inset:0;z-index:80;background:rgba(0,0,0,.88);display:grid;place-items:center;padding:24px}.privacy-modal{width:100%;max-width:360px;background:#151414;border:1px solid #4a2024;border-radius:14px;padding:20px}.privacy-modal h2{font-size:19px;text-align:center}.privacy-modal p{font-size:13px;line-height:1.8;color:#d8d0c4}.privacy-modal>div{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:16px}
 .c-app{max-width:430px;margin:0 auto;min-height:100vh;padding:0 14px 86px;position:relative;background:#080808;overflow:hidden}.c-toast{position:fixed;left:50%;bottom:88px;transform:translateX(-50%);z-index:60;background:#1d1810;border:1px solid #d5ad74;color:#f1cf78;border-radius:999px;padding:8px 14px;font-size:11px;max-width:90%;text-align:center}.c-error{position:fixed;left:50%;top:14px;transform:translateX(-50%);z-index:60;background:#2a1012;border:1px solid #6d262c;color:#f0a5a9;border-radius:8px;padding:7px 12px;font-size:11px;max-width:90%}.c-wm{position:fixed;inset:0;pointer-events:none;z-index:0;display:flex;align-items:center;justify-content:center;transform:rotate(-28deg);font-size:20px;color:rgba(206,64,72,.035);white-space:nowrap}.c-app>*:not(.c-wm){position:relative;z-index:1}
 .c-hero{margin:0 -14px;height:280px;position:relative;overflow:hidden}.c-hero img{width:100%;height:100%;object-fit:cover}.c-hero:after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,transparent 50%,#080808 100%)}.store-pill{position:absolute;left:14px;bottom:16px;z-index:2;background:rgba(10,10,10,.7);border:1px solid #ce4048;color:#f1cf78;border-radius:999px;padding:5px 10px;font-size:10px}
 .c-card{background:#151414;border:1px solid #f5ebdb14;border-radius:12px;padding:14px;margin-bottom:10px}.member{display:flex;justify-content:space-between;gap:10px;margin-top:-16px}.member h2{font-size:18px;margin:3px 0;display:flex;align-items:center;gap:6px}.member h2 span{font-size:9px;color:#d5ad74;border:1px solid #5a4a30;border-radius:999px;padding:2px 6px}.member p{font-size:10px;color:#9a9288;margin:0}.member-balance{text-align:right}.member-balance small{display:block;font-size:9px;color:#9a9288}.member-balance b{display:block;font-size:20px;color:#f1cf78}.member-balance span{font-size:8px;color:#6f6860}.asset-summary{display:flex;justify-content:space-around;gap:12px;font-size:11px;color:#9a9288}.asset-summary b{color:#e8c47a;margin-left:4px}
@@ -650,4 +680,8 @@ onBeforeUnmount(() => {
 .c-bottom{height:calc(72px + env(safe-area-inset-bottom,0px));padding-bottom:calc(4px + env(safe-area-inset-bottom,0px))}.c-toast{bottom:calc(88px + env(safe-area-inset-bottom,0px))}.c-app>.c-modal-bg{position:fixed}.c-modal{box-sizing:border-box;max-height:80dvh;padding-bottom:calc(16px + env(safe-area-inset-bottom,0px));scroll-padding-block:16px calc(96px + env(safe-area-inset-bottom,0px));overscroll-behavior:contain}.seats span{min-height:48px;display:flex;align-items:center;justify-content:center;padding:4px;font-size:10px;white-space:nowrap}.order-input{box-sizing:border-box;min-height:48px;scroll-margin-bottom:96px}
 @media(max-width:380px){.c-app{padding-left:12px;padding-right:12px}.c-hero{margin-left:-12px;margin-right:-12px}.drink-sku{gap:6px}.qty{gap:4px}.c-row{flex-wrap:wrap}}
 @media(max-height:600px){.c-modal{max-height:calc(100dvh - 12px);border-radius:12px 12px 0 0}}
+</style>
+<style scoped>
+.c-login-card.login-modal-card{margin:0;max-width:430px;width:100%;max-height:90dvh;overflow:auto}
+@media(max-width:380px){.c-public{padding-left:12px;padding-right:12px}.c-public .c-hero{margin-left:-12px;margin-right:-12px}}
 </style>

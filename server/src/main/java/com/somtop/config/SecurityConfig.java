@@ -36,6 +36,7 @@ public class SecurityConfig {
                                 "/api/v1/auth/logout",
                                 "/api/v1/customer/auth/**",
                                 "/api/v1/customer/stores",
+                                "/api/v1/customer/public/**",
                                 "/api/platform/v1/auth/login",
                                 "/api/platform/v1/auth/refresh",
                                 "/api/platform/v1/auth/logout",

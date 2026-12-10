@@ -30,14 +30,51 @@ http.interceptors.request.use((config) => {
   return config
 })
 
+const refreshClient = axios.create({ baseURL: '/api', timeout: 15_000, withCredentials: true })
+let refreshPromise: Promise<string> | null = null
+
+function isAuthRequest(url: string) {
+  return /\/auth\/(login|sms|refresh|logout|switch-store)/.test(url)
+}
+
+function refreshAccessToken(url: string) {
+  if (refreshPromise) return refreshPromise
+  const customer = url.includes('/customer/')
+  const endpoint = customer ? '/v1/customer/auth/refresh' : '/v1/auth/refresh'
+  refreshPromise = refreshClient.post<ApiResult<{ accessToken: string; user?: { storeId?: number } }>>(endpoint, {})
+    .then((response) => {
+      const result = response.data
+      if (result.code !== 0 || !result.data?.accessToken) throw new Error(result.message || '登录已失效，请重新登录')
+      sessionStorage.setItem('somtop.accessToken', result.data.accessToken)
+      if (result.data.user?.storeId) sessionStorage.setItem('somtop.storeId', String(result.data.user.storeId))
+      return result.data.accessToken
+    })
+    .finally(() => { refreshPromise = null })
+  return refreshPromise
+}
+
 http.interceptors.response.use(
   (response) => response.data,
-  (error) => {
+  async (error) => {
+    const status = error?.response?.status
+    const original: any = error?.config || {}
+    const url = String(original.url || '')
+    if (status === 401 && !original._retry && !isAuthRequest(url) && !url.includes('/platform/') && sessionStorage.getItem('somtop.accessToken')) {
+      original._retry = true
+      try {
+        const token = await refreshAccessToken(url)
+        original.headers = { ...(original.headers || {}), Authorization: `Bearer ${token}` }
+        return (http as any)(original)
+      } catch {
+        sessionStorage.removeItem('somtop.accessToken')
+        sessionStorage.removeItem('somtop.storeId')
+      }
+    }
     const data = error?.response?.data
-    const message = data?.message || (error?.response?.status === 401 ? '登录已失效，请重新登录' : error?.message) || '请求失败'
+    const message = data?.message || (status === 401 ? '登录已失效，请重新登录' : error?.message) || '请求失败'
     const normalized: any = new Error(message)
     normalized.response = error?.response
-    normalized.status = error?.response?.status
+    normalized.status = status
     normalized.code = data?.code
     return Promise.reject(normalized)
   }

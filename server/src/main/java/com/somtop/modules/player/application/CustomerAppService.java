@@ -37,6 +37,30 @@ public class CustomerAppService {
         this.objectMapper = objectMapper;
     }
 
+    /** Public home for a signed-out customer. No assets, phone, SID or private ranking data is exposed. */
+    public Map<String, Object> publicHome(Long storeId) {
+        List<Map<String, Object>> stores = jdbc.queryForList(
+                "SELECT id,tenant_id AS tenantId,name,address,logo_url AS logoUrl,banner_url AS bannerUrl FROM tn_store " +
+                        "WHERE deleted_at IS NULL AND status<>0" + (storeId == null ? " ORDER BY id LIMIT 1" : " AND id=? LIMIT 1"),
+                storeId == null ? new Object[]{} : new Object[]{storeId});
+        if (stores.isEmpty()) throw new BusinessException(ErrorCode.NOT_FOUND, "门店不存在或未营业");
+        Map<String, Object> store = new LinkedHashMap<>(stores.get(0));
+        Long tenantId = ((Number) store.remove("tenantId")).longValue();
+        Long id = ((Number) store.get("id")).longValue();
+        List<Map<String, Object>> notices = jdbc.queryForList(
+                "SELECT id,title,type,body1 AS body,image_url AS imageUrl FROM mk_notice WHERE tenant_id=? AND store_id=? " +
+                        "AND enabled=1 AND deleted_at IS NULL AND (expire_at IS NULL OR expire_at>NOW(3)) ORDER BY sort,id LIMIT 20",
+                tenantId, id);
+        List<Map<String, Object>> battles = jdbc.queryForList(
+                "SELECT b.id,b.name,b.status,b.room_name AS roomName,b.open_time AS openTime,b.start_time AS startTime," +
+                        "(SELECT COUNT(1) FROM bt_battle_player p WHERE p.battle_id=b.id AND p.deleted_at IS NULL) AS playerCount," +
+                        "(SELECT COUNT(1) FROM bt_battle_table t WHERE t.battle_id=b.id AND t.deleted_at IS NULL) AS tableCount " +
+                        "FROM bt_battle b WHERE b.tenant_id=? AND b.store_id=? AND b.status IN (0,1,2) AND b.deleted_at IS NULL ORDER BY b.id DESC",
+                tenantId, id);
+        return Map.of("store", store, "notices", notices, "battles", battles, "assets", Map.of(),
+                "topRanking", List.of(), "public", true);
+    }
+
     public Map<String, Object> home() {
         Long tenantId = TenantContext.tenantId(), storeId = TenantContext.storeId(), customerId = TenantContext.userId();
         Map<String, Object> store = map(jdbc.queryForMap("SELECT id,name,address,logo_url AS logoUrl,banner_url AS bannerUrl FROM tn_store WHERE id=? AND tenant_id=? AND deleted_at IS NULL", storeId, tenantId));
@@ -106,13 +130,14 @@ public class CustomerAppService {
 
     public Map<String, Object> seat(Long roomId, Integer seatNo) {
         if (roomId == null || seatNo == null || roomId <= 0 || seatNo <= 0) throw new BusinessException(com.somtop.common.api.ErrorCode.BAD_REQUEST, "桌位码无效");
-        List<Map<String, Object>> rows = jdbc.queryForList("SELECT b.id AS battleId,b.name AS battleName,b.status,t.id AS tableId,t.table_name AS tableName,bp.seat_no AS seatNo,p.sid,p.name " +
+        List<Map<String, Object>> rows = jdbc.queryForList("SELECT b.id AS battleId,b.name AS battleName,b.status,t.id AS tableId,t.table_name AS tableName,bp.seat_no AS seatNo,bp.id AS occupancyId,p.name " +
                 "FROM bt_battle_table t JOIN bt_battle b ON b.id=t.battle_id LEFT JOIN bt_battle_player bp ON bp.table_id=t.id AND bp.seat_no=? AND bp.status=1 AND bp.deleted_at IS NULL " +
                 "LEFT JOIN as_player p ON p.id=bp.player_id WHERE t.room_id=? AND t.tenant_id=? AND t.store_id=? AND t.deleted_at IS NULL AND t.seat_count>=? AND b.status=1 AND b.deleted_at IS NULL ORDER BY b.id DESC LIMIT 1", seatNo, roomId, TenantContext.tenantId(), TenantContext.storeId(), seatNo);
         if (rows.isEmpty()) return Map.of("found", false);
         Map<String, Object> row = new HashMap<>(rows.get(0));
+        row.remove("occupancyId");
         row.put("found", true);
-        row.put("occupied", row.get("sid") != null);
+        row.put("occupied", rows.get(0).get("occupancyId") != null);
         return row;
     }
 
