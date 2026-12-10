@@ -18,6 +18,7 @@ import com.somtop.modules.player.domain.PlayerEntity;
 import com.somtop.modules.player.infrastructure.PlayerMapper;
 import com.somtop.modules.rank.application.RankRewardService;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -43,6 +44,10 @@ public class BattleService {
     private final RankRewardService rankRewardService;
     private final BattleTableAssignmentService tableAssignments;
     private final JdbcTemplate jdbc;
+    private BattleClockService clockService;
+
+    @Autowired
+    public void setClockService(BattleClockService clockService) { this.clockService = clockService; }
 
     public BattleService(BattleMapper battleMapper, BattleTableMapper tableMapper, BattlePlayerMapper playerMapper,
                          BattleActionMapper actionMapper, WorkLogMapper workLogMapper, TemplateMapper templateMapper,
@@ -469,7 +474,10 @@ public class BattleService {
         int count = "REBUY".equals(type) ? (bp.rebuyCount == null ? 0 : bp.rebuyCount) : (bp.addOnCount == null ? 0 : bp.addOnCount);
         int limit = config.path("liveEventRules").path(limitField).asInt(0);
         if (limit > 0 && count >= limit) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "该现场事件次数已达本场上限");
-        requireEventCutoff(battle, config.path("liveEventRules").path(cutoffField).asInt(0));
+        String cutoffLevelField = "REBUY".equals(type) ? "rebuyCutoffLevel" : "addOnCutoffLevel";
+        int cutoffLevel = config.path("liveEventRules").path(cutoffLevelField).asInt(0);
+        if (cutoffLevel > 0) clockService.requireBeforeCutoff(id, cutoffLevel);
+        else requireEventCutoff(battle, config.path("liveEventRules").path(cutoffField).asInt(0));
 
         int nextCount = count + 1;
         String bizType = "REBUY".equals(type) ? "BATTLE_REBUY" : "BATTLE_ADD_ON";

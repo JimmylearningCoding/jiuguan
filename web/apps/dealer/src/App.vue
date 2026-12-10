@@ -25,6 +25,11 @@ const posReceived = ref(false)
 const confirmingPackage = ref(false)
 const packageKey = ref('')
 const selected = ref<any>(null)
+const clockPage = ref(false)
+const clockState = ref<any>(null)
+const clockFetchedAt = ref(0)
+const clockSubmitting = ref(false)
+let battleTouchStart: { x: number; y: number } | null = null
 const assignmentBoard = ref<any>({ assignments: [], operations: [], audits: [] })
 const staffDealers = ref<any[]>([])
 const transferTargets = ref<Record<number, number>>({})
@@ -69,6 +74,55 @@ const settleKey = ref('')
 const settlePrompt = ref(false)
 const promptedSettlements = new Set<number>()
 const singleTableSettlement = computed(() => selected.value?.tables?.length === 1)
+const canControlClock = computed(() => !!selected.value && selected.value.battle.status === 2
+  && (isManager.value || (isDealer.value && String(selected.value.battle?.battleType || '').toUpperCase() !== 'MTT'
+    && activeAssignment(selected.value.tables?.[0]?.id)?.dealerId === currentUserId.value)))
+const clockSeconds = computed(() => clockState.value?.phase === 'RUNNING'
+  ? Math.max(0, Number(clockState.value.remainingSeconds || 0) - Math.floor((seatClock.value - clockFetchedAt.value) / 1000))
+  : Number(clockState.value?.remainingSeconds || 0))
+function clockTime(seconds: number) { return `${pad2(Math.floor(seconds / 60))}:${pad2(seconds % 60)}` }
+function clockStage(stage: any) { return !stage ? '无' : stage.kind === 'BREAK' ? '休息' : `第 ${stage.level} 级` }
+function clockPhase(phase: string) { return ({ UNCONFIGURED: '未配置盲注表', VOID: '已作废', NOT_STARTED: '等待开赛', RUNNING: '运行中', PAUSED: '已暂停', FINISHED: '盲注表已结束' } as Record<string,string>)[phase] || '读取中' }
+async function loadClock() {
+  if (!selected.value || selected.value.tables?.length !== 1) return
+  const battleId = selected.value.battle.id
+  const state = await apiGet<any>(`/v1/battles/${battleId}/clock`)
+  if (selected.value?.battle.id === battleId) { clockState.value = state; clockFetchedAt.value = Date.now() }
+}
+function showClockPage() {
+  if (selected.value?.tables?.length !== 1) return
+  clockPage.value = true
+  loadClock().catch(fail)
+}
+function onBattleTouchStart(event: TouchEvent) {
+  const target = event.target as HTMLElement
+  battleTouchStart = tab.value === 'matches' && selected.value?.tables?.length === 1
+    && !target.closest('.modal-bg,.bottom,.return-table,input,select,textarea')
+    ? { x: event.changedTouches[0].clientX, y: event.changedTouches[0].clientY } : null
+}
+function onBattleTouchEnd(event: TouchEvent) {
+  const start = battleTouchStart; battleTouchStart = null
+  if (!start || tab.value !== 'matches' || !selected.value) return
+  const dx = event.changedTouches[0].clientX - start.x
+  const dy = event.changedTouches[0].clientY - start.y
+  if (Math.abs(dx) < 70 || Math.abs(dx) < Math.abs(dy) * 1.5) return
+  if (dx < 0 && !clockPage.value) showClockPage()
+  if (dx > 0 && clockPage.value) clockPage.value = false
+}
+async function controlClock(action: string) {
+  if (!canControlClock.value || clockSubmitting.value) return
+  const manual = ['NEXT', 'PREVIOUS', 'ADD_MINUTE', 'SUBTRACT_MINUTE'].includes(action)
+  const reason = manual ? window.prompt('请输入人工调整原因（1–200 字）') : ''
+  if (manual && (reason === null || !reason.trim())) return
+  if (manual && reason && reason.trim().length > 200) { error.value = '原因不能超过 200 字'; return }
+  clockSubmitting.value = true
+  try {
+    clockState.value = await apiPost<any>(`/v1/battles/${selected.value.battle.id}/clock/control`, { action, reason: reason?.trim() || '' })
+    clockFetchedAt.value = Date.now()
+    ok('盲注时钟已更新')
+  } catch (e) { fail(e); await loadClock().catch(() => {}) }
+  finally { clockSubmitting.value = false }
+}
 
 const createOpen = ref(false)
 const createOptionsLoading = ref(false)
@@ -191,6 +245,7 @@ function resetBusinessData() {
   matches.value = []; templates.value = []; rooms.value = []; orders.value = []; players.value = []
   dealerContext.value = { pendingCount: 0, currentTable: null }
   gifts.value = []; workLogs.value = []; overview.value = {}; selected.value = null; assets.value = null
+  clockPage.value = false; clockState.value = null
   assignmentBoard.value = { assignments: [], operations: [], audits: [] }; staffDealers.value = []; transferTargets.value = {}
   redeemResult.value = null; voucherPreview.value = null; redeemCode.value = ''; keyword.value = ''; createOpen.value = false
   playerAction.value = null; eventKeys.value = {}; settleOpen.value = false; settleRows.value = []
@@ -302,6 +357,7 @@ async function redeemGift() {
 function goTab(t: typeof tab.value) {
   if (!visibleTabs.value[t]) { error.value = '当前账号没有此页面权限'; return }
   tab.value = t; selected.value = null; assets.value = null; error.value = ''
+  clockPage.value = false; clockState.value = null
   if (t === 'matches') loadMatches().catch(fail)
   if (t === 'orders') loadOrders().catch(fail)
   if (t === 'players' || t === 'packages') loadPlayers().catch(fail)
@@ -352,6 +408,7 @@ async function loadAssignmentBoard() {
 }
 async function openBattle(b: any) {
   try {
+    clockPage.value = false; clockState.value = null
     selected.value = await apiGet<any>(`/v1/battles/${b.id}`)
     updatePendingDeadlines(selected.value)
     await loadAssignmentBoard()
@@ -367,6 +424,7 @@ async function reloadBattle() {
   if (!selected.value) return
   applyBattleDetail(await apiGet<any>(`/v1/battles/${selected.value.battle.id}`))
   await loadAssignmentBoard()
+  if (clockPage.value) await loadClock()
   offerSingleTableSettlement()
 }
 function offerSingleTableSettlement() {
@@ -790,7 +848,7 @@ onBeforeUnmount(() => {
     <p v-if="error" class="error">{{ error }}</p><button class="primary" :disabled="loading" @click="doLogin">{{ loading ? '登录中…' : '登录' }}</button>
   </div>
 
-  <div v-else class="h5">
+  <div v-else class="h5" @touchstart.passive="onBattleTouchStart" @touchend.passive="onBattleTouchEnd">
     <div class="wm">{{ storeName }} · {{ profile?.user?.displayName || '荷官' }} · {{ profile?.user?.username || '' }}</div>
     <header class="h5-head">
       <div><h1>{{ tab==='matches' && !selected ? storeName : tabTitle }}</h1><p v-if="tab==='matches' && !selected">管理未开始、开放落座和进行中的比赛</p><p v-else>{{ storeName }}</p></div>
@@ -816,7 +874,36 @@ onBeforeUnmount(() => {
       </template>
 
       <template v-else>
-        <button class="back" @click="selected=null">‹ 返回比赛列表</button>
+        <button class="back" @click="selected=null;clockPage=false;clockState=null">‹ 返回比赛列表</button>
+        <div v-if="singleTableSettlement" class="battle-pages" aria-label="比赛详情页面">
+          <button :class="{on:!clockPage}" @click="clockPage=false">桌位</button>
+          <button :class="{on:clockPage}" @click="showClockPage">盲注时钟</button>
+        </div>
+        <div v-if="clockPage && singleTableSettlement" class="clock-page">
+          <div class="clock-top"><span>{{ selected.battle.name }} · {{ selected.tables[0]?.tableName }}</span><button @click="loadClock().catch(fail)">刷新</button></div>
+          <div v-if="clockState" class="clock-card">
+            <div class="clock-status"><span>{{ clockPhase(clockState.phase) }}</span><span>{{ clockStage(clockState.current) }} / {{ clockState.totalStages }} 阶段</span></div>
+            <div class="clock-main"><small>{{ clockStage(clockState.current) }}</small><strong>{{ clockTime(clockSeconds) }}</strong><span>本级剩余时间</span></div>
+            <div v-if="clockState.current?.kind === 'BLIND'" class="clock-blinds"><div><small>小盲</small><b>{{ clockState.current.smallBlind }}</b></div><div><small>大盲</small><b>{{ clockState.current.bigBlind }}</b></div><div><small>Ante</small><b>{{ clockState.current.ante }}</b></div></div>
+            <p v-else-if="clockState.current?.kind === 'BREAK'" class="clock-break">休息阶段</p>
+            <div class="clock-next"><span>下一阶段</span><b>{{ clockStage(clockState.next) }}<template v-if="clockState.next?.kind === 'BLIND'"> · {{ clockState.next.smallBlind }} / {{ clockState.next.bigBlind }} · Ante {{ clockState.next.ante }}</template></b></div>
+          </div>
+          <div v-else class="st-h5-card">正在读取盲注时钟…</div>
+          <div v-if="canControlClock && clockState && !['UNCONFIGURED','VOID','NOT_STARTED'].includes(clockState.phase)" class="clock-controls">
+            <template v-if="clockState.phase === 'FINISHED'"><button class="clock-primary" :disabled="clockSubmitting" @click="controlClock('PREVIOUS')">退回上一级</button></template>
+            <template v-else>
+            <button v-if="clockState.phase === 'RUNNING'" class="clock-primary" :disabled="clockSubmitting" @click="controlClock('PAUSE')">暂停时钟</button>
+            <button v-else class="clock-primary" :disabled="clockSubmitting" @click="controlClock('RESUME')">继续时钟</button>
+            <div><button :disabled="clockSubmitting" @click="controlClock('PREVIOUS')">上一级</button><button :disabled="clockSubmitting" @click="controlClock('NEXT')">下一级</button></div>
+            <div><button :disabled="clockSubmitting" @click="controlClock('SUBTRACT_MINUTE')">− 1 分钟</button><button :disabled="clockSubmitting" @click="controlClock('ADD_MINUTE')">＋ 1 分钟</button></div>
+            </template>
+            <p>人工调整需填写原因，操作会记录在服务端。</p>
+          </div>
+          <p v-else-if="clockState?.phase === 'UNCONFIGURED'" class="muted">请先在后台配置本场比赛的盲注表。</p>
+          <p v-else-if="clockState && !canControlClock && clockState.phase === 'RUNNING'" class="muted">只有本桌主荷官或店长可以控制时钟。</p>
+          <p class="clock-swipe-hint">向右滑动返回桌位</p>
+        </div>
+        <template v-else>
         <div class="battle-head"><div><h2>{{ selected.battle.name }}</h2><p>{{ selected.battle.templateName }} · {{ selected.battle.roomName }}</p><div class="chips"><span class="pill" :class="'s'+selected.battle.status">{{ statusText(selected.battle.status) }}</span><span class="tag-gold">现场赛</span></div></div></div>
         <div class="timeline"><div><span>开放</span><b>{{ fmt(selected.battle.openTime) || '—' }}</b></div><div><span>落座</span><b>{{ fmt(selected.battle.startTime) || '—' }}</b></div><div><span>玩家</span><b>{{ selected.players.length }} 人</b></div></div>
         <div class="quick-actions"><button v-if="selected.battle.status===0" @click="openSeating">开放落座</button><button v-if="selected.battle.status===1" @click="startBattle">开始比赛</button><button v-if="selected.battle.status===0||selected.battle.status===1" @click="joinOpen=true;loadPlayers().catch(fail)">代报名</button><button @click="reloadBattle">刷新现场</button><button v-if="selected.battle.status===2" class="gold" @click="openSettlement">结算</button><button v-if="selected.battle.status<3" class="danger" @click="voidBattle">作废比赛</button></div>
@@ -862,6 +949,8 @@ onBeforeUnmount(() => {
           </div>
         </div>
         <div v-if="selected.battle.status===1" class="st-h5-card"><p class="muted">点击空座可代落座；顾客也可扫描该座位码自行确认。开赛前请核对各桌人数。</p></div>
+        <p v-if="singleTableSettlement" class="clock-swipe-hint">向左滑动查看盲注时钟 →</p>
+        </template>
       </template>
     </template>
 
@@ -1029,4 +1118,5 @@ h1{font-size:32px;margin:8px 0 4px}.login p{color:var(--st-muted);font-size:12px
 .dealer-table-seat.playing{border-color:#4caf73;background:linear-gradient(180deg,#142b20,#0b1510);box-shadow:0 0 0 1px #3b8e5d,0 0 16px #36b86b55}.dealer-seat-playing-dot{width:9px;height:9px;border-radius:50%;background:#62d988;box-shadow:0 0 0 2px #102218,0 0 8px #62d988;flex:none}.dealer-table-seat small.dealer-seat-playing-text{color:#79dea0}
 .player-package-section{border-top:1px solid #3a3024;margin-top:14px;padding-top:12px}.player-package-section h3{font-size:13px;color:#e8c47a;margin:0 0 8px}.player-package-choice{width:100%;min-height:62px;display:flex;align-items:center;justify-content:space-between;gap:10px;text-align:left;margin-top:10px;padding:10px 12px;border:1px solid #5a4a30;border-radius:8px;background:#211a12;color:#f4ede1}.player-package-choice b,.player-package-choice small{display:block}.player-package-choice b{font-size:12px}.player-package-choice small{font-size:10px;color:#b7a58d;margin-top:4px}.player-package-choice strong{font-size:12px;color:#f1cf78;white-space:nowrap}.package-confirm-bg{z-index:40}.package-confirm-bg .confirm{line-height:1.7;margin:14px 0}.package-confirm-bg .muted{line-height:1.7;margin-bottom:12px}
 .dealer-table-seat small.dealer-seat-event-counts{white-space:normal;line-height:1.15;color:#b5d8bd;text-overflow:clip}
+.battle-pages{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;margin:4px 0 14px;border:1px solid #3a3024;border-radius:10px;background:#100e0d}.battle-pages button{min-height:44px;border:0;border-radius:7px;background:transparent;color:#9c9489;font-size:12px}.battle-pages button.on{background:#2a2117;color:#f0d49b;font-weight:700}.clock-page{min-height:65dvh}.clock-top{display:flex;justify-content:space-between;align-items:center;gap:10px;color:#d9c49f;font-size:12px;margin-bottom:10px}.clock-top button{min-height:40px;padding:0 12px;background:#1b1916;color:#cfc7bb;border:1px solid #3d3d3d;border-radius:7px}.clock-card{padding:18px;border:1px solid #665032;border-radius:16px;background:radial-gradient(circle at 50% 30%,#302315 0%,#17120e 56%,#0e0c0b 100%);box-shadow:0 18px 40px #0007}.clock-status{display:flex;justify-content:space-between;gap:8px;color:#d5ad74;font-size:11px}.clock-status span:last-child{color:#a69b89}.clock-main{text-align:center;padding:34px 0 28px}.clock-main small{display:block;color:#e5c484;font-size:17px}.clock-main strong{display:block;color:#f5e6c4;font-size:clamp(58px,17vw,86px);font-variant-numeric:tabular-nums;font-family:var(--st-mono),monospace;letter-spacing:-.06em;line-height:1.2}.clock-main span{font-size:11px;color:#9c9489}.clock-blinds{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.clock-blinds div{padding:11px 5px;text-align:center;border:1px solid #4c3828;border-radius:9px;background:#0d0c0b}.clock-blinds small{display:block;color:#9c9489;font-size:10px}.clock-blinds b{display:block;margin-top:4px;color:#f2d49a;font-size:21px}.clock-break{text-align:center;font-size:19px;color:#e5c484}.clock-next{display:flex;justify-content:space-between;gap:10px;align-items:center;margin-top:16px;padding-top:14px;border-top:1px solid #4c3828;font-size:11px}.clock-next span{color:#9c9489}.clock-next b{color:#d7c5a2;text-align:right}.clock-controls{display:grid;gap:8px;margin-top:14px}.clock-controls>div{display:grid;grid-template-columns:1fr 1fr;gap:8px}.clock-controls button{min-height:48px;border:1px solid #5a4a30;border-radius:8px;background:#211a13;color:#e8d3ad;font-size:12px}.clock-controls button.clock-primary{background:#c9aa6e;color:#1b150b;font-weight:800}.clock-controls button:disabled{opacity:.5}.clock-controls p,.clock-swipe-hint{color:#8f8578;text-align:center;font-size:10px;line-height:1.5}.clock-swipe-hint{margin:18px 0}
 </style>

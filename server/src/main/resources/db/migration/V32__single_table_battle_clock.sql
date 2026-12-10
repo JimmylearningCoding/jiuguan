@@ -1,0 +1,14 @@
+CREATE TABLE bt_battle_clock (
+  battle_id BIGINT UNSIGNED NOT NULL,
+  tenant_id BIGINT UNSIGNED NOT NULL,
+  store_id BIGINT UNSIGNED NOT NULL,
+  stage_index INT NOT NULL DEFAULT 0,
+  remaining_seconds INT NOT NULL,
+  running_since DATETIME(3) DEFAULT NULL,
+  paused TINYINT(1) NOT NULL DEFAULT 0,
+  version INT UNSIGNED NOT NULL DEFAULT 1,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (battle_id),
+  KEY idx_battle_clock_store (tenant_id,store_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='单桌比赛盲注时钟状态';
