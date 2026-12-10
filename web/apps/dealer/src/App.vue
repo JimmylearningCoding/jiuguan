@@ -52,6 +52,7 @@ const statusFilter = ref<number | undefined>(0)
 const playerAction = ref<any>(null)
 const eventSubmitting = ref(false)
 const eventKeys = ref<Record<string,string>>({})
+let liveRefreshTimer: ReturnType<typeof setInterval> | undefined
 const settleOpen = ref(false)
 const settleSubmitting = ref(false)
 const settleRows = ref<any[]>([])
@@ -635,14 +636,24 @@ async function handleOnline() {
     ok('网络已恢复，已刷新服务端权威状态；可用原操作安全重试')
   } catch (e) { notice.value = ''; fail(e) } finally { reconnecting = false }
 }
+function startLiveRefresh() {
+  if (liveRefreshTimer) return
+  liveRefreshTimer = setInterval(() => {
+    if (!token.value || !online.value || document.hidden || tab.value !== 'matches' || !selected.value) return
+    if (playerAction.value || actionDialog.value || settleOpen.value || createOpen.value || seatTarget.value) return
+    reloadBattle().catch(() => { /* next poll retries */ })
+  }, 8000)
+}
 onMounted(async () => {
   window.addEventListener('offline', handleOffline)
   window.addEventListener('online', handleOnline)
   if (token.value) await boot()
+  startLiveRefresh()
 })
 onBeforeUnmount(() => {
   window.removeEventListener('offline', handleOffline)
   window.removeEventListener('online', handleOnline)
+  if (liveRefreshTimer) { clearInterval(liveRefreshTimer); liveRefreshTimer = undefined }
 })
 </script>
 
@@ -708,7 +719,7 @@ onBeforeUnmount(() => {
           </details>
         </div>
         <div v-if="selected.battle.status===2" class="st-h5-card live-rules"><b>现场事件按本场快照执行</b><p class="muted">Rebuy：{{ liveRule('rebuy').qty }} 张游戏卡 / {{ liveRule('rebuy').chips }} 码 · 每人 {{ liveRule('rebuy').limit || '不限' }} 次 · {{ liveCutoffText('rebuy') }}</p><p class="muted">Add-on：{{ liveRule('addon').qty }} 张游戏卡 / {{ liveRule('addon').chips }} 码 · 每人 {{ liveRule('addon').limit || '不限' }} 次 · {{ liveCutoffText('addon') }}</p><p class="muted">筹码归零先询问；拒绝后才掉落。两类事件均不另收现金。</p></div>
-        <h3 class="sub">桌位视图</h3>
+        <h3 class="sub">桌位视图 <span class="muted" style="font-weight:400">· 每 8 秒自动刷新</span></h3>
         <div class="dealer-tables">
           <div class="dealer-table-card" v-for="t in selected.tables" :key="t.id">
             <div class="dealer-table-head"><b>{{ t.tableName }}</b><span>{{ t.seatCount }} 人桌</span></div>

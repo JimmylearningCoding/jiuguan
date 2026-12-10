@@ -438,10 +438,24 @@ async function joinBattle() {
   joining.value = true
   try {
     battleDetail.value = await post<any>(`/v1/customer/battles/${battleDetail.value.battle.id}/join`)
-    await loadHome(); ok('游戏卡报名成功，请确认扫码座位')
+    await loadHome()
     const intent = seatIntent.value
-    if (intent && intent.battleId === battleDetail.value.battle.id)
+    if (intent && intent.battleId === battleDetail.value.battle.id) {
       await querySeat(intent.roomId, intent.seatNo)
+      if (seatResult.value?.found && !seatResult.value.occupied && seatResult.value.myPlayer?.status === 0) {
+        const seated = await confirmSeat()
+        if (seated) {
+          await loadBattleRooms(intent.battleId, intent.tableId)
+          ok(`${intent.seatNo} 号座已确认，荷官端可看到你的座位`)
+        } else {
+          ok('游戏卡报名成功，请确认座位')
+        }
+      } else {
+        ok('游戏卡报名成功，请确认扫码座位')
+      }
+    } else {
+      ok('游戏卡报名成功')
+    }
   } catch (e) { fail(e) } finally { joining.value = false }
 }
 async function loadRankings() { rankings.value = await get<any[]>(`/v1/customer/rankings?type=${rankingType.value}&period=${rankingPeriod.value}`) }
@@ -620,11 +634,11 @@ function openSeatBattle() {
     history.pushState({ battlePage: true }, '', `${location.pathname}?storeId=${storeId.value}#/battle/${id}/table/${seatIntent.value?.tableId}`)
   }).catch(fail)
 }
-async function confirmSeat() {
+async function confirmSeat(): Promise<boolean> {
   const intent = seatIntent.value
   if (seating.value || !intent || intent.storeId !== storeId.value || !seatResult.value?.found ||
       intent.battleId !== seatResult.value.battleId || intent.tableId !== seatResult.value.tableId ||
-      intent.roomId !== seatResult.value.roomId || intent.seatNo !== seatResult.value.seatNo) return
+      intent.roomId !== seatResult.value.roomId || intent.seatNo !== seatResult.value.seatNo) return false
   seating.value = true
   try {
     battleDetail.value = await post<any>(`/v1/customer/battles/${intent.battleId}/seat`,
@@ -633,7 +647,8 @@ async function confirmSeat() {
     seatResult.value = null
     await loadHome()
     ok(`${intent.seatNo} 号座已确认`)
-  } catch (e) { fail(e); await querySeat(intent.roomId, intent.seatNo) } finally { seating.value = false }
+    return true
+  } catch (e) { fail(e); await querySeat(intent.roomId, intent.seatNo); return false } finally { seating.value = false }
 }
 function openScanEntry() {
   if (!token.value) { loginFromBattle(); return }
