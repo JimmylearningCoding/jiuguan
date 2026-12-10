@@ -9,6 +9,9 @@ import com.somtop.common.api.ErrorCode;
 import com.somtop.common.context.TenantContext;
 import com.somtop.common.exception.BusinessException;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
+import org.springframework.core.env.Profiles;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
@@ -55,6 +58,16 @@ public class QrCodeService {
     }
 
     public byte[] boothPng(Long boothId) { return png(boothUrl(boothId), 320); }
+
+    @EventListener(ApplicationReadyEvent.class)
+    public void refreshLocalTestSeatUrls(ApplicationReadyEvent event) {
+        if (!event.getApplicationContext().getEnvironment().acceptsProfiles(Profiles.of("local"))) return;
+        jdbc.update("UPDATE bt_seat_qrcode q JOIN bt_room r ON r.id=q.room_id AND r.tenant_id=q.tenant_id " +
+                        "AND r.store_id=q.store_id SET q.qr_url=CONCAT(?, '/?storeId=', q.store_id, " +
+                        "'&roomId=', q.room_id, '&seatNo=', q.seat_no) " +
+                        "WHERE q.env='develop' AND q.deleted_at IS NULL AND r.deleted_at IS NULL",
+                h5BaseUrl);
+    }
 
     public byte[] storePng() { return png(storeUrl(), 320); }
 
