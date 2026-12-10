@@ -64,6 +64,7 @@ const settleRows = ref<any[]>([])
 const settleKey = ref('')
 
 const createOpen = ref(false)
+const createOptionsLoading = ref(false)
 const creating = ref(false)
 const createKey = ref('')
 const actionDialog = ref<any>(null)
@@ -199,8 +200,7 @@ async function boot() {
     if (!Object.values(visibleTabs.value).some(Boolean)) { clearSession(); throw new Error('当前门店没有可用的荷官端权限') }
     if (!visibleTabs.value[tab.value]) resetBusinessData()
     if (visibleTabs.value.matches) {
-      const [t, r] = await Promise.all([apiGet<any[]>('/v1/battle-templates'), apiGet<any[]>('/v1/rooms')])
-      templates.value = t.filter(x => x.status === 1 && x.config?.gameCard?.itemId); rooms.value = r.filter(x => x.status === 1)
+      await loadCreateOptions()
       if (!form.value.templateId && templates.value[0]) form.value.templateId = templates.value[0].id
     }
     const jobs: Promise<void>[] = []
@@ -213,6 +213,11 @@ async function boot() {
     if ((profile.value?.stores || []).length > 1 && canSwitchStore.value && !currentStore.value) storeModal.value = true
     return true
   } catch (e) { fail(e); return false } finally { loading.value = false }
+}
+async function loadCreateOptions() {
+  const [templatesResponse, roomsResponse] = await Promise.all([apiGet<any[]>('/v1/battle-templates'), apiGet<any[]>('/v1/rooms')])
+  templates.value = templatesResponse.filter(x => x.status === 1)
+  rooms.value = roomsResponse.filter(x => x.status === 1)
 }
 
 async function changeStore(storeId: number) {
@@ -541,11 +546,16 @@ async function voidBattle() {
   }, `确认作废「${selected.value.battle.name}」？作废后不能继续现场操作。`)
 }
 
-function openCreate() {
-  createKey.value = newUuid()
-  form.value.templateId = templates.value[0]?.id || 0; form.value.roomIds = []
-  if (!form.value.openTime) { const t = defaultTimes(); form.value.openTime = t.open; form.value.startTime = t.start }
-  step.value = 1; createOpen.value = true
+async function openCreate() {
+  if (createOptionsLoading.value) return
+  createOptionsLoading.value = true
+  try {
+    await loadCreateOptions()
+    createKey.value = newUuid()
+    form.value.templateId = templates.value[0]?.id || 0; form.value.roomIds = []
+    if (!form.value.openTime) { const t = defaultTimes(); form.value.openTime = t.open; form.value.startTime = t.start }
+    step.value = 1; createOpen.value = true
+  } catch (e) { fail(e) } finally { createOptionsLoading.value = false }
 }
 function toApiDateTime(value: string) {
   if (!value) return value
@@ -717,7 +727,7 @@ onBeforeUnmount(() => {
 
     <template v-if="tab === 'matches'">
       <template v-if="!selected">
-        <div class="hero-actions"><button class="h5-btn gold" @click="openCreate">＋ 创建比赛</button><button class="h5-btn ghost" @click="refresh">刷新</button></div>
+        <div class="hero-actions"><button class="h5-btn gold" :disabled="createOptionsLoading" @click="openCreate">{{ createOptionsLoading ? '读取模板中…' : '＋ 创建比赛' }}</button><button class="h5-btn ghost" @click="refresh">刷新</button></div>
         <div class="seg three"><button :class="{on: statusFilter===0}" @click="statusFilter=0; loadMatches().catch(fail)">未开始</button><button :class="{on: statusFilter===1}" @click="statusFilter=1; loadMatches().catch(fail)">开放落座</button><button :class="{on: statusFilter===2}" @click="statusFilter=2; loadMatches().catch(fail)">进行中</button></div>
         <div class="list">
           <div class="match" v-for="m in matches" :key="m.id">
@@ -881,8 +891,10 @@ onBeforeUnmount(() => {
       <div v-if="step===1">
         <p class="label">选择后台比赛模板</p>
         <select v-model.number="form.templateId" @change="form.roomIds=[]"><option v-for="t in templates" :key="t.id" :value="t.id">{{ t.name }} · {{ t.tableMode==='MULTI' ? '多桌' : '单桌' }}</option></select>
+        <p v-if="!templates.length" class="muted">后台暂无启用的比赛模板，请先在比赛配置中启用模板。</p>
         <p v-if="cardCosts(selectedTemplate?.config)" class="muted">游戏卡：报名 {{ cardCosts(selectedTemplate?.config).entryQty }} 张 · Rebuy {{ cardCosts(selectedTemplate?.config).rebuyQty }} 张 · Add-on {{ cardCosts(selectedTemplate?.config).addOnQty }} 张</p>
         <p v-if="selectedTemplate?.config?.chipConfig" class="muted">筹码：报名 {{ selectedTemplate.config.chipConfig.initial }} · Rebuy {{ selectedTemplate.config.chipConfig.rebuyChips ?? '待配置' }} · Add-on {{ selectedTemplate.config.chipConfig.addOnChips ?? '待配置' }}</p>
+        <p v-else-if="selectedTemplate?.config?.startingChips" class="muted">旧版模板：入场券 {{ selectedTemplate.config.ticketQty || 1 }} 张 · 初始筹码 {{ selectedTemplate.config.startingChips }}；未配置游戏卡扫码报名。</p>
       </div>
       <div v-if="step===2">
         <p class="label">选用牌桌（{{ isMulti ? '至少两桌' : '单桌' }}）</p>
