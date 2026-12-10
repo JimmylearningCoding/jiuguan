@@ -120,11 +120,14 @@ function clearSession() {
   token.value = ''; me.value = null
   resetPrivateData()
 }
-function fail(e: unknown) {
+function fail(e: unknown, authRequest = false) {
   const status = (e as any)?.response?.status
   const code = (e as any)?.code
   const message = (e as any)?.response?.data?.message
-  if (status === 401) { clearSession(); error.value = '登录已过期，请重新登录'; return }
+  if (status === 401) {
+    if (authRequest) { error.value = message || '手机号或验证码错误，请重新获取验证码'; return }
+    clearSession(); error.value = '登录已过期，请重新登录'; return
+  }
   if ((e as any)?.name === 'OfflineError' || !navigator.onLine) {
     online.value = false
     error.value = '当前网络已断开：数据可能过期，写操作不会离线排队；恢复后请核对提交结果。'
@@ -214,7 +217,7 @@ async function sendCode() {
     debugCode.value = r.debugCode || ''
     startSmsCountdown()
     ok('验证码已发送，5 分钟内有效')
-  } catch (e) { fail(e) }
+  } catch (e) { fail(e, true) }
 }
 async function doLogin() {
   error.value = ''
@@ -235,7 +238,7 @@ async function doLogin() {
     code.value = ''; debugCode.value = ''
     await boot()
     loginOpen.value = false
-  } catch (e) { fail(e) }
+  } catch (e) { fail(e, true) }
 }
 
 function onRegistrationAvatar(e: Event) {
