@@ -1,5 +1,18 @@
 import axios, { type AxiosInstance, type AxiosRequestConfig } from 'axios'
 
+// crypto.randomUUID is unavailable on some browsers when the H5 is opened over a LAN HTTP address.
+export function newUuid(): string {
+  const source = globalThis.crypto
+  if (typeof source?.randomUUID === 'function') return source.randomUUID()
+  const bytes = new Uint8Array(16)
+  if (typeof source?.getRandomValues === 'function') source.getRandomValues(bytes)
+  else for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256)
+  bytes[6] = (bytes[6] & 0x0f) | 0x40
+  bytes[8] = (bytes[8] & 0x3f) | 0x80
+  const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+}
+
 export interface ApiResult<T> {
   code: number
   message: string
@@ -24,7 +37,7 @@ export const http: ApiClient = axios.create({
 http.interceptors.request.use((config) => {
   const token = sessionStorage.getItem('somtop.accessToken')
   if (token) config.headers.Authorization = `Bearer ${token}`
-  config.headers['X-Request-Id'] = crypto.randomUUID()
+  config.headers['X-Request-Id'] = newUuid()
   const storeId = sessionStorage.getItem('somtop.storeId')
   if (storeId) config.headers['X-Store-Id'] = storeId
   return config

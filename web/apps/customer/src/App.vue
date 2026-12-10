@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { customerAvatarUpload, customerLogin, customerLogout, customerMe, customerRegister, customerSms, customerStores, customerSwitchStore, http, type ApiResult } from '@somtop/api-client'
+import { customerAvatarUpload, customerLogin, customerLogout, customerMe, customerRegister, customerSms, customerStores, customerSwitchStore, http, newUuid, type ApiResult } from '@somtop/api-client'
 
 const token = ref(sessionStorage.getItem('somtop.accessToken') || '')
 const phone = ref('')
@@ -777,7 +777,7 @@ async function submitOrder() {
   if (!cart.value.length) { error.value = '购物车为空'; return }
   if (!deliveryPosition.value.trim()) { error.value = '请填写桌位或送达位置'; return }
   submittingOrder.value = true; error.value = ''
-  if (!orderKey.value) orderKey.value = crypto.randomUUID()
+  if (!orderKey.value) orderKey.value = newUuid()
   try {
     ensureOnline()
     const body = { items: cart.value.map(x => ({ itemId: x.itemId, skuId: x.skuId, quantity: x.quantity })), deliveryPosition: deliveryPosition.value.trim(), remark: orderRemark.value.trim() }

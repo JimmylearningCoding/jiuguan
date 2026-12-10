@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { http, login, logout, me, switchStore, type ApiResult } from '@somtop/api-client'
+import { http, login, logout, me, newUuid, switchStore, type ApiResult } from '@somtop/api-client'
 import DateTimePicker from '@somtop/ui/src/DateTimePicker.vue'
 const token = ref(sessionStorage.getItem('somtop.accessToken') || '')
 const account = ref({ tenantCode: 'somtop', username: localStorage.getItem('somtop.dealer.username') || '', password: '' })
@@ -392,12 +392,12 @@ function chooseSeat(t:any, n:number) {
   seatTarget.value={tableId:t.id,seatNo:n,tableName:t.tableName}; seatSid.value=''
 }
 function actionKey(action: string) {
-  if (!eventKeys.value[action]) eventKeys.value[action] = crypto.randomUUID()
+  if (!eventKeys.value[action]) eventKeys.value[action] = newUuid()
   return eventKeys.value[action]
 }
 function openPlayerActions(p: any) {
   playerAction.value = p
-  eventKeys.value = { zero: crypto.randomUUID(), rebuy: crypto.randomUUID(), addon: crypto.randomUUID(), drop: crypto.randomUUID(), withdraw: crypto.randomUUID() }
+  eventKeys.value = { zero: newUuid(), rebuy: newUuid(), addon: newUuid(), drop: newUuid(), withdraw: newUuid() }
   error.value = ''
 }
 function applyBattleDetail(detail: any) {
@@ -468,7 +468,7 @@ async function withdrawPlayer() {
 }
 function openSettlement() {
   settleRows.value = selected.value.players.filter((p:any) => ![3,4].includes(p.status)).map((p:any) => ({ sid:p.sid, name:p.name, rank:null, score:0 }))
-  settleKey.value = crypto.randomUUID(); settleOpen.value = true
+  settleKey.value = newUuid(); settleOpen.value = true
 }
 async function submitSettlement() {
   if (settleSubmitting.value) return
@@ -505,7 +505,7 @@ async function voidBattle() {
 }
 
 function openCreate() {
-  createKey.value = crypto.randomUUID()
+  createKey.value = newUuid()
   form.value.templateId = templates.value[0]?.id || 0; form.value.roomIds = []
   if (!form.value.openTime) { const t = defaultTimes(); form.value.openTime = t.open; form.value.startTime = t.start }
   step.value = 1; createOpen.value = true
