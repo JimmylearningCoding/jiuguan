@@ -26,7 +26,7 @@ def main():
  check('live categories',{'精酿','啤酒','软饮','威士忌'}.issubset(names),str(names))
  suffix=time.strftime('%H%M%S')
  s,x=call(a,'POST','/api/v1/catalog/categories',{'name':'冒烟品类'+suffix,'sort':500,'status':1},t); check('category create',s==200,str(x)); cid=x['data']['id']
- body={'categoryId':cid,'itemType':'PRODUCT','name':'冒烟商品'+suffix,'unit':'瓶','description':'冒烟','iconUrl':'','sellStatus':1,'sort':10,'skus':[{'skuCode':'SMOKE-'+suffix,'cashPriceCent':1234,'unitsPrice':2000}],'components':[],'optionGroups':[{'name':'杯型','selectionType':1,'values':['小杯','大杯'],'sort':10}]}
+ body={'categoryId':cid,'itemType':'PRODUCT','name':'冒烟商品'+suffix,'unit':'瓶','description':'冒烟','iconUrl':'','sellStatus':1,'sort':10,'skus':[{'skuCode':'SMOKE-'+suffix,'cashPriceCent':1234,'unitsPrice':2000,'drinkCardItemId':1003}],'components':[],'optionGroups':[{'name':'杯型','selectionType':1,'values':['小杯','大杯'],'sort':10}]}
  s,x=call(a,'POST','/api/v1/catalog/items',body,t); check('item create',s==200 and x['data']['categoryId']==cid,str(x)); iid=x['data']['id']
  check('cash/units price',x['data']['skus'][0]['cashPriceCent']==1234 and x['data']['skus'][0]['unitsPrice']==2000,str(x))
  check('spec groups',x['data']['optionGroups'][0]['values']==['小杯','大杯'],str(x))

@@ -20,7 +20,7 @@ class SmsCodeServiceTest {
         SmsSender sender = mock(SmsSender.class);
         when(redis.opsForValue()).thenReturn(values);
         when(values.setIfAbsent(anyString(), eq("1"), eq(Duration.ofSeconds(60)))).thenReturn(true, false);
-        SmsCodeService service = new SmsCodeService(redis, "123456", true, sender);
+        SmsCodeService service = new SmsCodeService(redis, "123456", true, 60, sender);
 
         assertEquals("123456", service.send(1L, "13800000000"));
         assertThrows(BusinessException.class, () -> service.send(1L, "13800000000"));

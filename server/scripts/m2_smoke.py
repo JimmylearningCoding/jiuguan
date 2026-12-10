@@ -134,9 +134,10 @@ def main():
                 {"itemType": "PACKAGE", "name": "M2 Smoke Package " + suffix, "unit": "份",
                  "description": "smoke", "sellStatus": 1, "isCore": 0,
                  "skus": [{"skuCode": "M2-SMOKE", "cashPriceCent": 9900}],
-                 "components": [{"compItemId": 1001, "compType": "TICKET", "quantity": 2, "expireDays": 30}]},
+                 "components": [{"compItemId": 1201, "compType": "GAME_CARD", "quantity": 2, "expireDays": 30},
+                                {"compItemId": 1003, "compType": "DRINK_CARD", "quantity": 1, "expireDays": 30}]},
                 token)
-    check("catalog item create", s == 200 and len(d["data"]["components"]) == 1, str(d))
+    check("catalog item create", s == 200 and len(d["data"]["components"]) == 2, str(d))
     item_id = d["data"]["id"]
     s, d = call(a, "DELETE", f"/api/v1/catalog/items/{item_id}", token=token)
     check("catalog item disable", s == 200, str(d))

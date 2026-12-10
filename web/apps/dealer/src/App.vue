@@ -60,6 +60,9 @@ const settleKey = ref('')
 const createOpen = ref(false)
 const creating = ref(false)
 const createKey = ref('')
+const actionDialog = ref<any>(null)
+const actionSubmitting = ref(false)
+const actionError = ref('')
 const step = ref(1)
 const pad2 = (n: number) => String(n).padStart(2, '0')
 function localDateTime(d: Date) { return `${d.getFullYear()}-${pad2(d.getMonth()+1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}` }
@@ -454,9 +457,25 @@ async function submitSettlement() {
     applyBattleDetail(detail); settleOpen.value = false; ok('比赛已结算')
   } catch (e) { fail(e) } finally { settleSubmitting.value = false }
 }
+function openActionDialog(title: string, fields: any[], submit: (v: any) => Promise<void>, description = '') {
+  actionError.value = ''; actionDialog.value = { title, description, fields, submit }
+}
+function closeActionDialog() { if (!actionSubmitting.value) actionDialog.value = null }
+async function submitActionDialog() {
+  if (!actionDialog.value || actionSubmitting.value) return
+  const values: any = {}; for (const f of actionDialog.value.fields) values[f.key] = f.value
+  actionSubmitting.value = true; actionError.value = ''
+  try { await actionDialog.value.submit(values); actionDialog.value = null }
+  catch (e) { fail(e); actionError.value = (e as any)?.message || '操作失败' }
+  finally { actionSubmitting.value = false }
+}
+
 async function voidBattle() {
-  const reason = window.prompt('作废原因'); if (!reason) return
-  try { await apiPost(`/v1/battles/${selected.value.battle.id}/void`, { reason, confirm: true }, idem('void')); ok('已作废'); await reloadBattle() } catch (e) { fail(e) }
+  openActionDialog('作废比赛', [{ key:'reason', label:'作废原因', type:'textarea', value:'' }], async (v) => {
+    if (!String(v.reason || '').trim()) throw new Error('请填写作废原因')
+    await apiPost(`/v1/battles/${selected.value.battle.id}/void`, { reason:v.reason.trim(), confirm:true }, idem('void'))
+    ok('已作废'); await reloadBattle()
+  }, `确认作废「${selected.value.battle.name}」？作废后不能继续现场操作。`)
 }
 
 function openCreate() {
@@ -492,10 +511,15 @@ async function submitCreate() {
 }
 
 async function payOrder(o: any) {
-  const method = window.prompt('收款方式：CASH / POS_CARD / POS_QR / TRANSFER / BALANCE / TICKET / DEBT / COMP', 'CASH'); if (!method) return
-  const body: any = { method: method.toUpperCase() }
-  if (body.method === 'TICKET') { body.ticketItemId = Number(window.prompt('券 itemId', '1001')); body.ticketQty = 1 }
-  try { await apiPost(`/v1/orders/${o.id}/pay`, body, idem('pay')); ok('收款成功'); await loadOrders() } catch (e) { fail(e) }
+  openActionDialog('历史订单收款', [
+    { key:'method', label:'收款方式', type:'select', value:'CASH', options:['CASH','POS_CARD','POS_QR','TRANSFER','BALANCE','TICKET','DEBT','COMP'].map(x=>({value:x,label:x})) },
+    { key:'ticketItemId', label:'券道具 ID（TICKET 时填写）', type:'number', value:1001 },
+    { key:'ticketQty', label:'券数量（TICKET 时填写）', type:'number', value:1 }
+  ], async (v) => {
+    const body: any = { method:String(v.method).toUpperCase() }
+    if (body.method === 'TICKET') { body.ticketItemId = Number(v.ticketItemId); body.ticketQty = Number(v.ticketQty) || 1 }
+    await apiPost(`/v1/orders/${o.id}/pay`, body, idem('pay')); ok('收款成功'); await loadOrders()
+  }, `订单 #${o.id} · ${o.playerName}。新套餐/饮品订单不得使用此入口。`)
 }
 async function deliverOrder(o: any) {
   if (!permitted('order:deliver')) { error.value = '当前账号没有订单交付权限'; return }
@@ -503,9 +527,14 @@ async function deliverOrder(o: any) {
   try { await apiPost(`/v1/orders/${o.id}/deliver`); ok('已交付'); await loadOrders() } catch (e) { fail(e) }
 }
 async function refundOrder(o: any) {
-  const amount = Number(window.prompt('退款金额（元）', String((o.paidCent - o.refundedCent) / 100))) * 100
-  const reason = window.prompt('退款原因', '现场退款'); if (!reason) return
-  try { await apiPost(`/v1/orders/${o.id}/refund`, { amountCent: Math.round(amount), reason, method: 'CASH' }, idem('refund')); ok('退款已登记'); await loadOrders() } catch (e) { fail(e) }
+  openActionDialog('历史订单退款', [
+    { key:'amount', label:'退款金额（元）', type:'number', value:Number(((o.paidCent - o.refundedCent) / 100).toFixed(2)) },
+    { key:'reason', label:'退款原因', type:'textarea', value:'现场退款' }
+  ], async (v) => {
+    const amount = Number(v.amount); if (!Number.isFinite(amount) || amount <= 0) throw new Error('请输入正确退款金额')
+    await apiPost(`/v1/orders/${o.id}/refund`, { amountCent:Math.round(amount*100), reason:String(v.reason||'').trim() || '现场退款', method:'CASH' }, idem('refund'))
+    ok('退款已登记'); await loadOrders()
+  }, `仅历史非套餐/非饮品订单可走现金退款；订单 #${o.id}`)
 }
 
 async function openPlayer(p: any) {
@@ -524,29 +553,42 @@ async function confirmPackage() {
   } catch(e) { fail(e) } finally { confirmingPackage.value=false }
 }
 async function createPlayer() {
-  const name = window.prompt('玩家名称'); if (!name) return
-  const phone = window.prompt('手机号（可选）') || ''
-  try { await apiPost('/v1/players', { name, phone }); ok('玩家已创建'); await loadPlayers() } catch (e) { fail(e) }
+  openActionDialog('新增玩家', [
+    { key:'name', label:'玩家名称', type:'text', value:'' },
+    { key:'phone', label:'手机号（可选）', type:'text', value:'' }
+  ], async (v) => {
+    if (!String(v.name || '').trim()) throw new Error('请输入玩家名称')
+    await apiPost('/v1/players', { name:v.name.trim(), phone:v.phone || '' }); ok('玩家已创建'); await loadPlayers()
+  })
 }
 async function adjustWallet() {
-  const direction = (window.prompt('CREDIT / DEBIT', 'CREDIT') || '').toUpperCase()
-  const yuan = Number(window.prompt('金额（元）', '10')); if (!yuan) return
-  const reason = window.prompt('原因', '现场调整'); if (!reason) return
-  const body: any = { direction, amountCent: Math.round(yuan * 100), reason }
-  if (direction === 'CREDIT') { body.principalCent = Math.round(yuan * 100); body.bonusCent = 0 }
-  try { assets.value = await apiPost(`/v1/players/${assets.value.player.sid}/wallet-adjustments`, body, idem('wallet')); ok('余额已调整'); await loadPlayers() } catch (e) { fail(e) }
+  openActionDialog('玩家余额调整', [
+    { key:'direction', label:'方向', type:'select', value:'CREDIT', options:[{value:'CREDIT',label:'增加'},{value:'DEBIT',label:'扣减'}] },
+    { key:'amount', label:'金额（元）', type:'number', value:10 },
+    { key:'reason', label:'原因', type:'textarea', value:'现场调整' }
+  ], async (v) => {
+    const amount = Number(v.amount); if (!Number.isFinite(amount) || amount <= 0) throw new Error('请输入正确金额')
+    const body: any = { direction:v.direction, amountCent:Math.round(amount*100), reason:String(v.reason||'').trim() || '现场调整' }
+    if (v.direction === 'CREDIT') { body.principalCent = Math.round(amount*100); body.bonusCent = 0 }
+    assets.value = await apiPost(`/v1/players/${assets.value.player.sid}/wallet-adjustments`, body, idem('wallet')); ok('余额已调整'); await loadPlayers()
+  })
 }
 async function adjustItem() {
-  const itemId = Number(window.prompt('券 itemId', '1001')); if (!itemId) return
-  const quantity = Number(window.prompt('数量/Units', '1')); if (!quantity) return
-  const direction = (window.prompt('CREDIT / DEBIT', 'CREDIT') || '').toUpperCase()
-  const reason = window.prompt('原因', '现场调整'); if (!reason) return
-  try { assets.value = await apiPost(`/v1/players/${assets.value.player.sid}/item-adjustments`, { itemId, quantity, direction, reason, expireDays: 30 }, idem('item')); ok('券卡已调整') } catch (e) { fail(e) }
+  openActionDialog('玩家券卡调整', [
+    { key:'itemId', label:'券/卡道具 ID', type:'number', value:1001 },
+    { key:'quantity', label:'数量 / Units', type:'number', value:1 },
+    { key:'direction', label:'方向', type:'select', value:'CREDIT', options:[{value:'CREDIT',label:'增加'},{value:'DEBIT',label:'扣减'}] },
+    { key:'reason', label:'原因', type:'textarea', value:'现场调整' }
+  ], async (v) => {
+    const itemId = Number(v.itemId), quantity = Number(v.quantity); if (!itemId || !Number.isFinite(quantity) || quantity <= 0) throw new Error('请输入正确的道具和数量')
+    assets.value = await apiPost(`/v1/players/${assets.value.player.sid}/item-adjustments`, { itemId, quantity, direction:v.direction, reason:String(v.reason||'').trim() || '现场调整', expireDays:30 }, idem('item')); ok('券卡已调整')
+  })
 }
 async function clearDebt(d: any) {
-  const amount = Number(window.prompt('清欠金额（元）', String((d.amountCent - d.paidCent) / 100))) * 100
-  if (!amount) return
-  try { await apiPost(`/v1/players/${assets.value.player.sid}/debts/${d.id}/clear`, { amountCent: Math.round(amount), remark: '现场清欠' }); ok('已清欠'); assets.value = await apiGet<any>(`/v1/players/${assets.value.player.sid}/assets`) } catch (e) { fail(e) }
+  openActionDialog('清欠', [{ key:'amount', label:'清欠金额（元）', type:'number', value:Number(((d.amountCent-d.paidCent)/100).toFixed(2)) }], async (v) => {
+    const amount = Number(v.amount); if (!Number.isFinite(amount) || amount <= 0) throw new Error('请输入正确金额')
+    await apiPost(`/v1/players/${assets.value.player.sid}/debts/${d.id}/clear`, { amountCent:Math.round(amount*100), remark:'现场清欠' }); ok('已清欠'); assets.value = await apiGet<any>(`/v1/players/${assets.value.player.sid}/assets`)
+  })
 }
 
 function money(c: number | null | undefined) { return '¥' + ((c || 0) / 100).toFixed(2) }
@@ -713,6 +755,19 @@ onBeforeUnmount(() => {
       <button class="primary" :disabled="settleSubmitting" @click="submitSettlement">{{ settleSubmitting ? '结算中…' : '确认结算，结算后只读' }}</button>
     </div></div>
 
+    <div v-if="actionDialog" class="modal-bg" @click.self="closeActionDialog"><div class="modal">
+      <div class="modal-head"><b>{{ actionDialog.title }}</b><button class="ghost" :disabled="actionSubmitting" @click="closeActionDialog">关闭</button></div>
+      <p v-if="actionDialog.description" class="muted">{{ actionDialog.description }}</p>
+      <div v-for="f in actionDialog.fields" :key="f.key" class="action-field">
+        <label>{{ f.label }}</label>
+        <select v-if="f.type==='select'" v-model="f.value" :disabled="actionSubmitting"><option v-for="o in f.options" :key="o.value" :value="o.value">{{ o.label }}</option></select>
+        <textarea v-else-if="f.type==='textarea'" v-model="f.value" :disabled="actionSubmitting"></textarea>
+        <input v-else v-model="f.value" :type="f.type==='number'?'number':'text'" :disabled="actionSubmitting" />
+      </div>
+      <p v-if="actionError" class="error">{{ actionError }}</p>
+      <div class="modal-actions"><button :disabled="actionSubmitting" @click="closeActionDialog">取消</button><button class="primary" :disabled="actionSubmitting" @click="submitActionDialog">{{ actionSubmitting?'处理中…':'确认' }}</button></div>
+    </div></div>
+
     <div v-if="createOpen" class="modal-bg" @click.self="createOpen=false"><div class="modal">
       <div class="modal-head"><b>创建比赛</b><span>步骤 {{ step }}/5</span></div>
       <div class="steps"><i v-for="n in 5" :key="n" :class="{on:n<=step}"></i></div>
@@ -752,14 +807,14 @@ h1{font-size:32px;margin:8px 0 4px}.login p{color:var(--st-muted);font-size:12px
 .player-row{display:flex;justify-content:space-between;align-items:center;padding:10px;margin-bottom:5px}.player-row b{font-size:12px}.player-row small{display:block;color:#9c9489;font-size:9px;margin-top:3px}.player-row.clickable{cursor:pointer}.money{text-align:right}.money b{display:block;font-size:12px}.money small{font-size:9px;color:#9c9489}
 .order{padding:11px;margin-bottom:7px}.order-top{display:flex;justify-content:space-between;font-size:12px}.order-meta{font-size:9px;color:#9c9489;margin-top:5px}.order-card-consume{font-size:11px;color:#d5ad74;margin-top:7px}.search{display:flex;gap:6px;margin:8px 0}.search input{flex:1;background:#171514;border:1px solid #3a352e;color:#f5f2eb;border-radius:7px;padding:10px;font-size:12px}.search button{background:#c9aa6e;color:#1b150b;border:0;border-radius:7px;padding:0 12px;font-weight:700}.wallet{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin:8px 0}.wallet div{padding:9px}.wallet small{display:block;color:#9c9489;font-size:9px}.wallet b{display:block;font-size:16px;margin-top:3px}.batch{display:flex;align-items:center;gap:6px;padding:9px;margin-bottom:5px;font-size:11px}.batch b{margin-left:auto;color:#d5ad74}.batch small{display:block;color:#6f6961;font-size:9px}.mini{background:#b52a32;border:0;color:#fff;border-radius:4px;padding:4px 6px;font-size:9px}.ok{color:#7fc79a;font-size:11px}.muted{color:#9c9489;font-size:10px;line-height:1.5}
 .bottom{position:fixed;left:50%;bottom:0;transform:translateX(-50%);width:100%;max-width:430px;display:grid;grid-template-columns:repeat(6,1fr);padding:7px 0 13px;background:#101012;border-top:1px solid #242428;z-index:10}.bottom button{border:0;background:transparent;color:#8a857c;display:flex;flex-direction:column;align-items:center;gap:2px;font-size:9px}.bottom button i{width:20px;height:20px;border:1px solid currentColor;border-radius:6px;display:grid;place-items:center;font-size:10px;font-style:normal}.bottom button.on{color:#c9aa6e}.bottom button.on i{border-color:#c9aa6e;background:rgba(201,170,110,.14)}
-.modal-bg{position:fixed;inset:0;background:rgba(0,0,0,.75);backdrop-filter:blur(4px);display:flex;align-items:flex-end;justify-content:center;z-index:30}.modal{width:100%;max-width:430px;background:#141416;border-radius:16px 16px 0 0;padding:16px;border-top:1px solid #5a4a30;max-height:82vh;overflow:auto}.modal-head{display:flex;justify-content:space-between;align-items:center;padding-bottom:10px;border-bottom:1px solid #2b2b2f;margin-bottom:10px}.modal-head b{font-size:14px}.modal-head span{font-size:10px;color:#9c9489}.ghost{background:transparent;color:#9c9489;border:1px solid #343438;border-radius:6px;padding:5px 8px;font-size:10px}.steps{display:flex;gap:5px;margin:8px 0}.steps i{height:3px;flex:1;background:#2b2b2f;border-radius:2px}.steps i.on{background:#c9aa6e}.label{color:#9c9489;font-size:11px;margin:8px 0 5px}.modal select,.modal input{width:100%;background:#0b0b0c;border:1px solid #343438;color:#f4ede1;border-radius:6px;padding:10px;margin-bottom:6px;font-size:12px}.room-choice label{display:flex;align-items:center;gap:9px;padding:8px 3px;font-size:12px}.modal .room-choice input{width:18px;height:18px;margin:0;padding:0;accent-color:#c9aa6e}.confirm p{font-size:12px;color:#cfc7bb;margin:5px 0}.modal-actions{display:flex;gap:8px;margin-top:12px}.modal-actions button{flex:1;border:1px solid #343438;border-radius:7px;padding:10px;background:#141416;color:#cfc7bb;font-size:12px}.modal-actions .primary{background:#c9aa6e;color:#1b150b;border:0;font-weight:800}.modal .primary{width:100%;padding:10px;border:0;border-radius:7px;background:#c9aa6e;color:#1b150b;font-weight:800}
+.modal-bg{position:fixed;inset:0;background:rgba(0,0,0,.75);backdrop-filter:blur(4px);display:flex;align-items:flex-end;justify-content:center;z-index:30}.modal{width:100%;max-width:430px;background:#141416;border-radius:16px 16px 0 0;padding:16px;border-top:1px solid #5a4a30;max-height:82vh;overflow:auto}.modal-head{display:flex;justify-content:space-between;align-items:center;padding-bottom:10px;border-bottom:1px solid #2b2b2f;margin-bottom:10px}.modal-head b{font-size:14px}.modal-head span{font-size:10px;color:#9c9489}.ghost{background:transparent;color:#9c9489;border:1px solid #343438;border-radius:6px;padding:5px 8px;font-size:10px}.steps{display:flex;gap:5px;margin:8px 0}.steps i{height:3px;flex:1;background:#2b2b2f;border-radius:2px}.steps i.on{background:#c9aa6e}.label{color:#9c9489;font-size:11px;margin:8px 0 5px}.modal select,.modal input,.modal textarea,.action-field textarea{width:100%;background:#0b0b0c;border:1px solid #343438;color:#f4ede1;border-radius:6px;padding:10px;margin-bottom:6px;font-size:12px}.room-choice label{display:flex;align-items:center;gap:9px;padding:8px 3px;font-size:12px}.modal .room-choice input{width:18px;height:18px;margin:0;padding:0;accent-color:#c9aa6e}.confirm p{font-size:12px;color:#cfc7bb;margin:5px 0}.modal-actions{display:flex;gap:8px;margin-top:12px}.modal-actions button{flex:1;border:1px solid #343438;border-radius:7px;padding:10px;background:#141416;color:#cfc7bb;font-size:12px}.modal-actions .primary{background:#c9aa6e;color:#1b150b;border:0;font-weight:800}.modal .primary{width:100%;padding:10px;border:0;border-radius:7px;background:#c9aa6e;color:#1b150b;font-weight:800}
 .assignment-panel{margin:8px 0}.assignment-panel h3{margin:0;font-size:13px}.assignment-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;border-top:1px solid #2b2b2f;padding:9px 0}.assignment-row>div:first-child{flex:1;min-width:110px}.assignment-row b{display:block;font-size:12px}.assignment-row small{display:block;color:#9c9489;font-size:9px;margin-top:3px;line-height:1.5}.assignment-manager{display:flex;gap:5px;align-items:center;width:100%}.assignment-manager .st-select{flex:1;min-width:0}.assignment-audit{border-top:1px solid #343438;margin-top:5px;padding-top:8px}.assignment-audit summary{cursor:pointer;color:#d5ad74;font-size:11px}.assignment-audit h4{font-size:10px;color:#d5ad74;margin:10px 0 4px}.assignment-audit div{padding:2px 0}.live-rules{margin:8px 0}.live-rules>b{font-size:12px}.event-stats{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0}.event-stats div{background:#0b0b0c;border:1px solid #343438;border-radius:7px;padding:10px}.event-stats small{display:block;color:#9c9489;font-size:10px}.event-stats b{display:block;color:#e8d3ad;font-size:18px;margin-top:4px}.event-btn{margin-top:8px;min-height:48px}.zero-prompt{background:#2a241b;border:1px solid #5a4a30;color:#e8d3ad;border-radius:7px;padding:10px;font-size:11px;line-height:1.6;margin:10px 0}.modal-actions .danger{color:#f08a8f;border-color:#6d262c}.settle-row{display:grid;grid-template-columns:1fr 80px 90px;gap:7px;align-items:center;margin-bottom:6px}.settle-row b{font-size:12px}.settle-row input{margin:0;min-width:0}
 
 /* P08：窄屏、安全区、键盘视口与离线状态。 */
 .login{min-height:100dvh}.login input{box-sizing:border-box;min-height:48px}.h5{min-height:100dvh;padding-bottom:calc(92px + env(safe-area-inset-bottom,0px))}
 .offline-banner{margin:0 0 10px;padding:10px 12px;border:1px solid #8a6a2f;border-radius:8px;background:#2a241b;color:#e8d3ad;font-size:11px;line-height:1.6}
 .h5-btn,.h5-btn.sm,.event-btn{min-height:48px}.head-btn{min-width:48px}.head-btn,.back,.quick-actions button,.seg button,.search button,.search input,.modal .primary,.modal-actions button,.modal-head .ghost,.mini{min-height:48px}.seat{min-height:48px;font-size:9px}.seat small{font-size:8px}
-.bottom{padding-bottom:calc(13px + env(safe-area-inset-bottom,0px))}.bottom button{min-height:48px}.h5>.modal-bg{position:fixed}.modal{box-sizing:border-box;max-height:82dvh;padding-bottom:calc(16px + env(safe-area-inset-bottom,0px));scroll-padding-block:16px calc(96px + env(safe-area-inset-bottom,0px));overscroll-behavior:contain}.modal-actions{position:sticky;bottom:0;z-index:2;background:#141416;padding:12px 0 4px}.modal select,.modal input{box-sizing:border-box;min-height:48px}.room-choice label{min-height:48px}
+.bottom{padding-bottom:calc(13px + env(safe-area-inset-bottom,0px))}.bottom button{min-height:48px}.h5>.modal-bg{position:fixed}.modal{box-sizing:border-box;max-height:82dvh;padding-bottom:calc(16px + env(safe-area-inset-bottom,0px));scroll-padding-block:16px calc(96px + env(safe-area-inset-bottom,0px));overscroll-behavior:contain}.modal-actions{position:sticky;bottom:0;z-index:2;background:#141416;padding:12px 0 4px}.modal select,.modal input,.modal textarea{box-sizing:border-box;min-height:48px}.action-field{margin-bottom:8px}.action-field label{display:block;color:#9c9489;font-size:11px;margin-bottom:5px}.action-field textarea{height:76px;padding:10px;resize:vertical;background:#0b0b0c;border:1px solid #343438;color:#f4ede1;border-radius:6px;font-size:12px}.room-choice label{min-height:48px}
 @media(max-width:380px){.h5{padding-left:12px;padding-right:12px}.bottom button{font-size:8px}.table-oval{padding:12px;gap:6px}.settle-row{grid-template-columns:minmax(0,1fr) 64px 72px}}
 @media(max-height:600px){.modal{max-height:calc(100dvh - 12px);border-radius:12px 12px 0 0}.modal-actions{position:static}}
 </style>

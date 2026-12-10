@@ -20,6 +20,9 @@ const privacyOpen = ref(false)
 const privacyAccepted = ref(localStorage.getItem('somtop.customer.privacy') === 'accepted')
 const loginOpen = ref(false)
 const publicLoading = ref(false)
+const manualSeatOpen = ref(false)
+const manualRoom = ref(''); const manualSeatNo = ref(''); const manualSeatError = ref('')
+const profileOpen = ref(false); const profileName = ref(''); const profileError = ref('')
 const smsSeconds = ref(0)
 let smsTimer: ReturnType<typeof setInterval> | undefined
 const seatIntent = ref<{ storeId: number; battleId: number; tableId: number; roomId: number; seatNo: number } | null>(null)
@@ -387,11 +390,14 @@ async function confirmSeat() {
     ok(`${intent.seatNo} 号座已确认`)
   } catch (e) { fail(e); await querySeat(intent.roomId, intent.seatNo) } finally { seating.value = false }
 }
-async function scanSeat() {
-  const roomId = Number(window.prompt('桌号 roomId', '1')); if (!roomId) return
-  const seatNo = Number(window.prompt('座位号', '1')); if (!seatNo) return
+function openManualSeat() { manualRoom.value=''; manualSeatNo.value=''; manualSeatError.value=''; manualSeatOpen.value=true }
+async function submitManualSeat() {
+  const roomId = Number(manualRoom.value), seatNo = Number(manualSeatNo.value)
+  if (!roomId || !seatNo || roomId <= 0 || seatNo <= 0) { manualSeatError.value='请输入正确的桌号和座位号'; return }
   await querySeat(roomId, seatNo)
+  if (!error.value) manualSeatOpen.value=false
 }
+async function scanSeat() { openManualSeat() }
 async function scanCamera() {
   const BD = (window as any).BarcodeDetector
   if (!BD || !navigator.mediaDevices?.getUserMedia) { await scanSeat(); return }
@@ -471,9 +477,16 @@ async function submitOrder() {
 async function refreshOrderState() {
   try { await Promise.all([loadOrders(), loadAssets(), loadHome()]); ok('订单与酒卡余额已刷新') } catch (e) { fail(e) }
 }
-async function updateProfile() {
-  const nickname = window.prompt('昵称', me.value?.nickname || '顾客'); if (!nickname) return
-  try { ensureOnline(); const result = await http.patch<ApiResult<any>>('/v1/customer/profile', { nickname: nickname.trim(), avatarUrl: me.value?.avatarUrl || null }); if (result.code !== 0) throw new Error(result.message); await loadAssets(); ok('资料已更新') } catch (e) { fail(e) }
+function openProfile() { profileName.value=me.value?.nickname || '顾客'; profileError.value=''; profileOpen.value=true }
+async function submitProfile() {
+  const nickname = profileName.value.trim()
+  if (!nickname) { profileError.value='请输入昵称'; return }
+  try {
+    ensureOnline()
+    const result = await http.patch<ApiResult<any>>('/v1/customer/profile', { nickname, avatarUrl: me.value?.avatarUrl || null })
+    if (result.code !== 0) throw new Error(result.message)
+    profileOpen.value=false; await loadAssets(); ok('资料已更新')
+  } catch (e) { profileError.value=(e as any)?.message || '资料更新失败' }
 }
 
 let reconnecting = false
@@ -603,7 +616,7 @@ onBeforeUnmount(() => {
       <div class="c-section"><h3>我的订单</h3><button class="privacy-link" @click="loadOrders().catch(fail)">刷新</button></div><div class="c-card"><div class="c-row" v-for="o in orders" :key="o.id"><span>#{{ o.id }} · {{ o.deliveryType==='DRINK_CARD'?'酒卡饮品':'POS 套餐' }}</span><b>{{ o.deliveryType==='DRINK_CARD'?cardUnits(o.drinkCardUnits):money(o.totalCent) }}</b></div><div v-if="!orders.length" class="c-empty">暂无订单</div></div>
       <div class="c-section"><h3>我的礼包</h3><span>{{ gifts.length }} 个</span></div><div class="c-card"><div class="c-row" v-for="g in gifts" :key="g.id"><span>{{ g.giftName }}<small class="st-tiny">{{ g.code }}</small></span><b>{{ giftStatus(g.status) }}</b></div><div v-if="!gifts.length" class="c-empty">暂无礼包</div></div>
       <div class="c-section"><h3>历史欠费</h3><span>{{ debts.length }} 笔</span></div><div class="c-card"><div class="c-row" v-for="d in debts" :key="d.id"><span>{{ d.bizType }} · {{ d.remark || '欠费' }}</span><b>{{ money(d.amountCent-d.paidCent) }}</b></div><div v-if="!debts.length" class="c-empty">无欠费</div></div>
-      <div class="c-card"><button class="c-primary" @click="updateProfile">编辑资料</button><button class="c-primary ghost" style="margin-top:8px" @click="doLogout">退出登录</button></div>
+      <div class="c-card"><button class="c-primary" @click="openProfile">编辑资料</button><button class="c-primary ghost" style="margin-top:8px" @click="doLogout">退出登录</button></div>
     </template>
 
     <nav class="c-bottom"><button :class="{on:tab==='home'}" @click="tab='home';loadHome().catch(fail)"><i>⌂</i>首页</button><button :class="{on:tab==='ranking'}" @click="tab='ranking';changePeriod(rankingPeriod)"><i>♛</i>荣誉榜</button><button :class="{on:tab==='rank'}" @click="tab='rank';loadRank().catch(fail)"><i>◈</i>段位</button><button :class="{on:tab==='order'}" @click="tab='order';loadOrders().catch(fail)"><i>▤</i>服务</button><button :class="{on:tab==='profile'}" @click="tab='profile';loadProfilePage()"><i>◉</i>我的</button></nav>
@@ -643,6 +656,8 @@ onBeforeUnmount(() => {
       </div>
       <button v-if="battleDetail?.battle?.status===1" class="c-primary" style="margin-top:10px" @click="scanCamera">{{ myBattlePlayer?.seatNo ? '重扫核对座位' : '扫码确认座位' }}</button>
     </section>
+    <div v-if="manualSeatOpen" class="c-modal-bg" @click.self="manualSeatOpen=false"><div class="c-modal"><div class="c-row"><h3>输入桌位</h3><button class="st-btn ghost sm" @click="manualSeatOpen=false">关闭</button></div><p class="muted">摄像头不可用时，可手动输入桌号/座位号完成定位。</p><div class="c-field"><span>桌号 roomId</span><input v-model="manualRoom" inputmode="numeric" placeholder="例如：1" /></div><div class="c-field"><span>座位号</span><input v-model="manualSeatNo" inputmode="numeric" placeholder="例如：1" /></div><p v-if="manualSeatError" class="error">{{ manualSeatError }}</p><button class="c-primary" @click="submitManualSeat">查询座位</button></div></div>
+    <div v-if="profileOpen" class="c-modal-bg" @click.self="profileOpen=false"><div class="c-modal"><div class="c-row"><h3>编辑资料</h3><button class="st-btn ghost sm" @click="profileOpen=false">关闭</button></div><div class="c-field"><span>昵称</span><input v-model="profileName" maxlength="20" placeholder="请输入昵称" /></div><p v-if="profileError" class="error">{{ profileError }}</p><button class="c-primary" @click="submitProfile">保存</button></div></div>
     <div v-if="storeModal" class="c-modal-bg" @click.self="!switching && (storeModal=false)"><div class="c-modal"><div class="c-row"><h3>选择门店</h3><button class="st-btn ghost sm" :disabled="switching" @click="storeModal=false">关闭</button></div><p class="muted">切换后将重新签发会话，并清空旧店比赛、购物车、资产和订单页面数据。</p><button class="store-option" :class="{current:s.id===storeId}" v-for="s in stores" :key="s.id" :disabled="switching" @click="changeStore(s.id)"><span><b>{{ s.name }}</b><small>{{ s.address || '暂无地址' }} · ID {{ s.id }}</small></span><strong>{{ s.id===storeId ? '当前门店' : '选择' }}</strong></button><div v-if="!stores.length" class="c-empty">暂无门店，请联系工作人员</div></div></div>
     <div v-if="seatResult" class="c-modal-bg" @click.self="seatResult=null"><div class="c-modal">
       <div class="c-row"><h3>座位确认</h3><button class="st-btn ghost sm" @click="seatResult=null">关闭</button></div>

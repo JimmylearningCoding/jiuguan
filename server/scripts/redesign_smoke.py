@@ -39,18 +39,19 @@ def main():
     s,x=call(c,'POST','/api/v1/customer/auth/login',{'storeId':11,'phone':'13800000000','code':'123456'}); ct=x['data']['accessToken']
     s,x=call(c,'GET','/api/v1/customer/home',token=ct); check('home notices',s==200 and any(n['title']=='重构冒烟公告' for n in x['data']['notices']),str(x))
     s,x=call(a,'DELETE',f'/api/v1/notices/{nid}',token=at); check('notice delete',s==200,str(x))
-    # Rebuy 上限
-    dl,_=client(); s,x=call(dl,'POST','/api/v1/auth/login',{'tenantCode':'somtop','username':'dealer','password':'dealer123','terminal':'dealer'}); dt=x['data']['accessToken']
+    # H5 游戏卡 Rebuy 契约
     suffix=time.strftime('%H%M%S')
+    s,x=call(a,'POST','/api/v1/players/1005204/item-adjustments',{'itemId':1201,'direction':'CREDIT','quantity':5,'expireDays':30,'reason':'redesign H5'},at,{'Idempotency-Key':'redesign-gift-'+suffix}); check('game cards grant',s==200,str(x))
+    dl,_=client(); s,x=call(dl,'POST','/api/v1/auth/login',{'tenantCode':'somtop','username':'dealer','password':'dealer123','terminal':'dealer'}); dt=x['data']['accessToken']
     s,x=call(dl,'POST','/api/v1/rooms',{'name':'重构桌'+suffix,'seatCount':9},dt); room=x['data']['id']
-    s,x=call(dl,'POST','/api/v1/battles',{'templateId':1,'roomIds':[room],'name':'重构赛'+suffix,'openTime':'2026-12-09 19:00:00','startTime':'2026-12-09 20:00:00'},dt); bid=x['data']['battle']['id']; tid=x['data']['tables'][0]['id']
+    s,x=call(dl,'POST','/api/v1/battles',{'templateId':4,'roomIds':[room],'name':'重构赛'+suffix,'openTime':'2026-12-10 10:00:00','startTime':'2026-12-10 20:00:00'},dt); bid=x['data']['battle']['id']; tid=x['data']['tables'][0]['id']
     call(dl,'POST',f'/api/v1/battles/{bid}/open-seating',token=dt)
     call(dl,'POST',f'/api/v1/battles/{bid}/players',{'sid':'1005204'},dt)
     call(dl,'POST',f'/api/v1/battles/{bid}/players/1005204/seat',{'tableId':tid,'seatNo':1},dt)
     call(dl,'POST',f'/api/v1/battles/{bid}/start',token=dt)
-    s,x=call(dl,'POST',f'/api/v1/battles/{bid}/players/1005204/rebuy',{},dt,{'Idempotency-Key':'redesign-rebuy-'+suffix}); check('rebuy first',s==200,str(x))
-    s,x=call(dl,'POST',f'/api/v1/battles/{bid}/players/1005204/rebuy',{},dt,{'Idempotency-Key':'redesign-rebuy2-'+suffix}); check('rebuy limit 422',s==422,str(x))
-    call(a,'PUT','/api/v1/admin/store-settings',{'rebuyLimit':0},at)
+    s,x=call(dl,'POST',f'/api/v1/battles/{bid}/tables/{tid}/claim',token=dt); check('table claim',s==200,str(x))
+    s,x=call(dl,'POST',f'/api/v1/battles/{bid}/players/1005204/chips-zero',{'tableId':tid},dt,{'Idempotency-Key':'redesign-zero-'+suffix}); check('chips zero',s==200,str(x))
+    s,x=call(dl,'POST',f'/api/v1/battles/{bid}/players/1005204/rebuy',{'tableId':tid},dt,{'Idempotency-Key':'redesign-rebuy-'+suffix}); check('rebuy first',s==200,str(x))
     print(f'\nALL PASS: {passed} assertions'); return 0
 if __name__=='__main__':
     try: sys.exit(main())

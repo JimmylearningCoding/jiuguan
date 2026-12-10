@@ -29,7 +29,12 @@ def main():
     check("dealer login", s == 200 and x["data"]["user"]["audience"] == "dealer", str(x))
     t = x["data"]["accessToken"]
     s, x = call(d, "GET", "/api/v1/dealer/overview", token=t)
-    check("overview", s == 200 and all(k in x["data"] for k in ("todaySalesCent", "todayOrders", "activeBattles", "workMinutes")), str(x))
+    check("dealer overview denied", s == 403, str(x))
+    owner, _ = client()
+    s, x = call(owner, "POST", "/api/v1/auth/login", {"tenantCode": "somtop", "username": "admin", "password": "admin123"})
+    check("owner login", s == 200, str(x)); ot = x["data"]["accessToken"]
+    s, x = call(owner, "GET", "/api/v1/dealer/overview?period=today", token=ot)
+    check("overview", s == 200 and all(k in x["data"] for k in ("packageSalesCent", "packageOrders", "gameCardsConsumed", "drinkCardUnitsConsumed", "activeBattles", "workMinutes")), str(x))
     s, x = call(d, "GET", "/api/v1/dealer/work-logs", token=t)
     check("work logs", s == 200 and isinstance(x["data"], list), str(x))
     s, x = call(d, "GET", "/api/v1/battle-templates", token=t)

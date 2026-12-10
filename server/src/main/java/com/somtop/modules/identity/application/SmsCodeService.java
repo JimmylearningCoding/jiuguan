@@ -18,21 +18,26 @@ public class SmsCodeService {
     private final String fixedCode;
     private final boolean exposeCode;
     private final SmsSender smsSender;
+    private final int cooldownSeconds;
 
     public SmsCodeService(StringRedisTemplate redis,
                           @Value("${somtop.sms.fixed-code:}") String fixedCode,
                           @Value("${somtop.sms.expose-code:false}") boolean exposeCode,
+                          @Value("${somtop.sms.cooldown-seconds:60}") int cooldownSeconds,
                           SmsSender smsSender) {
         this.redis = redis;
         this.fixedCode = fixedCode;
         this.exposeCode = exposeCode;
+        this.cooldownSeconds = cooldownSeconds;
         this.smsSender = smsSender;
     }
 
     public String send(Long tenantId, String phone) {
-        Boolean allowed = redis.opsForValue().setIfAbsent(cooldownKey(tenantId, phone), "1", Duration.ofSeconds(60));
-        if (!Boolean.TRUE.equals(allowed)) {
-            throw new BusinessException(ErrorCode.RATE_LIMITED, "验证码已发送，请 60 秒后再试");
+        if (cooldownSeconds > 0) {
+            Boolean allowed = redis.opsForValue().setIfAbsent(cooldownKey(tenantId, phone), "1", Duration.ofSeconds(cooldownSeconds));
+            if (!Boolean.TRUE.equals(allowed)) {
+                throw new BusinessException(ErrorCode.RATE_LIMITED, "验证码已发送，请 " + cooldownSeconds + " 秒后再试");
+            }
         }
         String code = fixedCode == null || fixedCode.isBlank()
                 ? String.format("%06d", RANDOM.nextInt(1_000_000)) : fixedCode;
@@ -41,7 +46,7 @@ public class SmsCodeService {
             smsSender.send(phone, code);
             return exposeCode ? code : null;
         } catch (RuntimeException e) {
-            redis.delete(cooldownKey(tenantId, phone));
+            if (cooldownSeconds > 0) redis.delete(cooldownKey(tenantId, phone));
             throw e;
         }
     }
