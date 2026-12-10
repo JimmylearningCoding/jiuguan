@@ -35,7 +35,11 @@ const ranks = computed(() => {
   const n = Math.max(0, Math.min(50, Number(cfg.value.rewardRanks) || 0))
   return Array.from({ length:n }, (_,i)=>i+1)
 })
-const rewardOptions = computed(() => items.value.filter(i => ['TICKET','DRINK_CARD'].includes(i.itemType)))
+const rewardOptions = computed(() => [
+  items.value.find(i => i.itemType === 'DRINK_CARD' && i.name.trim() === '酒卡') || drinkCardOptions.value[0],
+  items.value.find(i => i.id === Number(cfg.value.gameCard?.itemId) && i.itemType === 'TICKET' && i.name.includes('游戏卡'))
+    || items.value.find(i => i.itemType === 'TICKET' && i.name.includes('游戏卡')),
+].filter(Boolean))
 const blindLevels = computed(() => (cfg.value.blind || []).filter((level:any)=>level.kind !== 'BREAK').map((_:any,index:number)=>index+1))
 
 function money(v:any){ return v == null ? '—' : `¥${(Number(v)/100).toFixed(2)}` }
@@ -47,7 +51,7 @@ function rewardItemOptions(itemId:any){
   const current=items.value.find(i=>Number(i.id)===Number(itemId))
   return current && !rewardOptions.value.some(i=>Number(i.id)===Number(itemId)) ? [...rewardOptions.value,current] : rewardOptions.value
 }
-function rewardType(item:any){ return item.itemType==='DRINK_CARD'?'酒卡':item.itemType==='TICKET'?'游戏卡 / 券':'已有道具' }
+function rewardType(item:any){ return item.itemType==='DRINK_CARD'?'酒卡':'游戏卡' }
 function isDrinkReward(itemId:any){ return items.value.find(i=>Number(i.id)===Number(itemId))?.itemType==='DRINK_CARD' }
 function rewardQuantity(item:any){ return isDrinkReward(item.itemId) ? Number(item.count||0)/1000 : Number(item.count||0) }
 function setRewardQuantity(item:any,value:string){ const quantity=Number(value); item.count=isDrinkReward(item.itemId) ? Math.round(quantity*1000) : quantity }
@@ -282,7 +286,7 @@ onMounted(async()=>{ await load(); openRequest() })
           <div class="form-row"><label>积分</label><input v-model.number="reward.score" type="number" min="0" step="1" class="st-input score-input" /></div>
           <div class="other-head"><b>奖品</b><button type="button" class="st-btn ghost sm" :disabled="!rewardOptions.length" @click="addRankItem(reward)">＋添加酒卡 / 游戏卡</button></div>
           <div v-for="(item,itemIndex) in reward.items" :key="itemIndex" class="reward-item-row">
-            <div class="form-row"><label>奖品</label><select v-model.number="item.itemId" class="st-select" @change="changeRewardItem(item)"><option v-for="option in rewardItemOptions(item.itemId)" :key="option.id" :value="option.id">{{ rewardType(option) }} · {{ option.name }}</option></select></div>
+            <div class="form-row"><label>奖品</label><select v-model.number="item.itemId" class="st-select" @change="changeRewardItem(item)"><option v-for="option in rewardItemOptions(item.itemId)" :key="option.id" :value="option.id" :disabled="!rewardOptions.some(i=>i.id===option.id)">{{ rewardOptions.some(i=>i.id===option.id) ? rewardType(option) : '原有奖品（保留）' }}</option></select></div>
             <div class="form-row"><label>{{ isDrinkReward(item.itemId) ? '酒卡（张）' : '游戏卡（张）' }}</label><input :value="rewardQuantity(item)" @input="setRewardQuantity(item,($event.target as HTMLInputElement).value)" type="number" :min="isDrinkReward(item.itemId) ? 0.5 : 1" :step="isDrinkReward(item.itemId) ? 0.5 : 1" class="st-input" /></div>
             <button type="button" class="st-btn link danger-text" @click="removeRankItem(reward,itemIndex)">删除奖品</button>
           </div>
