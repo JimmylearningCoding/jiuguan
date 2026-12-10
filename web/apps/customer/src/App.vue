@@ -307,9 +307,13 @@ async function loadCatalog() { catalog.value = await get<any>('/v1/catalog/publi
 async function loadAssets() {
   try {
     const r = await get<any>('/v1/customer/profile')
+    if (r.customer) me.value = { ...me.value, ...r.customer }
+    if (!r.player || !r.player.sid) {
+      assetNotOpened.value = true; assets.value = {}; debts.value = []; gifts.value = []; itemLogs.value = []; walletLogs.value = []; journey.value = []
+      return
+    }
     assetNotOpened.value = false
     assets.value = r.assets || {}
-    if (r.customer) me.value = { ...me.value, ...r.customer }
     const d = await get<any[]>('/v1/customer/debts')
     debts.value = d || []
     gifts.value = await get<any[]>('/v1/customer/gifts')

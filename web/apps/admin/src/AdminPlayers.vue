@@ -35,6 +35,14 @@ async function loadLogs(type: 'wallet'|'item') {
 async function create() {
   try { const r=await http.post<ApiResult<any>>('/v1/players',form.value); if(r.code!==0) throw new Error(r.message); modal.value=false; form.value={name:'',phone:''}; msg.value='玩家已创建'; await loadList() } catch(e){ err.value=e instanceof Error?e.message:'创建失败' }
 }
+async function openCard() {
+  try {
+    if (!form.value.phone.trim()) throw new Error('请输入顾客登录手机号')
+    const r=await http.post<ApiResult<any>>('/v1/players/open-card',{phone:form.value.phone.trim(),name:form.value.name.trim()})
+    if(r.code!==0) throw new Error(r.message)
+    modal.value=false; form.value={name:'',phone:''}; msg.value=`开卡成功：${r.data.sid}，已绑定顾客`; await loadList()
+  } catch(e){ err.value=e instanceof Error?e.message:'开卡失败' }
+}
 async function editPlayer(p:any) {
   const name=window.prompt('玩家名称',p.name); if(name===null) return
   const phone=window.prompt('手机号',p.phone||'')||''
@@ -120,7 +128,7 @@ onMounted(()=>{ if(isAssets.value && props.sid) loadAssets(props.sid); else load
       </div>
     </template>
 
-    <div v-if="modal" class="st-modal-bg" @click.self="modal=false"><div class="st-modal"><div class="st-panel-head"><h2>新增玩家</h2><button class="st-btn ghost sm" @click="modal=false">关闭</button></div><div class="st-filterbar"><input v-model="form.name" class="st-input" placeholder="玩家名称"/><input v-model="form.phone" class="st-input" placeholder="手机号（顾客登录凭据）"/></div><button class="st-btn primary" @click="create">创建玩家</button></div></div>
+    <div v-if="modal" class="st-modal-bg" @click.self="modal=false"><div class="st-modal"><div class="st-panel-head"><h2>新增玩家 / 开卡绑定顾客</h2><button class="st-btn ghost sm" @click="modal=false">关闭</button></div><div class="st-filterbar"><input v-model="form.name" class="st-input" placeholder="玩家名称"/><input v-model="form.phone" class="st-input" placeholder="顾客登录手机号"/></div><p class="st-tiny" style="margin-bottom:10px">「开卡/绑定顾客」会查找已用该手机号登录的顾客，创建或绑定玩家资产；普通新增玩家不绑定顾客。</p><div class="st-inline"><button class="st-btn ghost" @click="create">仅新增玩家</button><button class="st-btn primary" @click="openCard">开卡 / 绑定顾客</button></div></div></div>
   </div>
 </template>
 

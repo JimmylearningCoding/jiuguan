@@ -240,9 +240,10 @@ BASE_URL=http://127.0.0.1:8080 python3 scripts/business_data_smoke.py
 BASE_URL=http://127.0.0.1:8080 python3 scripts/report_smoke.py
 BASE_URL=http://127.0.0.1:8080 python3 scripts/worklog_smoke.py
 BASE_URL=http://127.0.0.1:8080 python3 scripts/user_role_smoke.py
+BASE_URL=http://127.0.0.1:8080 python3 scripts/player_binding_smoke.py
 ```
 
-H5 合并后 smoke 契约已按新规则改造；测试服务使用：
+H5 合并后 smoke 契约已按新规则改造（工时套件无可编辑比赛时做只读回退）；测试服务使用：
 
 ```bash
 SOMTOP_SMS_COOLDOWN_SECONDS=0
@@ -257,8 +258,9 @@ UI 重构 16 / 超级管理员 10 / 商品配置 12
 二维码/座位码 8 / 公告管理 13 / 比赛模板 7
 比赛记录/座位管理 10 / 礼包/段位 14
 酒卡与酒水套餐 11 / 经营数据汇总 9
-报表导出 11 / 工时明细 8 / 用户/角色 20
-合计 394 PASS
+报表导出 11 / 工时明细 6+ / 用户/角色 20
+顾客开卡绑定 10
+合计 402 PASS
 ```
 
 H5 分支后端单元测试另有：

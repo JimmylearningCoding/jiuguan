@@ -1,6 +1,8 @@
 package com.somtop.modules.identity.application;
 
 import com.somtop.common.api.ErrorCode;
+import com.somtop.common.context.TenantContext;
+import com.somtop.common.context.TenantInfo;
 import com.somtop.common.exception.BusinessException;
 import com.somtop.common.security.JwtService;
 import com.somtop.common.security.JwtUser;
@@ -13,6 +15,7 @@ import com.somtop.modules.tenant.domain.StoreEntity;
 import com.somtop.modules.tenant.domain.TenantEntity;
 import com.somtop.modules.tenant.infrastructure.StoreMapper;
 import com.somtop.modules.tenant.infrastructure.TenantMapper;
+import com.somtop.modules.player.application.PlayerService;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
@@ -30,16 +33,18 @@ public class CustomerAuthService {
     private final SmsCodeService smsCodeService;
     private final JwtService jwtService;
     private final RefreshTokenService refreshTokenService;
+    private final PlayerService playerService;
 
     public CustomerAuthService(StoreMapper storeMapper, TenantMapper tenantMapper, CustomerMapper customerMapper,
                                SmsCodeService smsCodeService, JwtService jwtService,
-                               RefreshTokenService refreshTokenService) {
+                               RefreshTokenService refreshTokenService, PlayerService playerService) {
         this.storeMapper = storeMapper;
         this.tenantMapper = tenantMapper;
         this.customerMapper = customerMapper;
         this.smsCodeService = smsCodeService;
         this.jwtService = jwtService;
         this.refreshTokenService = refreshTokenService;
+        this.playerService = playerService;
     }
 
     public String sendCode(Long storeId, String phone) {
@@ -65,9 +70,17 @@ public class CustomerAuthService {
             throw new BusinessException(ErrorCode.FORBIDDEN, "账号已停用");
         }
         customerMapper.touchLogin(customer.id);
+        bindPlayerWithContext(store, customer);
         String access = jwtService.issue(customer.id.toString(), store.tenantId, store.id, "customer", Set.of("customer:self"), null, 1800);
         String refresh = refreshTokenService.issue(customer.id.toString(), store.tenantId, store.id, "customer", Duration.ofDays(30));
         return new SessionResult(access, 1800, refresh, new CustomerVO(customer.id, customer.phone, customer.nickname));
+    }
+
+    private void bindPlayerWithContext(StoreEntity store, CustomerEntity customer) {
+        TenantInfo previous = TenantContext.get();
+        TenantContext.set(new TenantInfo(store.tenantId, store.id, customer.id, "customer", null));
+        try { playerService.autoBindUnlinked(store.tenantId, store.id, customer); }
+        finally { if (previous == null) TenantContext.clear(); else TenantContext.set(previous); }
     }
 
     public List<StoreVO> stores(JwtUser principal, Long sourceStoreId) {
@@ -100,6 +113,7 @@ public class CustomerAuthService {
         if (!store.tenantId.equals(customer.tenantId) || !store.tenantId.equals(principal.tenantId())) {
             throw new BusinessException(ErrorCode.FORBIDDEN, "不能切换到其他租户门店");
         }
+        bindPlayerWithContext(store, customer);
         String access = jwtService.issue(customer.id.toString(), store.tenantId, store.id,
                 "customer", Set.of("customer:self"), null, 1800);
         String refresh = refreshTokenService.issue(customer.id.toString(), store.tenantId, store.id,
@@ -121,6 +135,7 @@ public class CustomerAuthService {
         if (!store.tenantId.equals(customer.tenantId)) {
             throw new BusinessException(ErrorCode.FORBIDDEN, "门店不属于当前顾客租户");
         }
+        bindPlayerWithContext(store, customer);
         String access = jwtService.issue(customer.id.toString(), store.tenantId, store.id,
                 "customer", Set.of("customer:self"), null, 1800);
         String nextRefresh = refreshTokenService.issue(customer.id.toString(), store.tenantId, store.id,
@@ -137,6 +152,7 @@ public class CustomerAuthService {
         if (customer == null || !customer.tenantId.equals(principal.tenantId()) || customer.status == null || customer.status != 1) {
             throw new BusinessException(ErrorCode.UNAUTHORIZED, "账号不存在或已停用");
         }
+        playerService.autoBindUnlinked(principal.tenantId(), principal.storeId(), customer);
         return Map.of("id", customer.id, "phone", customer.phone, "nickname", customer.nickname,
                 "audience", "customer", "tenantId", customer.tenantId, "storeId", principal.storeId());
     }

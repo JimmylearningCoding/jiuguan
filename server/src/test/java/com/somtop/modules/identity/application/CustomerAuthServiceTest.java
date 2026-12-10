@@ -6,6 +6,7 @@ import com.somtop.common.security.JwtUser;
 import com.somtop.common.security.RefreshTokenService;
 import com.somtop.modules.identity.domain.CustomerEntity;
 import com.somtop.modules.identity.infrastructure.CustomerMapper;
+import com.somtop.modules.player.application.PlayerService;
 import com.somtop.modules.tenant.domain.StoreEntity;
 import com.somtop.modules.tenant.infrastructure.StoreMapper;
 import com.somtop.modules.tenant.infrastructure.TenantMapper;
@@ -30,11 +31,12 @@ class CustomerAuthServiceTest {
     @Mock SmsCodeService smsCodeService;
     @Mock JwtService jwtService;
     @Mock RefreshTokenService refreshTokenService;
+    @Mock PlayerService playerService;
     CustomerAuthService service;
 
     @BeforeEach
     void setUp() {
-        service = new CustomerAuthService(storeMapper, tenantMapper, customerMapper, smsCodeService, jwtService, refreshTokenService);
+        service = new CustomerAuthService(storeMapper, tenantMapper, customerMapper, smsCodeService, jwtService, refreshTokenService, playerService);
     }
 
     @Test

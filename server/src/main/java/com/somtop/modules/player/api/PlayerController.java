@@ -36,6 +36,12 @@ public class PlayerController {
         return ApiResult.ok(playerService.create(request.name(), request.phone(), request.avatarUrl()));
     }
 
+    @PostMapping("/open-card")
+    @PreAuthorize("@perm.has('player:create')")
+    public ApiResult<PlayerVO> openCard(@Valid @RequestBody OpenCardRequest request) {
+        return ApiResult.ok(playerService.openCard(request.phone(), request.name(), request.avatarUrl()));
+    }
+
     @GetMapping("/{sid}")
     @PreAuthorize("@perm.has('player:view')")
     public ApiResult<AssetSummary> get(@PathVariable String sid) {
