@@ -25,6 +25,10 @@ public class OrderController {
         return ApiResult.ok(orderService.page(status, keyword, page, pageSize));
     }
 
+    @GetMapping("/orders/dealer-context")
+    @PreAuthorize("@perm.has('order:view')")
+    public ApiResult<Map<String, Object>> dealerContext() { return ApiResult.ok(orderService.dealerContext()); }
+
     @PostMapping("/orders")
     @PreAuthorize("@perm.has('order:create')")
     public ApiResult<OrderDetailVO> create(@Valid @RequestBody CreateOrderRequest request,
@@ -45,7 +49,10 @@ public class OrderController {
 
     @GetMapping("/orders/{id}")
     @PreAuthorize("@perm.has('order:view')")
-    public ApiResult<OrderDetailVO> detail(@PathVariable Long id) { return ApiResult.ok(orderService.detail(id)); }
+    public ApiResult<OrderDetailVO> detail(@PathVariable Long id) {
+        orderService.requireDealerOrderScope(id);
+        return ApiResult.ok(orderService.detail(id));
+    }
 
     @PostMapping("/orders/{id}/pay")
     @PreAuthorize("@perm.has('payment:create')")
@@ -56,7 +63,10 @@ public class OrderController {
 
     @PostMapping("/orders/{id}/deliver")
     @PreAuthorize("@perm.has('order:deliver')")
-    public ApiResult<OrderDetailVO> deliver(@PathVariable Long id) { return ApiResult.ok(orderService.deliver(id)); }
+    public ApiResult<OrderDetailVO> deliver(@PathVariable Long id) {
+        orderService.requireDealerOrderScope(id);
+        return ApiResult.ok(orderService.deliver(id));
+    }
 
     @PostMapping("/orders/{id}/cancel")
     @PreAuthorize("@perm.has('order:cancel')")

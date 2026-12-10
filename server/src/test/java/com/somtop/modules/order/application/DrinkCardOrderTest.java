@@ -10,6 +10,8 @@ import com.somtop.modules.item.domain.ItemEntity;
 import com.somtop.modules.item.infrastructure.ComponentMapper;
 import com.somtop.modules.item.infrastructure.ItemMapper;
 import com.somtop.modules.item.infrastructure.SkuMapper;
+import com.somtop.modules.identity.domain.MembershipView;
+import com.somtop.modules.identity.infrastructure.MembershipMapper;
 import com.somtop.modules.order.api.dto.OrderDtos.*;
 import com.somtop.modules.order.domain.OrderEntity;
 import com.somtop.modules.order.domain.OrderItemEntity;
@@ -53,10 +55,23 @@ class DrinkCardOrderTest {
     @Mock AuditService auditService;
     @Mock ObjectMapper objectMapper;
     @Mock CustomerAppService customerAppService;
+    @Mock MembershipMapper membershipMapper;
     @InjectMocks OrderService service;
 
     @BeforeEach void setUp() { TenantContext.set(new TenantInfo(1L, 11L, 7L, "dealer", 3L)); }
     @AfterEach void tearDown() { TenantContext.clear(); }
+
+    @Test void dealerOrdersAreScopedToAssignedTablesAndOtherTablesCannotBeDelivered() {
+        MembershipView role = new MembershipView(); role.storeId = 11L; role.roleKey = "DEALER";
+        when(membershipMapper.listByUser(1L, 7L)).thenReturn(List.of(role));
+        when(orderMapper.pageForAssignedDealer(1L, 11L, 7L, null, null, 0, 20)).thenReturn(List.of());
+        when(orderMapper.countForAssignedDealer(1L, 11L, 7L, null, null)).thenReturn(0L);
+        assertEquals(0, service.page(null, null, 1, 20).total());
+        verify(orderMapper, never()).page(any(), any(), any(), any(), anyInt(), anyInt());
+        assertThrows(BusinessException.class, () -> service.requireDealerOrderScope(55L));
+        when(orderMapper.countDealerOrderAccess(1L, 11L, 7L, 56L)).thenReturn(1L);
+        service.requireDealerOrderScope(56L);
+    }
 
     @Test void rejectsCashPaymentCancellationAndRefundForDrinkOrder() {
         OrderEntity order = drinkOrder();

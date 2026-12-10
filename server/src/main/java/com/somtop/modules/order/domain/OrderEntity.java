@@ -18,6 +18,8 @@ public class OrderEntity {
     public Long drinkCardUnits;
     public String deliveryType;
     public String deliveryPosition;
+    public Long deliveryBattleId;
+    public Long deliveryTableId;
     public String remark;
     public Long operatorId;
     public LocalDateTime completedAt;

@@ -15,6 +15,8 @@ public class OrderView {
     public Long refundedCent;
     public String deliveryType;
     public String deliveryPosition;
+    public Long deliveryBattleId;
+    public Long deliveryTableId;
     public String remark;
     public Integer itemCount;
     public LocalDateTime createdAt;

@@ -83,7 +83,7 @@ class BattleSeatReservationTest {
     @Test void expiredPendingSeatCannotConsumeCardAndCanBeReservedAgainAfterRelease() {
         BattlePlayerEntity pending = new BattlePlayerEntity();
         pending.status = 5; pending.tableId = 22L; pending.seatNo = 4; pending.playerId = 11L;
-        pending.seatedAt = java.time.LocalDateTime.now().minusMinutes(3);
+        pending.seatedAt = java.time.LocalDateTime.now().minusMinutes(6);
         when(players.lock(8L, 9L, 88L, 11L)).thenReturn(pending);
         assertThrows(BusinessException.class, () -> service.joinCustomer(88L));
         verifyNoInteractions(assets);

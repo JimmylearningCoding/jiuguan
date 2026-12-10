@@ -8,6 +8,8 @@ import com.somtop.common.exception.BusinessException;
 import com.somtop.modules.asset.application.AssetService;
 import com.somtop.modules.audit.application.AuditService;
 import com.somtop.modules.item.domain.ItemEntity;
+import com.somtop.modules.identity.domain.MembershipView;
+import com.somtop.modules.identity.infrastructure.MembershipMapper;
 import com.somtop.modules.item.domain.ComponentEntity;
 import com.somtop.modules.item.domain.SkuEntity;
 import com.somtop.modules.item.infrastructure.ComponentMapper;
@@ -51,11 +53,13 @@ public class OrderService {
     private final ObjectMapper objectMapper;
     private final QrCodeService qrCodeService;
     private final CustomerAppService customerAppService;
+    private final MembershipMapper membershipMapper;
 
     public OrderService(OrderMapper orderMapper, OrderItemMapper itemMapper, PaymentMapper paymentMapper,
                         RefundMapper refundMapper, PlayerMapper playerMapper, ItemMapper catalogItemMapper,
                         SkuMapper skuMapper, ComponentMapper componentMapper, AssetService assetService, AuditService auditService,
-                        ObjectMapper objectMapper, QrCodeService qrCodeService, CustomerAppService customerAppService) {
+                        ObjectMapper objectMapper, QrCodeService qrCodeService, CustomerAppService customerAppService,
+                        MembershipMapper membershipMapper) {
         this.orderMapper = orderMapper;
         this.itemMapper = itemMapper;
         this.paymentMapper = paymentMapper;
@@ -69,14 +73,46 @@ public class OrderService {
         this.objectMapper = objectMapper;
         this.qrCodeService = qrCodeService;
         this.customerAppService = customerAppService;
+        this.membershipMapper = membershipMapper;
+    }
+
+    private boolean isTableDealer() {
+        if (!"dealer".equals(TenantContext.audience())) return false;
+        List<MembershipView> roles = membershipMapper.listByUser(TenantContext.tenantId(), TenantContext.userId());
+        boolean manager = roles.stream().anyMatch(r -> Objects.equals(r.storeId, TenantContext.storeId()) && Set.of("MANAGER", "OWNER").contains(r.roleKey));
+        return !manager;
+    }
+
+    public void requireDealerOrderScope(Long orderId) {
+        if (isTableDealer() && orderMapper.countDealerOrderAccess(TenantContext.tenantId(), TenantContext.storeId(),
+                TenantContext.userId(), orderId) == 0) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "只能操作本人负责牌桌的酒水订单");
+        }
+    }
+
+    public Map<String, Object> dealerContext() {
+        if (!isTableDealer()) return Map.of("pendingCount", 0);
+        Long tenant = TenantContext.tenantId(), store = TenantContext.storeId(), dealer = TenantContext.userId();
+        Map<String, Object> table = orderMapper.currentDealerTable(tenant, store, dealer);
+        long pending = orderMapper.countForAssignedDealer(tenant, store, dealer, 1, null);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("pendingCount", pending);
+        result.put("currentTable", table);
+        return result;
     }
 
     public PageResponse page(Integer status, String keyword, int page, int pageSize) {
         int p = Math.max(1, page); int size = Math.min(100, Math.max(1, pageSize));
         String kw = keyword == null || keyword.isBlank() ? null : keyword.trim();
-        List<OrderVO> rows = orderMapper.page(TenantContext.tenantId(), TenantContext.storeId(), status, kw, (p - 1) * size, size)
+        boolean dealer = isTableDealer();
+        List<OrderVO> rows = (dealer
+                ? orderMapper.pageForAssignedDealer(TenantContext.tenantId(), TenantContext.storeId(), TenantContext.userId(), status, kw, (p - 1) * size, size)
+                : orderMapper.page(TenantContext.tenantId(), TenantContext.storeId(), status, kw, (p - 1) * size, size))
                 .stream().map(this::toVO).toList();
-        return new PageResponse(rows, orderMapper.count(TenantContext.tenantId(), TenantContext.storeId(), status, kw), p, size);
+        long total = dealer
+                ? orderMapper.countForAssignedDealer(TenantContext.tenantId(), TenantContext.storeId(), TenantContext.userId(), status, kw)
+                : orderMapper.count(TenantContext.tenantId(), TenantContext.storeId(), status, kw);
+        return new PageResponse(rows, total, p, size);
     }
 
     public PageResponse pageForCustomer(Long customerId, int page, int pageSize) {
@@ -247,8 +283,13 @@ public class OrderService {
         order.tenantId = TenantContext.tenantId(); order.storeId = TenantContext.storeId();
         order.playerId = player.id; order.status = drinkOrder ? 1 : 0; order.totalCent = total;
         order.drinkCardItemId = drinkCardItemId; order.drinkCardUnits = drinkUnits;
+        Map<String, Object> seat = drinkOrder ? customerAppService.currentSeat() : Map.of();
         order.deliveryType = drinkOrder ? "DRINK_CARD" : req.deliveryType();
-        order.deliveryPosition = drinkOrder ? drinkDeliveryPosition(req) : req.deliveryPosition();
+        order.deliveryPosition = drinkOrder ? drinkDeliveryPosition(req, seat) : req.deliveryPosition();
+        if (seat != null && !seat.isEmpty()) {
+            order.deliveryBattleId = ((Number) seat.get("battleId")).longValue();
+            order.deliveryTableId = ((Number) seat.get("tableId")).longValue();
+        }
         order.remark = req.remark();
         order.operatorId = TenantContext.userId(); order.idempotencyKey = idemKey;
         try { orderMapper.insert(order); }
@@ -274,7 +315,10 @@ public class OrderService {
     }
 
     String drinkDeliveryPosition(CreateOrderRequest req) {
-        Map<String, Object> seat = customerAppService.currentSeat();
+        return drinkDeliveryPosition(req, customerAppService.currentSeat());
+    }
+
+    private String drinkDeliveryPosition(CreateOrderRequest req, Map<String, Object> seat) {
         if (seat != null && !seat.isEmpty()) return seat.get("tableName") + " " + seat.get("seatNo") + "号座";
         String type = req.deliveryType();
         if (type == null || !type.startsWith("BOOTH:")) return req.deliveryPosition();
