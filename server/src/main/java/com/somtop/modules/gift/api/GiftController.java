@@ -79,6 +79,12 @@ public class GiftController {
         return ApiResult.ok(service.vouchers(playerSid, status));
     }
 
+    @GetMapping("/vouchers/lookup")
+    @PreAuthorize("@perm.has('gift:redeem')")
+    public ApiResult<Map<String, Object>> lookup(@RequestParam String code) {
+        return ApiResult.ok(service.lookupVoucher(code));
+    }
+
     @PostMapping("/redeem")
     @PreAuthorize("@perm.has('gift:redeem')")
     public ApiResult<Map<String, Object>> redeem(@Valid @RequestBody RedeemRequest req,

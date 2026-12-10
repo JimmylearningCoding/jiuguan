@@ -39,6 +39,13 @@ const workLogs = ref<any[]>([])
 const gifts = ref<any[]>([])
 const redeemCode = ref('')
 const redeemResult = ref<any>(null)
+const voucherPreview = ref<any>(null)
+const redeeming = ref(false)
+const overviewPeriod = ref<'today'|'yesterday'|'seven'>('today')
+const workPeriod = ref<'week'|'month'>('week')
+const rankingPeriod = ref<'week'|'month'>('week')
+const consumptionRanking = ref<any[]>([])
+const rankingPage = ref(1)
 const keyword = ref('')
 const statusFilter = ref<number | undefined>(0)
 const playerAction = ref<any>(null)
@@ -148,7 +155,7 @@ function resetBusinessData() {
   matches.value = []; templates.value = []; rooms.value = []; orders.value = []; players.value = []
   gifts.value = []; workLogs.value = []; overview.value = {}; selected.value = null; assets.value = null
   assignmentBoard.value = { assignments: [], operations: [], audits: [] }; staffDealers.value = []; transferTargets.value = {}
-  redeemResult.value = null; redeemCode.value = ''; keyword.value = ''; createOpen.value = false
+  redeemResult.value = null; voucherPreview.value = null; redeemCode.value = ''; keyword.value = ''; createOpen.value = false
   playerAction.value = null; eventKeys.value = {}; settleOpen.value = false; settleRows.value = []
   packages.value = []; chosenPackage.value = 0; posReceived.value = false; packageKey.value = ''
   form.value.templateId = 0; form.value.roomIds = []; form.value.name = ''
@@ -205,23 +212,40 @@ async function loadPlayers() {
   players.value = res.rows || []
 }
 async function loadOverview() {
-  const [o, w] = await Promise.all([apiGet<any>('/v1/dealer/overview'), apiGet<any[]>('/v1/dealer/work-logs')])
+  const [o, w] = await Promise.all([
+    permitted('dealer:operation') ? apiGet<any>(`/v1/dealer/overview?period=${overviewPeriod.value}`) : Promise.resolve({}),
+    permitted('dealer:worklog') ? apiGet<any[]>(`/v1/dealer/work-logs?period=${workPeriod.value}`) : Promise.resolve([])
+  ])
   overview.value = o; workLogs.value = w || []
+}
+async function loadConsumptionRanking() {
+  if (!permitted('dealer:operation')) { consumptionRanking.value = []; return }
+  const result = await apiGet<any>(`/v1/dealer/consumption-ranking?period=${rankingPeriod.value}&page=${rankingPage.value}`)
+  consumptionRanking.value = result.rows || []
 }
 async function refresh() {
   try {
     if (tab.value === 'matches') await loadMatches()
     else if (tab.value === 'orders') await loadOrders()
     else if (tab.value === 'players' || tab.value === 'packages') await loadPlayers()
-    else if (tab.value === 'overview') await loadOverview()
+    else if (tab.value === 'overview') await Promise.all([loadOverview(), loadConsumptionRanking()])
+    else if (tab.value === 'gifts') await loadGifts()
     ok('已刷新')
   } catch (e) { fail(e) }
 }
 
-async function loadGifts() { gifts.value = await apiGet<any[]>('/v1/gifts') }
-async function redeemGift() {
+async function loadGifts() { gifts.value = permitted('gift:view') ? await apiGet<any[]>('/v1/gifts') : [] }
+async function lookupGift() {
+  voucherPreview.value = null; redeemResult.value = null
   if (!redeemCode.value.trim()) { error.value = '请输入礼包码'; return }
-  try { redeemResult.value = await apiPost('/v1/gifts/redeem', { code: redeemCode.value.trim() }, idem('gift')); ok('礼包核销成功'); redeemCode.value = '' } catch (e) { fail(e) }
+  try { voucherPreview.value = await apiGet<any>(`/v1/gifts/vouchers/lookup?code=${encodeURIComponent(redeemCode.value.trim())}`) }
+  catch (e) { fail(e) }
+}
+async function redeemGift() {
+  if (!voucherPreview.value?.redeemable || voucherPreview.value.code !== redeemCode.value.trim() || redeeming.value) return
+  redeeming.value = true
+  try { redeemResult.value = await apiPost('/v1/gifts/redeem', { code: redeemCode.value.trim() }, idem('gift')); ok('礼包核销成功'); redeemCode.value = ''; voucherPreview.value = null; await loadGifts() }
+  catch (e) { fail(e); voucherPreview.value = null } finally { redeeming.value = false }
 }
 
 function goTab(t: typeof tab.value) {
@@ -231,7 +255,7 @@ function goTab(t: typeof tab.value) {
   if (t === 'orders') loadOrders().catch(fail)
   if (t === 'players' || t === 'packages') loadPlayers().catch(fail)
   if (t === 'packages') loadPackages().catch(fail)
-  if (t === 'overview') loadOverview().catch(fail)
+  if (t === 'overview') Promise.all([loadOverview(), loadConsumptionRanking()]).catch(fail)
   if (t === 'gifts') loadGifts().catch(fail)
 }
 function fmt(s: string) { return (s || '').replace('T',' ').slice(0,16) }
@@ -600,14 +624,16 @@ onMounted(async () => { if (token.value) await boot() })
     </template>
 
     <template v-if="tab === 'gifts'">
-      <div class="st-h5-card"><h3>礼包核销</h3><p class="muted">输入顾客出示的礼包码，核销后券卡自动入账。</p><div class="search"><input v-model="redeemCode" placeholder="GIFT-XXXX" @keyup.enter="redeemGift" /><button @click="redeemGift">核销</button></div><div v-if="redeemResult" class="ok">已核销 {{ redeemResult.giftName }} · {{ redeemResult.code }}</div></div>
-      <h3 class="sub">可发放礼包</h3><div class="batch" v-for="g in gifts" :key="g.id"><span>{{ g.name }}<small>{{ g.category }} · {{ g.description }}</small></span><b>{{ (g.contents||[]).length }} 项</b></div><div v-if="!gifts.length" class="empty">暂无礼包</div>
+      <div class="st-h5-card"><h3>礼包核销</h3><p class="muted">输入或扫描顾客出示的礼包码，先核对持有人和状态，再确认核销。</p><div class="search"><input v-model="redeemCode" placeholder="GIFT-XXXX" @input="voucherPreview=null" @keyup.enter="lookupGift" /><button @click="lookupGift">查询</button></div><div v-if="voucherPreview" class="st-h5-card"><b>{{ voucherPreview.giftName }}</b><p>{{ voucherPreview.playerName }} · SID {{ voucherPreview.playerSid }}</p><p class="muted">{{ voucherPreview.status===1?'已核销':voucherPreview.expired||voucherPreview.status===2?'已过期/作废':!voucherPreview.stockAvailable?'实物库存不足':'待核销' }} · 有效期 {{ fmt(voucherPreview.expireAt) }}</p><button v-if="voucherPreview.redeemable && permitted('gift:redeem')" class="h5-btn gold" :disabled="redeeming" @click="redeemGift">{{ redeeming?'核销中…':'确认核销此礼包' }}</button></div><div v-if="redeemResult" class="ok">已核销 {{ redeemResult.giftName }} · {{ redeemResult.code }}</div></div>
+      <template v-if="permitted('gift:view')"><h3 class="sub">门店礼包</h3><div class="batch" v-for="g in gifts" :key="g.id"><span>{{ g.name }}<small>{{ g.category }} · {{ g.description }}</small></span><b>{{ (g.contents||[]).length }} 项</b></div><div v-if="!gifts.length" class="empty">暂无礼包</div></template>
 
     </template>
 
     <template v-if="tab === 'overview'">
-      <div class="st-h5-grid"><div class="st-h5-stat"><div class="k">今日营业额</div><div class="v">{{ money(overview.todaySalesCent) }}</div></div><div class="st-h5-stat"><div class="k">今日订单</div><div class="v">{{ overview.todayOrders || 0 }}</div></div><div class="st-h5-stat"><div class="k">进行中比赛</div><div class="v">{{ overview.activeBattles || 0 }}</div></div><div class="st-h5-stat"><div class="k">今日工时</div><div class="v">{{ overview.workMinutes || 0 }} 分</div></div></div>
-      <h3 class="sub">我的工时</h3><div class="player-row" v-for="w in workLogs" :key="w.id"><div><b>{{ w.battleName }}</b><small>{{ w.createdAt }} · {{ w.minutes }} 分钟</small></div><span class="pill">{{ w.status===1?'已确认':'待确认' }}</span></div><div v-if="!workLogs.length" class="empty">暂无工时</div>
+      <template v-if="permitted('dealer:operation')"><div class="seg three"><button v-for="p in (['today','yesterday','seven'] as const)" :key="p" :class="{on:overviewPeriod===p}" @click="overviewPeriod=p;loadOverview().catch(fail)">{{ {today:'今日',yesterday:'昨日',seven:'近7日'}[p] }}</button></div>
+      <div class="st-h5-grid"><div class="st-h5-stat"><div class="k">套餐 POS 实收</div><div class="v">{{ money(overview.packageSalesCent) }}</div></div><div class="st-h5-stat"><div class="k">套餐订单</div><div class="v">{{ overview.packageOrders || 0 }}</div></div><div class="st-h5-stat"><div class="k">报名 / Rebuy / Add-on 游戏卡消耗</div><div class="v">{{ overview.gameCardsConsumed || 0 }} 张</div></div><div class="st-h5-stat"><div class="k">饮品酒卡消耗</div><div class="v">{{ drinkCard(overview.drinkCardUnitsConsumed) }}</div></div><div class="st-h5-stat"><div class="k">进行中比赛</div><div class="v">{{ overview.activeBattles || 0 }}</div></div><div class="st-h5-stat"><div class="k">我的工时</div><div class="v">{{ overview.workMinutes || 0 }} 分</div></div></div>
+      <h3 class="sub">酒卡消费榜</h3><div class="seg"><button :class="{on:rankingPeriod==='week'}" @click="rankingPeriod='week';rankingPage=1;loadConsumptionRanking().catch(fail)">近7日</button><button :class="{on:rankingPeriod==='month'}" @click="rankingPeriod='month';rankingPage=1;loadConsumptionRanking().catch(fail)">本月</button></div><div class="player-row" v-for="(r,i) in consumptionRanking" :key="r.sid"><b>{{ (rankingPage-1)*20+i+1 }} · {{ r.name }}</b><span>{{ drinkCard(r.units) }}</span></div><div v-if="!consumptionRanking.length" class="empty">暂无消费记录</div><div class="card-actions"><button class="h5-btn ghost sm" :disabled="rankingPage===1" @click="rankingPage--;loadConsumptionRanking().catch(fail)">上一页</button><button class="h5-btn ghost sm" :disabled="consumptionRanking.length<20" @click="rankingPage++;loadConsumptionRanking().catch(fail)">下一页</button></div></template>
+      <template v-if="permitted('dealer:worklog')"><h3 class="sub">我的工时</h3><div class="seg"><button :class="{on:workPeriod==='week'}" @click="workPeriod='week';loadOverview().catch(fail)">近7日</button><button :class="{on:workPeriod==='month'}" @click="workPeriod='month';loadOverview().catch(fail)">本月</button></div><div class="player-row" v-for="w in workLogs" :key="w.id"><div><b>{{ w.battleName }}</b><small>{{ fmt(w.createdAt) }} · {{ w.minutes }} 分钟</small></div><span class="pill">{{ w.status===1?'已确认':'待确认' }}</span></div><div v-if="!workLogs.length" class="empty">暂无工时</div></template>
     </template>
 
     <nav class="bottom" :style="{gridTemplateColumns:`repeat(${Object.values(visibleTabs).filter(Boolean).length + (canSwitchStore ? 1 : 0)},1fr)`}"><button v-if="visibleTabs.matches" :class="{on:tab==='matches'}" @click="goTab('matches')"><i>🏆</i>比赛</button><button v-if="visibleTabs.orders" :class="{on:tab==='orders'}" @click="goTab('orders')"><i>🍸</i>酒水</button><button v-if="visibleTabs.players" :class="{on:tab==='players'}" @click="goTab('players')"><i>👥</i>玩家</button><button v-if="visibleTabs.packages" :class="{on:tab==='packages'}" @click="goTab('packages')"><i>🎫</i>套餐</button><button v-if="visibleTabs.gifts" :class="{on:tab==='gifts'}" @click="goTab('gifts')"><i>🎁</i>礼包</button><button v-if="visibleTabs.overview" :class="{on:tab==='overview'}" @click="goTab('overview')"><i>📊</i>概况</button><button v-if="canSwitchStore" @click="storeModal=true"><i>🏪</i>换店</button></nav>

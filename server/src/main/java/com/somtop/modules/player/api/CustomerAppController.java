@@ -100,6 +100,10 @@ public class CustomerAppController {
         return ApiResult.ok(service.logs(type, page, pageSize));
     }
 
+    @GetMapping("/journey")
+    @PreAuthorize("@perm.has('customer:self')")
+    public ApiResult<List<Map<String, Object>>> journey() { return ApiResult.ok(service.journey()); }
+
     @GetMapping("/debts")
     @PreAuthorize("@perm.has('customer:self')")
     public ApiResult<List<DebtEntity>> debts() { return ApiResult.ok(assetService.mine().debts()); }

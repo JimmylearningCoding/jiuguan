@@ -45,8 +45,8 @@ public class RankAdminController {
     @PreAuthorize("@perm.has('rank:view')")
     public ApiResult<Map<String, Object>> overview() {
         Map<String, Object> rank = new LinkedHashMap<>(customerAppService.rank());
-        rank.put("rankings", customerAppService.rankings("rank", "all"));
-        rank.put("cardRankings", customerAppService.rankings("card", "all"));
+        rank.put("rankings", customerAppService.rankingsForAdmin("rank", "all"));
+        rank.put("cardRankings", customerAppService.rankingsForAdmin("card", "all"));
         return ApiResult.ok(rank);
     }
 

@@ -28,7 +28,9 @@ const me = ref<any>(null)
 const home = ref<any>({})
 const rankingType = ref<'rank' | 'card'>('rank')
 const rankingPeriod = ref<'all' | 'week' | 'month'>('all')
+const rankPanel = ref<'rewards'|'logs'|'tiers'>('rewards')
 const rankings = ref<any[]>([])
+const myRanking = computed(() => rankings.value.find((r:any) => r.isMe))
 const rankData = ref<any>({})
 const orders = ref<any[]>([])
 const catalog = ref<any>({ categories: [], items: [] })
@@ -44,6 +46,13 @@ const orderKey = ref('')
 const assets = ref<any>(null)
 const debts = ref<any[]>([])
 const gifts = ref<any[]>([])
+const itemLogs = ref<any[]>([])
+const gameCardLogs = computed(() => itemLogs.value.filter((x:any) => x.cardKind==='GAME_CARD'))
+const drinkCardLogs = computed(() => itemLogs.value.filter((x:any) => x.cardKind==='DRINK_CARD'))
+const walletLogs = ref<any[]>([])
+const journey = ref<any[]>([])
+const assetPanel = ref<'cards'|'wallet'>('cards')
+const itemPage = ref(1)
 const battleDetail = ref<any>(null)
 const battleOpen = ref(false)
 const activeTableId = ref<number | null>(null)
@@ -176,7 +185,7 @@ async function doLogout() { try { await customerLogout() } finally { clearSessio
 
 function resetPrivateData() {
   home.value = {}; rankings.value = []; rankData.value = {}; orders.value = []; catalog.value = { categories: [], items: [] }
-  cart.value = []; assets.value = null; debts.value = []; gifts.value = []; packages.value = []; selectedPackageId.value = 0
+  cart.value = []; assets.value = null; debts.value = []; gifts.value = []; itemLogs.value = []; walletLogs.value = []; journey.value = []; packages.value = []; selectedPackageId.value = 0
   activeCategory.value = null; deliveryPosition.value = ''; orderRemark.value = ''; orderKey.value = ''; submittingOrder.value = false
   battleDetail.value = null; battleOpen.value = false; seatResult.value = null; activeTableId.value = null
   tab.value = 'home'
@@ -241,10 +250,16 @@ async function loadCatalog() { catalog.value = await get<any>('/v1/catalog/publi
 async function loadAssets() {
   const r = await get<any>('/v1/customer/profile')
   assets.value = r.assets || {}
+  if (r.customer) me.value = { ...me.value, ...r.customer }
   const d = await get<any[]>('/v1/customer/debts')
   debts.value = d || []
   gifts.value = await get<any[]>('/v1/customer/gifts')
+  await Promise.all([loadItemLogs(), loadWalletLogs()])
+  journey.value = await get<any[]>('/v1/customer/journey')
 }
+async function loadItemLogs() { const r = await get<any>(`/v1/customer/assets/logs?type=item&page=${itemPage.value}&pageSize=20`); itemLogs.value = r.rows || [] }
+async function loadWalletLogs() { const r = await get<any>('/v1/customer/assets/logs?type=wallet&page=1&pageSize=20'); walletLogs.value = r.rows || [] }
+async function loadProfilePage() { try { await Promise.all([loadAssets(), loadOrders(), loadRank()]) } catch (e) { fail(e) } }
 async function changeRanking(t: 'rank' | 'card') { rankingType.value = t; await loadRankings() }
 async function changePeriod(p: 'all' | 'week' | 'month') { rankingPeriod.value = p; await loadRankings() }
 function openFirstBattle() { if (home.value.battles?.length) openBattle(home.value.battles[0]); else error.value = '暂无比赛' }
@@ -409,7 +424,7 @@ async function refreshOrderState() {
 }
 async function updateProfile() {
   const nickname = window.prompt('昵称', me.value?.nickname || '顾客'); if (!nickname) return
-  try { await http.patch<ApiResult<any>>('/v1/customer/profile', { nickname }); await loadAssets(); ok('资料已更新') } catch (e) { fail(e) }
+  try { const result = await http.patch<ApiResult<any>>('/v1/customer/profile', { nickname: nickname.trim(), avatarUrl: me.value?.avatarUrl || null }); if (result.code !== 0) throw new Error(result.message); await loadAssets(); ok('资料已更新') } catch (e) { fail(e) }
 }
 
 onMounted(async () => {
@@ -464,18 +479,20 @@ onBeforeUnmount(() => { if (smsTimer) clearInterval(smsTimer); window.removeEven
     <template v-if="tab==='ranking'">
       <div class="c-title">荣誉榜</div>
       <div class="c-seg"><button :class="{on:rankingType==='rank'}" @click="changeRanking('rank')">段位榜</button><button :class="{on:rankingType==='card'}" @click="changeRanking('card')">酒卡榜</button></div>
-      <div class="c-seg three"><button :class="{on:rankingPeriod==='week'}" @click="changePeriod('week')">周榜</button><button :class="{on:rankingPeriod==='month'}" @click="changePeriod('month')">月榜</button><button :class="{on:rankingPeriod==='all'}" @click="changePeriod('all')">总榜</button></div>
+      <div class="c-seg three"><button :class="{on:rankingPeriod==='week'}" @click="changePeriod('week')">周榜</button><button :class="{on:rankingPeriod==='month'}" @click="changePeriod('month')">月榜</button><button :class="{on:rankingPeriod==='all'}" @click="changePeriod('all')">本赛季</button></div>
       <div class="rank-head"><h2>{{ currentStore.name || '听花酒馆' }} · {{ rankingType==='rank'?'段位榜':'酒卡榜' }}</h2><p>{{ rankingPeriod==='week'?'本周':rankingPeriod==='month'?'本月':'赛季' }} · {{ rankingType==='rank'?'段位分净增排名':'酒卡获得排名' }}</p></div>
-        <div class="c-card rank-list"><div class="rank-row" v-for="(r,i) in rankings" :key="r.sid"><div class="rank-no" :class="{top:i<3}">{{ i+1 }}</div><div class="rank-avatar">{{ (r.name||'?').slice(0,1) }}</div><div class="rank-who"><b>{{ r.name }}</b><span>{{ r.tierName || '未定级' }} · {{ r.sid }}</span></div><div class="rank-score">{{ rankingType==='card' ? cardUnits(r.score) : (r.score||0) }}<small>{{ rankingType==='card'?'酒卡':'段位分' }}</small></div></div></div>
+        <div class="c-card rank-list"><div class="rank-row" v-for="r in rankings.filter((x:any)=>x.position<=20)" :key="r.position"><div class="rank-no" :class="{top:r.position<=3}">{{ r.position }}</div><div class="rank-avatar">{{ (r.name||'?').slice(0,1) }}</div><div class="rank-who"><b>{{ r.name }}</b><span>{{ r.tierName || '未定级' }}{{ r.isMe?' · 我':'' }}</span></div><div class="rank-score">{{ rankingType==='card' ? cardUnits(r.score) : (r.score||0) }}<small>{{ rankingType==='card'?'酒卡':'段位分' }}</small></div></div></div>
+      <div v-if="myRanking" class="c-card c-row"><b>我的排名：{{ myRanking.position }}</b><span>{{ rankingType==='card'?cardUnits(myRanking.score):`${myRanking.score} 分` }}</span></div>
       <div v-if="!rankings.length" class="c-empty">暂无榜单</div>
     </template>
 
     <template v-if="tab==='rank'">
       <div class="c-title">段位中心</div>
-      <div class="c-card season"><div class="st-kicker" style="color:#d5ad74">CURRENT TIER</div><h2>{{ rankData.tier?.name || '未定级' }}</h2><p>{{ rankData.season?.name || 'S1 赛季' }} · {{ rankData.score || 0 }} 段位分</p><div class="progress"><i :style="{width:progress+'%'}"></i></div><small v-if="nextTier">距 {{ nextTier.name }} 还差 {{ nextTier.minScore - (rankData.score||0) }} 分</small></div>
-      <div class="c-tabs"><span class="on">每日福利</span><span>分值记录</span><span>段位预览</span><span>段位说明</span></div>
-      <div class="c-card"><div class="c-row"><span>连续参赛 2 天</span><b>+5 分</b></div><div class="c-row"><span>每日首胜</span><b>+10 分</b></div><div class="c-row"><span>段位权益</span><b>{{ (rankData.rewards||[]).map((r:any)=>r.itemName+'×'+r.quantity).join(' / ') || '暂无' }}</b></div></div>
-      <div class="c-section"><h3>分值记录</h3><span>RECENT</span></div><div class="c-card"><div class="c-row" v-for="(l,i) in rankData.logs || []" :key="i"><span>{{ l.source }}</span><b :class="{plus:l.score>0}">{{ l.score>0?'+':'' }}{{ l.score }}</b></div><div v-if="!rankData.logs?.length" class="c-empty">暂无记录</div></div>
+      <div class="c-card season"><div class="st-kicker" style="color:#d5ad74">CURRENT TIER</div><h2>{{ rankData.tier?.name || '未定级' }}</h2><p>{{ rankData.season?.name || '暂无当前赛季' }} · {{ rankData.score || 0 }} 段位分</p><div class="progress"><i :style="{width:progress+'%'}"></i></div><small v-if="nextTier">距 {{ nextTier.name }} 还差 {{ nextTier.minScore - (rankData.score||0) }} 分</small></div>
+      <div class="c-seg three"><button :class="{on:rankPanel==='rewards'}" @click="rankPanel='rewards'">当前权益</button><button :class="{on:rankPanel==='logs'}" @click="rankPanel='logs'">分值记录</button><button :class="{on:rankPanel==='tiers'}" @click="rankPanel='tiers'">段位阶梯</button></div>
+      <div v-if="rankPanel==='rewards'" class="c-card"><div class="c-row" v-for="(r,i) in rankData.rewards || []" :key="i"><span>{{ r.itemName || r.rewardType }}</span><b>×{{ r.quantity }}</b></div><div v-if="!rankData.rewards?.length" class="c-empty">当前段位暂无权益</div></div>
+      <div v-if="rankPanel==='logs'" class="c-card"><div class="c-row" v-for="(l,i) in rankData.logs || []" :key="i"><span>{{ l.source }} · {{ String(l.createdAt||'').slice(0,16) }}</span><b :class="{plus:l.score>0}">{{ l.score>0?'+':'' }}{{ l.score }}</b></div><div v-if="!rankData.logs?.length" class="c-empty">暂无记录</div></div>
+      <div v-if="rankPanel==='tiers'" class="c-card"><div class="c-row" v-for="t in rankData.tiers || []" :key="t.id"><span>{{ t.name }}</span><b>{{ t.minScore }} 分起</b></div><div v-if="!rankData.tiers?.length" class="c-empty">暂无段位配置</div></div>
     </template>
 
     <template v-if="tab==='order'">
@@ -493,13 +510,18 @@ onBeforeUnmount(() => { if (smsTimer) clearInterval(smsTimer); window.removeEven
     <template v-if="tab==='profile'">
       <div class="c-title">个人中心</div>
       <div class="store-line">📍 当前门店 <b>{{ currentStore.name || '当前门店' }}</b><button class="privacy-link" @click="storeModal=true">切换门店</button></div>
-      <div class="c-card profile-card"><div class="profile-top"><div class="avatar">{{ (me?.nickname || '顾').slice(0,1) }}</div><div><h3>{{ me?.nickname || '顾客' }}</h3><p class="muted">{{ me?.phone }} · SID {{ myAssets.sid || '—' }}</p></div><span class="tag gold">会员</span></div><div class="c-stats"><div><small>本金</small><b>{{ money(myAssets.principalCent) }}</b></div><div><small>赠金</small><b>{{ money(myAssets.bonusCent) }}</b></div><div><small>段位</small><b>{{ rankData.tier?.name || '未定级' }}</b></div></div></div>
+      <div class="c-card profile-card"><div class="profile-top"><div class="avatar">{{ (me?.nickname || '顾').slice(0,1) }}</div><div><h3>{{ me?.nickname || '顾客' }}</h3><p class="muted">{{ me?.phone }} · SID {{ myAssets.sid || '—' }}</p></div><span class="tag gold">会员</span></div><div class="c-stats"><div><small>游戏卡</small><b>{{ myAssets.gameCardQty || 0 }} 张</b></div><div><small>酒卡</small><b>{{ cardUnits(myAssets.drinkCardUnits) }}</b></div><div><small>段位</small><b>{{ rankData.tier?.name || '未定级' }}</b></div></div></div>
+      <div class="c-section"><h3>我的资产流水</h3><button class="privacy-link" @click="loadAssets">刷新</button></div><div class="c-seg"><button :class="{on:assetPanel==='cards'}" @click="assetPanel='cards'">游戏卡 / 酒卡</button><button :class="{on:assetPanel==='wallet'}" @click="assetPanel='wallet'">历史钱包</button></div>
+      <div v-if="assetPanel==='cards'" class="c-card"><h3>游戏卡流水</h3><div class="c-row" v-for="l in gameCardLogs" :key="l.id"><span>{{ l.itemName }}<small class="st-tiny">{{ l.bizType }} · {{ String(l.createdAt||'').slice(0,16) }}</small></span><b>{{ l.changeQty>0?'+':'' }}{{ l.changeQty }} 张</b></div><div v-if="!gameCardLogs.length" class="c-empty">本页暂无游戏卡流水</div><h3>酒卡流水</h3><div class="c-row" v-for="l in drinkCardLogs" :key="l.id"><span>{{ l.itemName }}<small class="st-tiny">{{ l.bizType }} · {{ String(l.createdAt||'').slice(0,16) }}</small></span><b>{{ l.changeQty>0?'+':'' }}{{ cardUnits(l.changeQty) }}</b></div><div v-if="!drinkCardLogs.length" class="c-empty">本页暂无酒卡流水</div><div class="c-row"><button v-if="itemPage>1" class="c-primary ghost" @click="itemPage--;loadItemLogs().catch(fail)">上一页</button><button v-if="itemLogs.length===20" class="c-primary ghost" @click="itemPage++;loadItemLogs().catch(fail)">下一页</button></div></div>
+      <div v-else class="c-card"><p class="muted">历史钱包余额 {{ money(myAssets.principalCent) }}，赠金 {{ money(myAssets.bonusCent) }}；饮品由酒卡结算。</p><div class="c-row" v-for="l in walletLogs" :key="l.id"><span>{{ l.bizType }} · {{ String(l.createdAt||'').slice(0,16) }}</span><b>{{ l.direction===2?'-':'+' }}{{ money(l.amountCent) }}</b></div><div v-if="!walletLogs.length" class="c-empty">暂无钱包流水</div></div>
+      <div class="c-section"><h3>参赛征程</h3><span>{{ journey.length }} 场</span></div><div class="c-card"><div class="c-row" v-for="b in journey" :key="b.battleId"><span>{{ b.name }}<small class="st-tiny">{{ String(b.startTime||'').slice(0,16) }} · Rebuy {{ b.rebuyCount }} · Add-on {{ b.addOnCount }}</small></span><b>{{ b.rankNo ? `第 ${b.rankNo} 名` : battleStatus(b.status) }}</b></div><div v-if="!journey.length" class="c-empty">暂无参赛记录</div></div>
+      <div class="c-section"><h3>我的订单</h3><button class="privacy-link" @click="loadOrders">刷新</button></div><div class="c-card"><div class="c-row" v-for="o in orders" :key="o.id"><span>#{{ o.id }} · {{ o.deliveryType==='DRINK_CARD'?'酒卡饮品':'POS 套餐' }}</span><b>{{ o.deliveryType==='DRINK_CARD'?cardUnits(o.drinkCardUnits):money(o.totalCent) }}</b></div><div v-if="!orders.length" class="c-empty">暂无订单</div></div>
       <div class="c-section"><h3>我的礼包</h3><span>{{ gifts.length }} 个</span></div><div class="c-card"><div class="c-row" v-for="g in gifts" :key="g.id"><span>{{ g.giftName }}<small class="st-tiny">{{ g.code }}</small></span><b>{{ giftStatus(g.status) }}</b></div><div v-if="!gifts.length" class="c-empty">暂无礼包</div></div>
-      <div class="c-section"><h3>欠费</h3><span>{{ debts.length }} 笔</span></div><div class="c-card"><div class="c-row" v-for="d in debts" :key="d.id"><span>{{ d.bizType }} · {{ d.remark || '欠费' }}</span><b>{{ money(d.amountCent-d.paidCent) }}</b></div><div v-if="!debts.length" class="c-empty">无欠费</div></div>
+      <div class="c-section"><h3>历史欠费</h3><span>{{ debts.length }} 笔</span></div><div class="c-card"><div class="c-row" v-for="d in debts" :key="d.id"><span>{{ d.bizType }} · {{ d.remark || '欠费' }}</span><b>{{ money(d.amountCent-d.paidCent) }}</b></div><div v-if="!debts.length" class="c-empty">无欠费</div></div>
       <div class="c-card"><button class="c-primary" @click="updateProfile">编辑资料</button><button class="c-primary ghost" style="margin-top:8px" @click="doLogout">退出登录</button></div>
     </template>
 
-    <nav class="c-bottom"><button :class="{on:tab==='home'}" @click="tab='home';loadHome()"><i>⌂</i>首页</button><button :class="{on:tab==='ranking'}" @click="tab='ranking';changePeriod(rankingPeriod)"><i>♛</i>荣誉榜</button><button :class="{on:tab==='rank'}" @click="tab='rank';loadRank()"><i>◈</i>段位</button><button :class="{on:tab==='order'}" @click="tab='order';loadOrders()"><i>▤</i>服务</button><button :class="{on:tab==='profile'}" @click="tab='profile';loadAssets()"><i>◉</i>我的</button></nav>
+    <nav class="c-bottom"><button :class="{on:tab==='home'}" @click="tab='home';loadHome()"><i>⌂</i>首页</button><button :class="{on:tab==='ranking'}" @click="tab='ranking';changePeriod(rankingPeriod)"><i>♛</i>荣誉榜</button><button :class="{on:tab==='rank'}" @click="tab='rank';loadRank()"><i>◈</i>段位</button><button :class="{on:tab==='order'}" @click="tab='order';loadOrders()"><i>▤</i>服务</button><button :class="{on:tab==='profile'}" @click="tab='profile';loadProfilePage()"><i>◉</i>我的</button></nav>
 
     </div>
 

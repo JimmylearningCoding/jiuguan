@@ -7,6 +7,7 @@ import com.somtop.modules.battle.domain.WorkLogView;
 import org.apache.ibatis.annotations.*;
 
 import java.util.List;
+import java.time.LocalDateTime;
 
 @Mapper
 public interface WorkLogMapper extends BaseMapper<WorkLogEntity> {
@@ -22,6 +23,15 @@ public interface WorkLogMapper extends BaseMapper<WorkLogEntity> {
             "ORDER BY w.id DESC LIMIT #{limit}")
     List<WorkLogView> listByDealer(@Param("tenantId") Long tenantId, @Param("storeId") Long storeId,
                                    @Param("dealerId") Long dealerId, @Param("limit") int limit);
+
+    @InterceptorIgnore(tenantLine = "true")
+    @Select("SELECT w.id,w.battle_id AS battleId,b.name AS battleName,b.status AS battleStatus,w.dealer_id AS dealerId," +
+            "w.minutes,w.status,w.created_at AS createdAt FROM bt_work_log w JOIN bt_battle b ON b.id=w.battle_id " +
+            "WHERE w.tenant_id=#{tenantId} AND w.store_id=#{storeId} AND w.dealer_id=#{dealerId} AND w.deleted_at IS NULL " +
+            "AND w.created_at>=#{from} ORDER BY w.id DESC LIMIT #{limit}")
+    List<WorkLogView> listByDealerSince(@Param("tenantId") Long tenantId, @Param("storeId") Long storeId,
+                                        @Param("dealerId") Long dealerId, @Param("from") LocalDateTime from,
+                                        @Param("limit") int limit);
 
     @InterceptorIgnore(tenantLine = "true")
     @Select("SELECT w.id,w.battle_id AS battleId,b.name AS battleName,b.status AS battleStatus,w.dealer_id AS dealerId," +
