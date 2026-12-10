@@ -44,7 +44,8 @@ const cropBaseScale = ref(1)
 const cropUploading = ref(false)
 const manualSeatOpen = ref(false)
 const scanEntryOpen = ref(false)
-const manualRoom = ref(''); const manualSeatNo = ref(''); const manualSeatError = ref('')
+const manualRoom = ref(0); const manualSeatNo = ref(0); const manualSeatError = ref('')
+const manualRooms = ref<any[]>([]); const manualDetail = ref<any>(null); const manualLoading = ref(false)
 const profileOpen = ref(false); const profileName = ref(''); const profileError = ref('')
 const smsSeconds = ref(0)
 let smsTimer: ReturnType<typeof setInterval> | undefined
@@ -640,11 +641,54 @@ function openScanEntry() {
 }
 function openScanCamera() { scanEntryOpen.value = false; scanCamera() }
 function openScanManual() { scanEntryOpen.value = false; openManualSeat() }
-function openManualSeat() { manualRoom.value=''; manualSeatNo.value=''; manualSeatError.value=''; manualSeatOpen.value=true }
+const manualRoomData = computed(() => manualRooms.value.find((r:any) => r.roomId === manualRoom.value) || null)
+const manualSeats = computed(() => manualRoomData.value?.seats || [])
+const manualMyPlayer = computed(() => (manualDetail.value?.players || []).find((p:any) => p.isMe))
+function manualMine(seat:any) {
+  return manualMyPlayer.value?.tableId === manualRoomData.value?.tableId && manualMyPlayer.value?.seatNo === seat?.seatNo
+}
+function manualOccupiedByOther(seat:any) {
+  return seat?.status === 'OCCUPIED' && !manualMine(seat)
+}
+function manualSeatText(seat:any) {
+  if (seat?.status !== 'OCCUPIED') return `${seat?.seatNo} 号座 · 空座`
+  if (manualMine(seat)) return `${seat.seatNo} 号座 · 我的座位`
+  return `${seat.seatNo} 号座 · 已占用${seat.playerName ? ' · ' + seat.playerName : ''}`
+}
+function manualRoomText(room:any) {
+  return room?.status === 'ACTIVE' ? `${room.roomName} · 有赛 · 空${room.emptySeats}位` : `${room.roomName} · 空闲（暂无比赛）`
+}
+async function loadManualDetail() {
+  manualDetail.value = null
+  const room = manualRoomData.value
+  if (!room?.battleId) return
+  try { manualDetail.value = await get<any>(`/v1/customer/battles/${room.battleId}`) } catch { manualDetail.value = null }
+}
+async function openManualSeat() {
+  manualRoom.value = 0; manualSeatNo.value = 0; manualSeatError.value = ''
+  manualRooms.value = []; manualDetail.value = null; manualSeatOpen.value = true; manualLoading.value = true
+  try {
+    const r: any = await get<any>(`/v1/customer/public/battle-rooms?storeId=${storeId.value}`)
+    manualRooms.value = r.rooms || []
+    const preferred = manualRooms.value.find((x:any) => x.status === 'ACTIVE') || manualRooms.value[0]
+    if (preferred) {
+      manualRoom.value = preferred.roomId
+      if (preferred.status === 'ACTIVE') await loadManualDetail()
+    }
+  } catch (e) { manualSeatError.value = (e as any)?.message || '桌位加载失败，请稍后重试' }
+  finally { manualLoading.value = false }
+}
+async function onManualRoomChange() {
+  manualSeatNo.value = 0; manualSeatError.value = ''
+  await loadManualDetail()
+}
 async function submitManualSeat() {
-  const roomId = Number(manualRoom.value), seatNo = Number(manualSeatNo.value)
-  if (!roomId || !seatNo || roomId <= 0 || seatNo <= 0) { manualSeatError.value='请输入正确的桌号和座位号'; return }
-  await querySeat(roomId, seatNo)
+  const room = manualRoomData.value
+  const seat = manualSeats.value.find((s:any) => s.seatNo === Number(manualSeatNo.value))
+  if (!room || room.status !== 'ACTIVE') { manualSeatError.value='请选择有比赛的牌桌'; return }
+  if (!seat || manualOccupiedByOther(seat)) { manualSeatError.value='请选择空闲座位'; return }
+  manualSeatError.value = ''
+  await querySeat(Number(manualRoom.value), Number(manualSeatNo.value))
   if (!error.value) manualSeatOpen.value=false
 }
 async function scanSeat() { openManualSeat() }
@@ -992,7 +1036,15 @@ onBeforeUnmount(() => {
       <button class="scan-choice-secondary" @click="openScanManual">手动输入桌号 / 座位号</button>
       <p class="muted">摄像头不可用时，可使用手动输入。</p>
     </div></div>
-    <div v-if="manualSeatOpen" class="c-modal-bg" @click.self="manualSeatOpen=false"><div class="c-modal"><div class="c-row"><h3>输入桌位</h3><button class="st-btn ghost sm" @click="manualSeatOpen=false">关闭</button></div><p class="muted">摄像头不可用时，可手动输入桌号/座位号完成定位。</p><div class="c-field"><span>桌号 roomId</span><input v-model="manualRoom" inputmode="numeric" placeholder="例如：1" /></div><div class="c-field"><span>座位号</span><input v-model="manualSeatNo" inputmode="numeric" placeholder="例如：1" /></div><p v-if="manualSeatError" class="error">{{ manualSeatError }}</p><button class="c-primary" @click="submitManualSeat">查询座位</button></div></div>
+    <div v-if="manualSeatOpen" class="c-modal-bg" @click.self="manualSeatOpen=false"><div class="c-modal">
+      <div class="c-row"><h3>输入桌位</h3><button class="st-btn ghost sm" @click="manualSeatOpen=false">关闭</button></div>
+      <p class="muted">摄像头不可用时，可选择本店牌桌和座位完成定位；已被其他玩家占用的座位不可选择。</p>
+      <div class="c-field"><span>牌桌</span><select v-model.number="manualRoom" :disabled="manualLoading" @change="onManualRoomChange"><option :value="0">请选择牌桌</option><option v-for="room in manualRooms" :key="room.roomId" :value="room.roomId" :disabled="room.status!=='ACTIVE'">{{ manualRoomText(room) }}</option></select></div>
+      <div class="c-field"><span>座位</span><select v-model.number="manualSeatNo" :disabled="manualLoading || !manualRoom || manualRoomData?.status!=='ACTIVE'"><option :value="0">请选择座位</option><option v-for="seat in manualSeats" :key="seat.seatNo" :value="seat.seatNo" :disabled="manualOccupiedByOther(seat)">{{ manualSeatText(seat) }}</option></select></div>
+      <p v-if="manualLoading" class="muted">正在加载本店桌位…</p>
+      <p v-if="manualSeatError" class="error">{{ manualSeatError }}</p>
+      <button class="c-primary" :disabled="manualLoading || !manualSeatNo" @click="submitManualSeat">查询座位</button>
+    </div></div>
     <div v-if="profileOpen" class="c-modal-bg" @click.self="profileOpen=false"><div class="c-modal"><div class="c-row"><h3>编辑资料</h3><button class="st-btn ghost sm" @click="profileOpen=false">关闭</button></div><div class="c-field"><span>昵称</span><input v-model="profileName" maxlength="20" placeholder="请输入昵称" /></div><p v-if="profileError" class="error">{{ profileError }}</p><button class="c-primary" @click="submitProfile">保存</button></div></div>
     <div v-if="storeModal" class="c-modal-bg" @click.self="!switching && (storeModal=false)"><div class="c-modal"><div class="c-row"><h3>选择门店</h3><button class="st-btn ghost sm" :disabled="switching" @click="storeModal=false">关闭</button></div><p class="muted">切换后将重新签发会话，并清空旧店比赛、购物车、资产和订单页面数据。</p><button class="store-option" :class="{current:s.id===storeId}" v-for="s in stores" :key="s.id" :disabled="switching" @click="changeStore(s.id)"><span><b>{{ s.name }}</b><small>{{ s.address || '暂无地址' }} · ID {{ s.id }}</small></span><strong>{{ s.id===storeId ? '当前门店' : '选择' }}</strong></button><div v-if="!stores.length" class="c-empty">暂无门店，请联系工作人员</div></div></div>
     <div v-if="seatResult" class="c-modal-bg" @click.self="seatResult=null"><div class="c-modal">
@@ -1026,7 +1078,7 @@ onBeforeUnmount(() => {
 
 /* P08：窄屏、安全区、键盘视口与离线状态。 */
 .c-login,.c-app,.battle-page{min-height:100dvh}.c-app{padding-bottom:calc(86px + env(safe-area-inset-bottom,0px))}.c-offline{position:relative;z-index:3;margin:10px 14px;padding:10px 12px;border:1px solid #8a6a2f;border-radius:8px;background:#2a241b;color:#f1cf78;font-size:11px;line-height:1.6}.c-login>.c-offline{margin-top:-34px}
-.c-primary,.c-seg button,.c-field.code button,.table-tabs button,.c-bottom button,.add,.qty button,.mini,.st-btn.sm{min-height:48px}.st-btn.sm{min-width:48px}.c-field input,.c-field select{box-sizing:border-box;height:48px}.c-select{min-height:48px}.add{width:48px;height:48px;flex:0 0 48px}.qty button{width:48px;height:48px}.mini{min-width:48px;padding:8px}.privacy-link{min-width:48px;min-height:48px;display:inline-flex;align-items:center;justify-content:center}.store-pill{min-height:48px}.battle-link{width:100%;box-sizing:border-box;min-height:48px;color:#f4ede1;text-align:left}
+.c-primary,.c-seg button,.c-field.code button,.table-tabs button,.c-bottom button,.add,.qty button,.mini,.st-btn.sm{min-height:48px}.st-btn.sm{min-width:48px}.c-field input,.c-field select{box-sizing:border-box;height:48px}.c-select{min-height:48px}.c-field select{width:100%;height:48px;border-radius:9px;border:1px solid #3a2a2b;background:#171514;color:#f4ede1;padding:0 11px;font-size:13px}.c-field select:disabled{opacity:.55}.add{width:48px;height:48px;flex:0 0 48px}.qty button{width:48px;height:48px}.mini{min-width:48px;padding:8px}.privacy-link{min-width:48px;min-height:48px;display:inline-flex;align-items:center;justify-content:center}.store-pill{min-height:48px}.battle-link{width:100%;box-sizing:border-box;min-height:48px;color:#f4ede1;text-align:left}
 .c-bottom{height:calc(72px + env(safe-area-inset-bottom,0px));padding-bottom:calc(4px + env(safe-area-inset-bottom,0px))}.c-toast{bottom:calc(88px + env(safe-area-inset-bottom,0px))}.c-app>.c-modal-bg{position:fixed}.c-modal{box-sizing:border-box;max-height:80dvh;padding-bottom:calc(16px + env(safe-area-inset-bottom,0px));scroll-padding-block:16px calc(96px + env(safe-area-inset-bottom,0px));overscroll-behavior:contain}.seats span{min-height:48px;display:flex;align-items:center;justify-content:center;padding:4px;font-size:10px;white-space:nowrap}.order-input{box-sizing:border-box;min-height:48px;scroll-margin-bottom:96px}
 @media(max-width:380px){.c-app{padding-left:12px;padding-right:12px}.c-hero{margin-left:-12px;margin-right:-12px}.drink-sku{gap:6px}.qty{gap:4px}.c-row{flex-wrap:wrap}}
 @media(max-height:600px){.c-modal{max-height:calc(100dvh - 12px);border-radius:12px 12px 0 0}}
