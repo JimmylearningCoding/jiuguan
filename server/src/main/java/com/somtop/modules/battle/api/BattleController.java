@@ -143,6 +143,15 @@ public class BattleController {
                 request == null ? null : request.reason(), idemKey)));
     }
 
+    @PostMapping("/{id}/players/{sid}/cancel-pending-seat")
+    @PreAuthorize("@perm.has('battle:create')")
+    public ApiResult<BattleDetailVO> cancelPendingSeat(@PathVariable Long id, @PathVariable String sid,
+            @RequestBody LiveEventRequest request,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idemKey) {
+        return playerOperation(id, sid, request.tableId(), "BATTLE_SEAT_CANCEL",
+                () -> ApiResult.ok(service.cancelPendingSeat(id, sid, request.tableId(), idemKey)));
+    }
+
     @PostMapping("/{id}/players/{sid}/withdraw")
     @PreAuthorize("@perm.has('battle:create')")
     public ApiResult<BattleDetailVO> withdraw(@PathVariable Long id, @PathVariable String sid,

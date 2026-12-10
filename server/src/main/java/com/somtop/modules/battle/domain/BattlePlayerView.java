@@ -19,4 +19,5 @@ public class BattlePlayerView {
     public Integer score;
     public String ticketStatus;
     public LocalDateTime joinedAt;
+    public LocalDateTime seatedAt;
 }

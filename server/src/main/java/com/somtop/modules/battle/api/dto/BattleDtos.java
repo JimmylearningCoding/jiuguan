@@ -37,7 +37,7 @@ public final class BattleDtos {
     public record PlayerVO(Long id, Long playerId, String sid, String name, String phone, String avatarUrl,
                            Long tableId, Integer seatNo, Integer status, Integer rebuyCount,
                            Integer rankNo, Integer score, String ticketStatus,
-                           Long chips, Integer addOnCount, Long gameCardBalance) {}
+                           Long chips, Integer addOnCount, Long gameCardBalance, Long pendingSeconds) {}
     public record BattleDetailVO(BattleVO battle, List<BattleTableVO> tables, List<PlayerVO> players,
                                  JsonNode config, List<Long> roomIds) {}
     public record JoinRequest(@NotBlank String sid, Long tableId, Integer seatNo) {}

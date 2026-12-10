@@ -22,6 +22,7 @@ import com.somtop.modules.payment.infrastructure.PaymentMapper;
 import com.somtop.modules.payment.infrastructure.RefundMapper;
 import com.somtop.modules.player.domain.PlayerEntity;
 import com.somtop.modules.player.infrastructure.PlayerMapper;
+import com.somtop.modules.player.application.CustomerAppService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -31,6 +32,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -50,6 +52,7 @@ class DrinkCardOrderTest {
     @Mock AssetService assetService;
     @Mock AuditService auditService;
     @Mock ObjectMapper objectMapper;
+    @Mock CustomerAppService customerAppService;
     @InjectMocks OrderService service;
 
     @BeforeEach void setUp() { TenantContext.set(new TenantInfo(1L, 11L, 7L, "dealer", 3L)); }
@@ -67,6 +70,13 @@ class DrinkCardOrderTest {
         verify(paymentMapper, never()).insert(any(PaymentEntity.class));
         verify(refundMapper, never()).insert(any(RefundEntity.class));
         verifyNoInteractions(assetService);
+    }
+
+    @Test void currentTableSeatOverridesPreviouslyScannedBoothForDrinkDelivery() {
+        when(customerAppService.currentSeat()).thenReturn(Map.of("tableName", "1号桌", "seatNo", 2));
+        CreateOrderRequest req = new CreateOrderRequest(null, List.of(new ItemInput(1004L, 2004L, 1)),
+                "BOOTH:9", "旧吧台", null);
+        assertEquals("1号桌 2号座", service.drinkDeliveryPosition(req));
     }
 
     @Test void rejectsPaymentForLegacyPickupProductEvenWithReusedPaymentKey() throws Exception {

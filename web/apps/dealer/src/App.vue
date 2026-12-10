@@ -58,6 +58,9 @@ const playerPackages = computed(() => packages.value.filter((p:any) => p.gameCar
 const eventSubmitting = ref(false)
 const eventKeys = ref<Record<string,string>>({})
 let liveRefreshTimer: ReturnType<typeof setInterval> | undefined
+let seatClockTimer: ReturnType<typeof setInterval> | undefined
+const seatClock = ref(Date.now())
+const pendingDeadlines = new Map<number, number>()
 const settleOpen = ref(false)
 const settleSubmitting = ref(false)
 const settleRows = ref<any[]>([])
@@ -339,6 +342,7 @@ async function loadAssignmentBoard() {
 async function openBattle(b: any) {
   try {
     selected.value = await apiGet<any>(`/v1/battles/${b.id}`)
+    updatePendingDeadlines(selected.value)
     await loadAssignmentBoard()
     if (isManager.value && permitted('user:view')) {
       const users = await apiGet<any[]>('/v1/users')
@@ -424,7 +428,7 @@ function openPlayerActions(p: any) {
   playerAction.value = p
   playerPackageConfirm.value = null
   playerPackageKey.value = ''
-  eventKeys.value = { zero: newUuid(), rebuy: newUuid(), addon: newUuid(), drop: newUuid(), withdraw: newUuid() }
+  eventKeys.value = { zero: newUuid(), rebuy: newUuid(), addon: newUuid(), drop: newUuid(), withdraw: newUuid(), cancelPending: newUuid() }
   error.value = ''
   if (p.status === 5 && permitted('order:create') && permitted('payment:create')) loadPackages().catch(fail)
 }
@@ -459,7 +463,28 @@ async function confirmPlayerPackage() {
 }
 function applyBattleDetail(detail: any) {
   selected.value = detail
+  updatePendingDeadlines(detail)
   if (playerAction.value) playerAction.value = detail.players.find((p:any) => p.id === playerAction.value.id) || null
+}
+function updatePendingDeadlines(detail: any) {
+  const now = Date.now()
+  for (const p of detail.players || []) if (p.status === 5 && p.pendingSeconds != null)
+    pendingDeadlines.set(p.id, now + Number(p.pendingSeconds) * 1000)
+}
+function pendingCountdown(p: any) {
+  const seconds = Math.max(0, Math.ceil(((pendingDeadlines.get(p?.id) || seatClock.value) - seatClock.value) / 1000))
+  return `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`
+}
+async function cancelPendingSeat() {
+  const p = playerAction.value
+  if (!p || p.status !== 5 || eventSubmitting.value || !canOperatePlayer(p)) return
+  if (!window.confirm(`确认取消 ${p.name} 在 ${playerTableName(p)} ${p.seatNo} 号座的待付占座？该座位会立即释放，玩家可重新扫码。`)) return
+  eventSubmitting.value = true
+  try {
+    const detail = await apiPost(`/v1/battles/${selected.value.battle.id}/players/${encodeURIComponent(p.sid)}/cancel-pending-seat`,
+      { tableId:p.tableId }, actionKey('cancelPending'))
+    applyBattleDetail(detail); playerAction.value = null; ok('待付占座已取消，座位已释放')
+  } catch (e) { fail(e); await reloadBattle().catch(() => {}) } finally { eventSubmitting.value = false }
 }
 function playerTableName(p: any) { return selected.value?.tables?.find((t:any) => t.id === p?.tableId)?.tableName || '未落座' }
 function liveRule(type: 'rebuy'|'addon') {
@@ -728,8 +753,10 @@ onMounted(async () => {
   window.addEventListener('online', handleOnline)
   if (token.value) await boot()
   startLiveRefresh()
+  seatClockTimer = setInterval(() => { seatClock.value = Date.now() }, 1000)
 })
 onBeforeUnmount(() => {
+  if (seatClockTimer) clearInterval(seatClockTimer)
   window.removeEventListener('offline', handleOffline)
   window.removeEventListener('online', handleOnline)
   if (liveRefreshTimer) { clearInterval(liveRefreshTimer); liveRefreshTimer = undefined }
@@ -811,7 +838,7 @@ onBeforeUnmount(() => {
                 <span v-if="seatOf(t.id,n)?.status===5" class="dealer-seat-pending-dot" title="待付游戏卡" aria-label="待付游戏卡"></span>
                 <span v-else-if="seatOf(t.id,n)?.status===1" class="dealer-seat-playing-dot" title="游戏中" aria-label="游戏中"></span>
                 <b>{{ seatOf(t.id,n)?.name || '空座' }}</b>
-                <small v-if="seatOf(t.id,n)?.status===5">待付游戏卡</small>
+                <small v-if="seatOf(t.id,n)?.status===5">待付游戏卡 {{ pendingCountdown(seatOf(t.id,n)) }}</small>
                 <small v-else-if="seatOf(t.id,n)?.status===1" class="dealer-seat-playing-text">正在游戏中</small>
                 <small v-if="seatOf(t.id,n)?.status===1" class="dealer-seat-event-counts">Rebuy {{ seatOf(t.id,n).rebuyCount || 0 }} 次<br />Add-on {{ seatOf(t.id,n).addOnCount || 0 }} 次</small>
               </button>
@@ -867,6 +894,7 @@ onBeforeUnmount(() => {
     <div v-if="playerAction" class="modal-bg" @click.self="!eventSubmitting && (playerAction=null)"><div class="modal">
       <div class="modal-head"><b>{{ playerAction.name }} · 玩家现场操作</b><button class="ghost" :disabled="eventSubmitting" @click="playerAction=null">关闭</button></div>
       <p class="confirm">SID {{ playerAction.sid }} · {{ playerTableName(playerAction) }} {{ playerAction.seatNo || '—' }} 号座 · {{ playerStatus(playerAction.status) }}</p>
+      <p v-if="playerAction.status===5" class="muted">座位保留倒计时 {{ pendingCountdown(playerAction) }}；到期未报名会自动释放。</p>
       <div class="event-stats"><div><small>Rebuy 次数</small><b>{{ playerAction.rebuyCount || 0 }} 次</b></div><div><small>Add-on 次数</small><b>{{ playerAction.addOnCount || 0 }} 次</b></div></div>
       <p class="muted">可用游戏卡 {{ playerAction.gameCardBalance ?? 0 }} 张。操作由服务端复核原座、次数、截止和余额。</p>
       <p v-if="error" class="error" role="alert">{{ error }}</p>
@@ -878,6 +906,7 @@ onBeforeUnmount(() => {
         </button>
         <p v-if="!playerPackages.length" class="muted">本场暂无可用套餐，请检查门店套餐配置。</p>
       </div>
+      <button v-if="playerAction.status===5 && canOperatePlayer(playerAction)" class="h5-btn danger" :disabled="eventSubmitting" @click="cancelPendingSeat">取消待付占座并释放座位</button>
       <template v-if="selected?.battle?.status===2 && playerAction.status===1 && canOperatePlayer(playerAction)">
         <div v-if="Number(playerAction.chips)===0" class="zero-prompt">玩家筹码已归零：先询问是否 Rebuy；只有明确拒绝后才掉落。</div>
         <button v-if="Number(playerAction.chips)>0" class="primary event-btn" :disabled="eventSubmitting" @click="markChipsZero">确认筹码归零并询问 Rebuy</button>

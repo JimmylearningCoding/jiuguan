@@ -99,7 +99,7 @@ public class BattleService {
         List<PlayerVO> players = playerRows.stream().map(p -> new PlayerVO(p.id, p.playerId, p.sid, p.name, p.phone, p.avatarUrl,
                 p.tableId, p.seatNo, p.status, p.rebuyCount, p.rankNo, p.score, p.ticketStatus,
                 p.chips == null ? 0 : p.chips, p.addOnCount == null ? 0 : p.addOnCount,
-                balances.getOrDefault(p.playerId, 0L))).toList();
+                balances.getOrDefault(p.playerId, 0L), pendingSeconds(p.status, p.seatedAt))).toList();
         List<Long> roomIds = new ArrayList<>();
         snapshot.path("roomIds").forEach(n -> roomIds.add(n.asLong()));
         return new BattleDetailVO(toVO(battle), tables, players, config, roomIds);
@@ -120,6 +120,16 @@ public class BattleService {
             result.put(((Number) row.get("player_id")).longValue(), ((Number) row.get("balance")).longValue());
         }
         return result;
+    }
+
+    private Long pendingSeconds(Integer status, LocalDateTime seatedAt) {
+        if (!Objects.equals(status, 5) || seatedAt == null) return null;
+        return Math.max(0, Duration.between(LocalDateTime.now(), seatedAt.plusSeconds(PendingSeatExpiryService.HOLD_SECONDS)).toSeconds());
+    }
+
+    private boolean pendingExpired(BattlePlayerEntity player) {
+        return Objects.equals(player.status, 5) && player.seatedAt != null
+                && !LocalDateTime.now().isBefore(player.seatedAt.plusSeconds(PendingSeatExpiryService.HOLD_SECONDS));
     }
 
     @Transactional
@@ -256,12 +266,16 @@ public class BattleService {
         BattlePlayerEntity existing = playerMapper.lock(TenantContext.tenantId(), TenantContext.storeId(), id, player.id);
         if (existing != null) {
             if ((existing.status == 5 || existing.status == 1) && Objects.equals(existing.tableId, req.tableId())
-                    && Objects.equals(existing.seatNo, req.seatNo())) return;
+                    && Objects.equals(existing.seatNo, req.seatNo())) {
+                if (pendingExpired(existing))
+                    throw new BusinessException(ErrorCode.BUSINESS_ERROR, "座位保留已超时，请刷新后重新扫码");
+                return;
+            }
             if (existing.status == 0 && existing.tableId == null) {
                 seatPlayer(id, player, req, true, roomId);
                 return;
             }
-            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "你已占用本场其他座位，请联系店长处理");
+            if (existing.status != 4) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "你已占用本场其他座位，请联系店长处理");
         }
         if (!playerMapper.lockOccupiedSeat(TenantContext.tenantId(), TenantContext.storeId(), id, table.id, req.seatNo()).isEmpty())
             throw new BusinessException(ErrorCode.BUSINESS_ERROR, "座位已占用");
@@ -270,15 +284,16 @@ public class BattleService {
             throw new BusinessException(ErrorCode.BUSINESS_ERROR, "本场未配置游戏卡报名");
         int capacity = tableMapper.listByBattle(TenantContext.tenantId(), TenantContext.storeId(), id).stream()
                 .mapToInt(t -> t.seatCount).sum();
-        if (capacity > 0 && playerMapper.countByBattle(TenantContext.tenantId(), TenantContext.storeId(), id) >= capacity)
+        if (capacity > 0 && playerMapper.countActiveByBattle(TenantContext.tenantId(), TenantContext.storeId(), id) >= capacity)
             throw new BusinessException(ErrorCode.BUSINESS_ERROR, "比赛名额已满");
-        BattlePlayerEntity pending = new BattlePlayerEntity();
+        BattlePlayerEntity pending = existing != null ? existing : new BattlePlayerEntity();
         pending.tenantId = battle.tenantId; pending.storeId = battle.storeId; pending.battleId = id;
         pending.playerId = player.id; pending.tableId = table.id; pending.seatNo = req.seatNo();
         pending.status = 5; pending.ticketStatus = "UNPAID"; pending.chips = 0L;
         pending.rebuyCount = 0; pending.addOnCount = 0; pending.score = 0;
-        pending.seatedAt = LocalDateTime.now(); pending.version = 1;
-        playerMapper.insert(pending);
+        pending.seatedAt = LocalDateTime.now();
+        if (existing == null) pending.version = 1;
+        if (existing == null) playerMapper.insert(pending); else playerMapper.updateById(pending);
         action(id, player.id, "SEAT_PENDING", Map.of("tableId", table.id, "seatNo", req.seatNo()), null);
         auditService.record("BATTLE_SEAT_PENDING", "BATTLE", id, 1,
                 Map.of("playerId", player.id, "tableId", table.id, "seatNo", req.seatNo()));
@@ -289,6 +304,8 @@ public class BattleService {
         if (battle.status != 0 && battle.status != 1) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "当前状态不可报名");
         BattlePlayerEntity existing = playerMapper.lock(TenantContext.tenantId(), TenantContext.storeId(), id, player.id);
         if (existing != null && (existing.status == null || existing.status != 5 || !selfService)) return detail(id);
+        if (existing != null && pendingExpired(existing))
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "座位保留已超时，请刷新后重新扫码");
         if (selfService && battle.status == 0 && battle.openTime != null && LocalDateTime.now().isBefore(battle.openTime))
             throw new BusinessException(ErrorCode.BUSINESS_ERROR, "报名尚未开放");
         if (selfService && battle.startTime != null && !LocalDateTime.now().isBefore(battle.startTime))
@@ -296,7 +313,7 @@ public class BattleService {
 
         int capacity = tableMapper.listByBattle(TenantContext.tenantId(), TenantContext.storeId(), id).stream()
                 .mapToInt(t -> t.seatCount).sum();
-        if (existing == null && capacity > 0 && playerMapper.countByBattle(TenantContext.tenantId(), TenantContext.storeId(), id) >= capacity) {
+        if (existing == null && capacity > 0 && playerMapper.countActiveByBattle(TenantContext.tenantId(), TenantContext.storeId(), id) >= capacity) {
             throw new BusinessException(ErrorCode.BUSINESS_ERROR, "比赛名额已满");
         }
 
@@ -518,6 +535,29 @@ public class BattleService {
             return initial;
         }
         return legacy.startingChips() == null ? 0 : Math.max(0, legacy.startingChips());
+    }
+
+    @Transactional
+    public BattleDetailVO cancelPendingSeat(Long id, String sid, Long tableId, String idemKey) {
+        if (tableId == null) throw new BusinessException(ErrorCode.BAD_REQUEST, "请确认玩家所在牌桌");
+        requireIdemKey(idemKey);
+        BattleEntity battle = lock(id);
+        PlayerEntity player = appPlayerMapper.findEntityBySid(TenantContext.tenantId(), TenantContext.storeId(), sid);
+        if (player == null) throw new BusinessException(ErrorCode.NOT_FOUND, "玩家不存在");
+        BattleActionEntity previous = actionMapper.findByIdem(idemKey);
+        if (previous != null) return replayPlayerEvent(previous, id, player.id, "SEAT_CANCEL");
+        requireStatus(battle, 1, "只有开放落座中的比赛可取消待付座位");
+        BattlePlayerEntity bp = playerMapper.lock(TenantContext.tenantId(), TenantContext.storeId(), id, player.id);
+        if (bp == null || !Objects.equals(bp.status, 5))
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "玩家当前没有待付座位");
+        requireOriginalSeat(bp, tableId);
+        long assignmentId = tableAssignments.requireLiveTableAccess(id, bp.tableId, bp.playerId, "SEAT_CANCEL");
+        Map<String, Object> context = Map.of("playerId", bp.playerId, "tableId", bp.tableId,
+                "seatNo", bp.seatNo, "assignmentId", assignmentId);
+        playerMapper.clearSeat(TenantContext.tenantId(), TenantContext.storeId(), id, bp.playerId, 4);
+        action(id, bp.playerId, "SEAT_CANCEL", context, idemKey);
+        auditService.record("BATTLE_SEAT_CANCEL", "BATTLE", id, 1, context);
+        return detail(id);
     }
 
     @Transactional

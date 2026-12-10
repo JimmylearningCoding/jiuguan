@@ -158,6 +158,25 @@ public class CustomerAppService {
                 "AND JSON_EXTRACT(b.snapshot_json,'$.config.gameCard.itemId') IS NOT NULL ORDER BY b.id DESC", TenantContext.tenantId(), TenantContext.storeId());
     }
 
+    /** The current table code takes precedence over any previously scanned booth code. */
+    public Map<String, Object> currentSeat() {
+        PlayerEntity player = playerMapper.findByCustomer(TenantContext.tenantId(), TenantContext.storeId(), TenantContext.userId());
+        if (player == null) return Map.of();
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT b.id AS battleId,b.name AS battleName,t.id AS tableId,t.table_name AS tableName," +
+                "bp.seat_no AS seatNo,bp.status,CASE WHEN bp.status=5 THEN " +
+                "GREATEST(0,TIMESTAMPDIFF(SECOND,NOW(3),DATE_ADD(bp.seated_at, INTERVAL 120 SECOND))) " +
+                "ELSE NULL END AS pendingSeconds FROM bt_battle_player bp " +
+                "JOIN bt_battle b ON b.id=bp.battle_id AND b.tenant_id=bp.tenant_id AND b.store_id=bp.store_id " +
+                "JOIN bt_battle_table t ON t.id=bp.table_id AND t.tenant_id=bp.tenant_id AND t.store_id=bp.store_id " +
+                "WHERE bp.tenant_id=? AND bp.store_id=? AND bp.player_id=? AND bp.status IN (1,5) " +
+                "AND bp.deleted_at IS NULL AND b.deleted_at IS NULL AND b.status IN (1,2) " +
+                "AND (bp.status=1 OR bp.seated_at>DATE_SUB(NOW(3), INTERVAL 120 SECOND)) " +
+                "ORDER BY bp.status=1 DESC,bp.id DESC LIMIT 1",
+                TenantContext.tenantId(), TenantContext.storeId(), player.id);
+        return rows.isEmpty() ? Map.of() : map(rows.get(0));
+    }
+
     public Map<String, Object> battle(Long id) {
         List<Map<String, Object>> rows = jdbc.queryForList("SELECT b.id,b.name,b.status,b.room_name AS roomName,b.open_time AS openTime,b.start_time AS startTime,b.snapshot_json AS snapshotJson FROM bt_battle b WHERE b.id=? AND b.tenant_id=? AND b.store_id=? AND b.deleted_at IS NULL", id, TenantContext.tenantId(), TenantContext.storeId());
         if (rows.isEmpty()) throw new BusinessException(ErrorCode.NOT_FOUND, "比赛不存在");
@@ -187,10 +206,11 @@ public class CustomerAppService {
         List<Map<String, Object>> tables = jdbc.queryForList("SELECT id,room_id AS roomId,table_name AS tableName,seat_count AS seatCount FROM bt_battle_table WHERE battle_id=? AND tenant_id=? AND store_id=? AND deleted_at IS NULL ORDER BY id", id, TenantContext.tenantId(), TenantContext.storeId());
         List<Map<String, Object>> players = jdbc.queryForList("SELECT p.name,bp.table_id AS tableId,bp.seat_no AS seatNo,bp.status,bp.ticket_status AS ticketStatus,(p.customer_id=?) AS isMe," +
                 "CASE WHEN p.customer_id=? THEN bp.chips END AS chips,CASE WHEN p.customer_id=? THEN bp.rebuy_count END AS rebuyCount," +
-                "CASE WHEN p.customer_id=? THEN bp.add_on_count END AS addOnCount,CASE WHEN p.customer_id=? THEN bp.rank_no END AS rankNo " +
+                "CASE WHEN p.customer_id=? THEN bp.add_on_count END AS addOnCount,CASE WHEN p.customer_id=? THEN bp.rank_no END AS rankNo," +
+                "CASE WHEN p.customer_id=? AND bp.status=5 THEN GREATEST(0,TIMESTAMPDIFF(SECOND,NOW(3),DATE_ADD(bp.seated_at, INTERVAL 120 SECOND))) END AS pendingSeconds " +
                 "FROM bt_battle_player bp JOIN as_player p ON p.id=bp.player_id " +
                 "WHERE bp.battle_id=? AND bp.tenant_id=? AND bp.store_id=? AND bp.deleted_at IS NULL ORDER BY bp.id",
-                TenantContext.userId(), TenantContext.userId(), TenantContext.userId(), TenantContext.userId(), TenantContext.userId(),
+                TenantContext.userId(), TenantContext.userId(), TenantContext.userId(), TenantContext.userId(), TenantContext.userId(), TenantContext.userId(),
                 id, TenantContext.tenantId(), TenantContext.storeId());
         PlayerEntity me = playerMapper.findByCustomer(TenantContext.tenantId(), TenantContext.storeId(), TenantContext.userId());
         List<Map<String, Object>> myItemLogs = me == null ? List.of() : jdbc.queryForList(

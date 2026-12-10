@@ -57,6 +57,10 @@ public class CustomerAppController {
     @PreAuthorize("@perm.has('customer:self')")
     public ApiResult<List<Map<String, Object>>> battles() { return ApiResult.ok(service.battles()); }
 
+    @GetMapping("/current-seat")
+    @PreAuthorize("@perm.has('customer:self')")
+    public ApiResult<Map<String, Object>> currentSeat() { return ApiResult.ok(service.currentSeat()); }
+
     @GetMapping("/battles/{id}")
     @PreAuthorize("@perm.has('customer:self')")
     public ApiResult<Map<String, Object>> battle(@PathVariable Long id) { return ApiResult.ok(service.battle(id)); }

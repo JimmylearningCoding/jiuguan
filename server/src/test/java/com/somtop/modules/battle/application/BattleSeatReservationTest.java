@@ -73,10 +73,39 @@ class BattleSeatReservationTest {
     @Test void repeatScanOfOwnPendingSeatDoesNotInsertAgain() {
         BattlePlayerEntity pending = new BattlePlayerEntity();
         pending.status = 5; pending.tableId = 22L; pending.seatNo = 4;
+        pending.seatedAt = java.time.LocalDateTime.now();
         when(players.lock(8L, 9L, 88L, 11L)).thenReturn(pending);
         service.reserveCustomerSeat(88L, new SeatRequest(22L, 4), 33L);
         verify(players, never()).insert(any(BattlePlayerEntity.class));
         verifyNoInteractions(assets);
+    }
+
+    @Test void expiredPendingSeatCannotConsumeCardAndCanBeReservedAgainAfterRelease() {
+        BattlePlayerEntity pending = new BattlePlayerEntity();
+        pending.status = 5; pending.tableId = 22L; pending.seatNo = 4; pending.playerId = 11L;
+        pending.seatedAt = java.time.LocalDateTime.now().minusMinutes(3);
+        when(players.lock(8L, 9L, 88L, 11L)).thenReturn(pending);
+        assertThrows(BusinessException.class, () -> service.joinCustomer(88L));
+        verifyNoInteractions(assets);
+        pending.status = 4; pending.tableId = null; pending.seatNo = null;
+        service.reserveCustomerSeat(88L, new SeatRequest(22L, 4), 33L);
+        assertEquals(5, pending.status);
+        assertEquals(22L, pending.tableId);
+        assertEquals(4, pending.seatNo);
+        verify(players).updateById(pending);
+        verify(players, never()).insert(any(BattlePlayerEntity.class));
+    }
+
+    @Test void dealerCanCancelOnlyPendingSeatAndFreeItsPlace() {
+        PlayerEntity player = new PlayerEntity(); player.id = 11L; player.sid = "SID11";
+        when(playerDirectory.findEntityBySid(8L, 9L, "SID11")).thenReturn(player);
+        BattlePlayerEntity pending = new BattlePlayerEntity();
+        pending.playerId = 11L; pending.status = 5; pending.tableId = 22L; pending.seatNo = 4;
+        when(players.lock(8L, 9L, 88L, 11L)).thenReturn(pending);
+        service.cancelPendingSeat(88L, "SID11", 22L, "cancel-hold");
+        verify(players).clearSeat(8L, 9L, 88L, 11L, 4);
+        pending.status = 1;
+        assertThrows(BusinessException.class, () -> service.cancelPendingSeat(88L, "SID11", 22L, "another-key"));
     }
 
     @Test void wrongRoomAndOccupiedSeatCannotBeReserved() {

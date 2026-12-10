@@ -24,6 +24,7 @@ import com.somtop.modules.payment.domain.RefundEntity;
 import com.somtop.modules.payment.infrastructure.PaymentMapper;
 import com.somtop.modules.payment.infrastructure.RefundMapper;
 import com.somtop.modules.player.domain.PlayerEntity;
+import com.somtop.modules.player.application.CustomerAppService;
 import com.somtop.modules.player.infrastructure.PlayerMapper;
 import com.somtop.modules.qr.application.QrCodeService;
 import org.springframework.dao.DuplicateKeyException;
@@ -49,11 +50,12 @@ public class OrderService {
     private final AuditService auditService;
     private final ObjectMapper objectMapper;
     private final QrCodeService qrCodeService;
+    private final CustomerAppService customerAppService;
 
     public OrderService(OrderMapper orderMapper, OrderItemMapper itemMapper, PaymentMapper paymentMapper,
                         RefundMapper refundMapper, PlayerMapper playerMapper, ItemMapper catalogItemMapper,
                         SkuMapper skuMapper, ComponentMapper componentMapper, AssetService assetService, AuditService auditService,
-                        ObjectMapper objectMapper, QrCodeService qrCodeService) {
+                        ObjectMapper objectMapper, QrCodeService qrCodeService, CustomerAppService customerAppService) {
         this.orderMapper = orderMapper;
         this.itemMapper = itemMapper;
         this.paymentMapper = paymentMapper;
@@ -66,6 +68,7 @@ public class OrderService {
         this.auditService = auditService;
         this.objectMapper = objectMapper;
         this.qrCodeService = qrCodeService;
+        this.customerAppService = customerAppService;
     }
 
     public PageResponse page(Integer status, String keyword, int page, int pageSize) {
@@ -270,7 +273,9 @@ public class OrderService {
         return detail(order.id);
     }
 
-    private String drinkDeliveryPosition(CreateOrderRequest req) {
+    String drinkDeliveryPosition(CreateOrderRequest req) {
+        Map<String, Object> seat = customerAppService.currentSeat();
+        if (seat != null && !seat.isEmpty()) return seat.get("tableName") + " " + seat.get("seatNo") + "号座";
         String type = req.deliveryType();
         if (type == null || !type.startsWith("BOOTH:")) return req.deliveryPosition();
         try {

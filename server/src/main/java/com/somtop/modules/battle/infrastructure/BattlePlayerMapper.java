@@ -21,7 +21,7 @@ public interface BattlePlayerMapper extends BaseMapper<BattlePlayerEntity> {
                             @Param("battleId") Long battleId, @Param("playerId") Long playerId);
 
     @InterceptorIgnore(tenantLine = "true")
-    @Select("SELECT p.id,p.player_id AS playerId,pl.sid,pl.name,pl.phone,pl.avatar_url AS avatarUrl,p.table_id AS tableId,p.seat_no AS seatNo,p.status,p.chips,p.rebuy_count AS rebuyCount,p.add_on_count AS addOnCount,p.rank_no AS rankNo,p.score,p.ticket_status AS ticketStatus,p.joined_at AS joinedAt " +
+    @Select("SELECT p.id,p.player_id AS playerId,pl.sid,pl.name,pl.phone,pl.avatar_url AS avatarUrl,p.table_id AS tableId,p.seat_no AS seatNo,p.status,p.chips,p.rebuy_count AS rebuyCount,p.add_on_count AS addOnCount,p.rank_no AS rankNo,p.score,p.ticket_status AS ticketStatus,p.joined_at AS joinedAt,p.seated_at AS seatedAt " +
             "FROM bt_battle_player p JOIN as_player pl ON pl.id=p.player_id " +
             "WHERE p.tenant_id=#{tenantId} AND p.store_id=#{storeId} AND p.battle_id=#{battleId} AND p.deleted_at IS NULL ORDER BY p.id")
     List<BattlePlayerView> listByBattle(@Param("tenantId") Long tenantId, @Param("storeId") Long storeId, @Param("battleId") Long battleId);
@@ -29,6 +29,10 @@ public interface BattlePlayerMapper extends BaseMapper<BattlePlayerEntity> {
     @InterceptorIgnore(tenantLine = "true")
     @Select("SELECT COUNT(1) FROM bt_battle_player WHERE tenant_id=#{tenantId} AND store_id=#{storeId} AND battle_id=#{battleId} AND deleted_at IS NULL")
     int countByBattle(@Param("tenantId") Long tenantId, @Param("storeId") Long storeId, @Param("battleId") Long battleId);
+
+    @InterceptorIgnore(tenantLine = "true")
+    @Select("SELECT COUNT(1) FROM bt_battle_player WHERE tenant_id=#{tenantId} AND store_id=#{storeId} AND battle_id=#{battleId} AND status IN (0,1,5) AND deleted_at IS NULL")
+    int countActiveByBattle(@Param("tenantId") Long tenantId, @Param("storeId") Long storeId, @Param("battleId") Long battleId);
 
     @InterceptorIgnore(tenantLine = "true")
     @Select("SELECT id FROM bt_battle_player WHERE tenant_id=#{tenantId} AND store_id=#{storeId} AND battle_id=#{battleId} AND table_id=#{tableId} AND seat_no=#{seatNo} AND deleted_at IS NULL AND status IN (0,1,5) FOR UPDATE")
