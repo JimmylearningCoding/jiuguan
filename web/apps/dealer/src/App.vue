@@ -777,7 +777,6 @@ onBeforeUnmount(() => {
           </div>
         </div>
         <div v-if="selected.battle.status===1" class="st-h5-card"><p class="muted">点击空座可代落座；顾客也可扫描该座位码自行确认。开赛前请核对各桌人数。</p></div>
-        <div class="st-h5-card"><div class="st-h5-row"><h3>玩家 {{ selected.players.length }}</h3><span class="muted">点击玩家办理现场动作</span></div><div class="player-row clickable" v-for="p in selected.players" :key="p.id" @click="openPlayerActions(p)"><div><b>{{ p.name }}</b><small>{{ p.sid }} · {{ p.tableId ? playerTableName(p)+' / '+p.seatNo+' 号座' : '未落座' }}</small><small>筹码 {{ p.chips || 0 }} · 游戏卡 {{ p.gameCardBalance ?? 0 }} 张 · Rebuy {{ p.rebuyCount || 0 }} · Add-on {{ p.addOnCount || 0 }}</small></div><span class="pill">{{ playerStatus(p.status) }}</span></div></div>
       </template>
     </template>
 
