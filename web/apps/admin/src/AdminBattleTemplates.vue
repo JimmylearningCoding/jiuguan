@@ -35,12 +35,23 @@ const ranks = computed(() => {
   const n = Math.max(0, Math.min(50, Number(cfg.value.rewardRanks) || 0))
   return Array.from({ length:n }, (_,i)=>i+1)
 })
+const rewardOptions = computed(() => items.value.filter(i => ['TICKET','DRINK_CARD'].includes(i.itemType)))
+const blindLevels = computed(() => (cfg.value.blind || []).filter((level:any)=>level.kind !== 'BREAK').map((_:any,index:number)=>index+1))
 
 function money(v:any){ return v == null ? '—' : `¥${(Number(v)/100).toFixed(2)}` }
 function typeLabel(v:any){ return typeOptions.find(t=>t.value===String(v).toUpperCase())?.label || '娱乐赛' }
 function modeLabel(v:any){ return String(v).toUpperCase()==='MULTI' ? '多桌' : '单桌' }
 function itemName(id:any){ return items.value.find(i=>Number(i.id)===Number(id))?.name || (id ? `#${id}` : '未选择') }
 function itemOptions(){ return ticketOptions.value }
+function rewardItemOptions(itemId:any){
+  const current=items.value.find(i=>Number(i.id)===Number(itemId))
+  return current && !rewardOptions.value.some(i=>Number(i.id)===Number(itemId)) ? [...rewardOptions.value,current] : rewardOptions.value
+}
+function rewardType(item:any){ return item.itemType==='DRINK_CARD'?'酒卡':item.itemType==='TICKET'?'游戏卡 / 券':'已有道具' }
+function isDrinkReward(itemId:any){ return items.value.find(i=>Number(i.id)===Number(itemId))?.itemType==='DRINK_CARD' }
+function rewardQuantity(item:any){ return isDrinkReward(item.itemId) ? Number(item.count||0)/1000 : Number(item.count||0) }
+function setRewardQuantity(item:any,value:string){ const quantity=Number(value); item.count=isDrinkReward(item.itemId) ? Math.round(quantity*1000) : quantity }
+function changeRewardItem(item:any){ item.count=isDrinkReward(item.itemId) ? 1000 : 1 }
 
 async function load(){
   err.value=''
@@ -62,7 +73,7 @@ function blankConfig(){
     modularEnabled:true,
     entryTicket:{displayItemId:first,displayCount:1,deductOrder:first?[{itemId:first,count:1}]:[]},
     gameCard:{itemId:gameCardOptions.value[0]?.id || 0,entryQty:1,rebuyQty:0,addOnQty:0},
-    liveEventRules:{rebuyLimit:0,addOnLimit:0,rebuyCutoffMinutes:0,addOnCutoffMinutes:0},
+    liveEventRules:{rebuyLimit:0,addOnLimit:0,rebuyCutoffMinutes:0,addOnCutoffMinutes:0,rebuyCutoffLevel:0,addOnCutoffLevel:0,rebuyCutoffReminderEnabled:false},
     rebuyOptions:[],rewardsByRank:[],
     chipConfig:{name:'标准筹码',initial:20000,rebuyChips:20000,addOnChips:20000,rebuyTiers:[],rebuyTip:''},
     blind:[],
@@ -78,12 +89,19 @@ function normalize(t:any){
   c.gameCard = c.gameCard || {itemId:c.entryTicket.displayItemId || gameCardOptions.value[0]?.id || 0,entryQty:c.entryTicket.displayCount || 1,rebuyQty:0,addOnQty:0}
   c.liveEventRules = { rebuyLimit:0, addOnLimit:0, rebuyCutoffMinutes:0, addOnCutoffMinutes:0, ...(c.liveEventRules || {}) }
   c.rebuyOptions = c.rebuyOptions || []
-  c.rewardsByRank = c.rewardsByRank || []
+  c.rewardsByRank = (c.rewardsByRank || []).map((r:any)=>({...r,score:Number(r.score||0),items:r.items||[]}))
   if (!c.rewardsByRank.length && Array.isArray(c.rankRewards)) {
     const by:any = {}
     for (const r of c.rankRewards) { const k=Number(r.rank)||1; by[k]=by[k]||{rank:k,score:0,packageAmount:0,packageItemId:null,drinkCardQuantity:0,items:[]}; by[k].items.push({itemId:r.itemId,count:r.qty||1,expireDays:r.expireDays||0}) }
     c.rewardsByRank=Object.values(by)
   }
+  for(const reward of c.rewardsByRank){
+    if(Number(reward.drinkCardQuantity)>0 && !reward.drinkCardItemId){
+      reward.drinkCardItemId=items.value.find(i=>i.itemType==='DRINK_CARD')?.id||null
+    }
+  }
+  c.liveEventRules = {rebuyCutoffLevel:0,addOnCutoffLevel:0,rebuyCutoffReminderEnabled:false,...(c.liveEventRules||{})}
+  c.blind = Array.isArray(c.blind) ? c.blind : []
   if (!c.rewardRanks && Array.isArray(c.rankRewards) && c.rankRewards.length) c.rewardRanks=Math.max(...c.rankRewards.map((r:any)=>Number(r.rank)||1))
   c.chipConfig = c.chipConfig || { name:'标准筹码', initial:c.startingChips || 20000, rebuyTiers:[], rebuyTip:'' }
   c.chipConfig.rebuyChips ??= c.chipConfig.initial
@@ -92,11 +110,13 @@ function normalize(t:any){
   return { ...c, enabled: Number(t.status)===1 }
 }
 function openNew(){
+  err.value=''
   editId.value=null; step.value='basic'
   form.value = { name:'', battleType:'SNG', tableMode:'SINGLE', status:1, modelId:null, code:'', config:blankConfig() }
   editor.value=true
 }
 function openEdit(t:any, startStep:'basic'|'admission'|'rewards'='basic'){
+  err.value=''
   editId.value=t.id; step.value=startStep
   form.value = { name:t.name, battleType:String(t.battleType||'LEAGUE').toUpperCase(), tableMode:String(t.tableMode||'SINGLE').toUpperCase(), status:Number(t.status)||0, modelId:t.modelId, code:t.code, config:normalize(t) }
   editor.value=true
@@ -110,15 +130,19 @@ function addDeduct(){ const id=ticketOptions.value[0]?.id||0; cfg.value.entryTic
 function removeDeduct(i:number){ if(cfg.value.entryTicket.deductOrder.length>1) cfg.value.entryTicket.deductOrder.splice(i,1) }
 function addRebuy(){ cfg.value.rebuyOptions.push({itemId:ticketOptions.value[0]?.id||0,count:1,label:''}) }
 function removeRebuy(i:number){ cfg.value.rebuyOptions.splice(i,1) }
-function rankRow(rank:number){
-  let r=cfg.value.rewardsByRank.find((x:any)=>Number(x.rank)===rank)
-  if(!r){ r={rank,score:0,packageAmount:0,packageItemId:null,drinkCardQuantity:0,items:[]}; cfg.value.rewardsByRank.push(r) }
-  return r
+function addRank(){
+  const used=new Set((cfg.value.rewardsByRank||[]).map((r:any)=>Number(r.rank)))
+  let rank=1
+  while(used.has(rank)) rank++
+  cfg.value.rewardsByRank.push({rank,score:0,items:[]})
 }
-function adjust(obj:any,key:string,delta:number,min=0){ obj[key]=Math.max(min,Number(obj[key]||0)+delta) }
-function addRankItem(r:any){ r.items=r.items||[]; r.items.push({itemId:ticketOptions.value[0]?.id||0,count:1,expireDays:0}) }
-function removeRank(rank:number){ cfg.value.rewardRanks=Math.max(0,(Number(cfg.value.rewardRanks)||0)-1); cfg.value.rewardsByRank=(cfg.value.rewardsByRank||[]).filter((x:any)=>Number(x.rank)!==rank) }
+function addRankItem(r:any){ r.items=r.items||[]; const id=rewardOptions.value[0]?.id||0; r.items.push({itemId:id,count:isDrinkReward(id)?1000:1,expireDays:0}) }
+function removeRank(i:number){ cfg.value.rewardsByRank.splice(i,1) }
 function removeRankItem(r:any,i:number){ r.items.splice(i,1) }
+function addBlind(kind:'BLIND'|'BREAK'){
+  const previous=[...(cfg.value.blind||[])].reverse().find((x:any)=>x.kind!=='BREAK')
+  cfg.value.blind.push(kind==='BREAK' ? {kind,dur:10,sb:0,bb:0,ante:0} : {kind,dur:20,sb:previous?.sb?Number(previous.sb)*2:100,bb:previous?.bb?Number(previous.bb)*2:200,ante:previous?.ante?Number(previous.ante)*2:0})
+}
 async function save(){
   if(!form.value.name.trim()){ err.value='请填写模板名称'; return }
   if (isNewFormat.value && (!gameCardOptions.value.some(i => i.id === Number(cfg.value.gameCard?.itemId))
@@ -130,6 +154,25 @@ async function save(){
     err.value='请完整配置游戏卡、筹码、现场事件次数和开局后截止分钟数'; return
   }
   const c = cfg.value
+  const rewardRows = c.rewardsByRank || []
+  const rewardRanks = rewardRows.map((r:any)=>Number(r.rank))
+  if(rewardRanks.some((rank:number)=>!Number.isInteger(rank) || rank<1) || new Set(rewardRanks).size!==rewardRanks.length){
+    step.value='rewards'; err.value='奖励名次须为不重复的正整数'; return
+  }
+  if(rewardRows.some((r:any)=>!Number.isInteger(Number(r.score)) || Number(r.score)<0 || (r.items||[]).some((item:any)=>!item.itemId || !Number.isInteger(Number(item.count)) || Number(item.count)<1))){
+    step.value='rewards'; err.value='请填写有效的积分和奖品数量'; return
+  }
+  if((c.blind||[]).some((level:any)=>!Number.isInteger(Number(level.dur)) || Number(level.dur)<1 || Number(level.dur)>240 || (level.kind!=='BREAK' && (!Number.isInteger(Number(level.sb)) || Number(level.sb)<1 || !Number.isInteger(Number(level.bb)) || Number(level.bb)<Number(level.sb) || !Number.isInteger(Number(level.ante)) || Number(level.ante)<0)))){
+    step.value='admission'; err.value='盲注级别须填写有效的小盲、大盲、Ante 和时长'; return
+  }
+  for(const field of ['rebuyCutoffLevel','addOnCutoffLevel']){
+    const level=Number(c.liveEventRules?.[field])
+    if(!Number.isInteger(level) || level<0 || level>blindLevels.value.length){
+      step.value='admission'; err.value='截止级别须选择已配置的盲注级别'; return
+    }
+  }
+  if(!c.liveEventRules.rebuyCutoffLevel) c.liveEventRules.rebuyCutoffReminderEnabled=false
+  c.rewardRanks = rewardRanks.length ? Math.max(...rewardRanks) : 0
   c.battleType = typeOptions.find(x=>x.value===form.value.battleType)?.api || 3
   c.tableMode = form.value.tableMode === 'MULTI' ? 'multi' : 'single'
   c.enabled = form.value.status === 1
@@ -141,7 +184,7 @@ async function save(){
   c.rankRewards = (c.rewardsByRank||[]).flatMap((r:any) => {
     const rewards = (r.items||[]).map((it:any)=>({rank:r.rank,itemId:it.itemId,qty:it.count,expireDays:it.expireDays||0}))
     if (r.packageItemId) rewards.push({rank:r.rank,itemId:r.packageItemId,qty:1,expireDays:0})
-    if (Number(r.drinkCardQuantity)>0 && drinkCardOptions.value[0]) rewards.push({rank:r.rank,itemId:drinkCardOptions.value[0].id,qty:Number(r.drinkCardQuantity),expireDays:0})
+    if (Number(r.drinkCardQuantity)>0 && r.drinkCardItemId) rewards.push({rank:r.rank,itemId:r.drinkCardItemId,qty:Number(r.drinkCardQuantity),expireDays:0})
     return rewards
   })
   const body:any = { name:form.value.name.trim(), code:form.value.code||null, modelId:form.value.modelId||null,
@@ -184,13 +227,14 @@ onMounted(async()=>{ await load(); openRequest() })
 
     <div v-if="editor" class="editor-bg"><div class="editor">
       <div class="editor-head"><div><button class="st-btn ghost sm" @click="back">← 返回</button><h2>{{ editId?'编辑比赛模板':'新建比赛模板' }}</h2><span class="st-tiny">{{ editId?form.name:'创建新的建赛、Rebuy 和结算模板' }}</span></div><button class="st-btn primary" :disabled="saving" @click="save">{{ saving?'保存中…':'保存模板' }}</button></div>
+      <p v-if="err" class="st-notice red" role="alert">{{ err }}</p>
       <div class="editor-tabs"><button :class="{on:step==='basic'}" @click="step='basic'">基本信息</button><button :class="{on:step==='admission'}" @click="step='admission'">入场与复活</button><button :class="{on:step==='rewards'}" @click="step='rewards'">名次奖励</button></div>
       <div v-if="step==='basic'" class="editor-body">
         <div class="form-grid"><div class="form-row"><label>模板状态</label><div class="st-inline"><button class="switch" :class="{on:form.status===1}" @click="form.status=form.status===1?0:1"><i></i></button><span class="st-tiny">{{ form.status===1?'已启用':'已关闭' }}</span></div></div><div class="form-row"><label>模板编号</label><input class="st-input readonly" :value="form.modelId || '保存后自动生成'" readonly /></div></div>
         <div class="form-row"><label>模板名称</label><input v-model="form.name" class="st-input" maxlength="80" placeholder="例如：听雨赛" /></div>
         <div class="form-grid"><div class="form-row"><label>赛制分类</label><select class="st-select" :value="form.battleType" @change="setType(($event.target as HTMLSelectElement).value)"><option v-for="t in typeOptions" :key="t.value" :value="t.value">{{ t.label }}</option></select></div><div class="form-row"><label>桌台模式</label><select v-model="form.tableMode" class="st-select" :disabled="!canMulti"><option value="SINGLE">单桌</option><option value="MULTI" :disabled="!canMulti">多桌</option></select></div></div>
-        <div class="form-grid"><div class="form-row"><label>结算方式</label><select v-model="cfg.settlementMode" class="st-select"><option value="auto">自动发奖</option><option value="rank">人工按名次</option></select></div><div class="form-row"><label>奖励名次</label><input v-model.number="cfg.rewardRanks" type="number" min="0" max="50" class="st-input" /></div></div>
-        <div class="hint">SNG 固定单桌，MTT 可选多桌；旧模板保持原桌台规则。奖励名次为 0 表示不发名次奖励。</div>
+        <div class="form-row"><label>结算方式</label><select v-model="cfg.settlementMode" class="st-select"><option value="auto">自动发奖</option><option value="rank">人工按名次</option></select></div>
+        <div class="hint">非联赛赛制固定单桌；可在「名次奖励」中逐个添加获奖名次。</div>
       </div>
       <div v-if="step==='admission'" class="editor-body">
         <template v-if="isNewFormat"><div class="section-title">游戏卡消耗（商家配置）</div>
@@ -199,7 +243,6 @@ onMounted(async()=>{ await load(); openRequest() })
           <div class="form-grid"><div class="form-row"><label>Rebuy 筹码</label><input v-model.number="cfg.chipConfig.rebuyChips" type="number" min="1" step="1" class="st-input" /></div><div class="form-row"><label>Add-on 筹码</label><input v-model.number="cfg.chipConfig.addOnChips" type="number" min="1" step="1" class="st-input" /></div></div>
           <div class="section-title">现场事件次数与截止（按本场快照执行）</div>
           <div class="form-grid"><div class="form-row"><label>每人 Rebuy 次数（0 不限）</label><input v-model.number="cfg.liveEventRules.rebuyLimit" type="number" min="0" step="1" class="st-input" /></div><div class="form-row"><label>每人 Add-on 次数（0 不限）</label><input v-model.number="cfg.liveEventRules.addOnLimit" type="number" min="0" step="1" class="st-input" /></div></div>
-          <div class="form-grid"><div class="form-row"><label>Rebuy 截止（实际开局后分钟，0 不限）</label><input v-model.number="cfg.liveEventRules.rebuyCutoffMinutes" type="number" min="0" step="1" class="st-input" /></div><div class="form-row"><label>Add-on 截止（实际开局后分钟，0 不限）</label><input v-model.number="cfg.liveEventRules.addOnCutoffMinutes" type="number" min="0" step="1" class="st-input" /></div></div>
           <div class="hint">卡数、发码、次数和截止均在建赛时冻结。游戏卡张数为 0 表示关闭对应事件；Rebuy 须先记录筹码归零，Add-on 不改变在场人数。两者均不单独收 POS 现金。</div>
         </template>
         <template v-else>
@@ -212,19 +255,41 @@ onMounted(async()=>{ await load(); openRequest() })
         <button class="st-btn ghost sm" @click="addRebuy">+ 增加 Rebuy 选项</button>
         </template>
         <div class="form-grid" style="margin-top:10px"><div class="form-row"><label>筹码名称</label><input v-model="cfg.chipConfig.name" class="st-input"/></div><div class="form-row"><label>起始筹码</label><input v-model.number="cfg.chipConfig.initial" type="number" class="st-input"/></div></div>
-        <div class="form-row"><label>Rebuy 提示</label><input v-model="cfg.chipConfig.rebuyTip" class="st-input"/></div>
+        <div class="section-title">公共盲注时钟</div>
+        <div v-for="(level,i) in cfg.blind" :key="i" class="blind-row">
+          <span class="blind-index">{{ level.kind==='BREAK' ? '休息' : '第 '+(cfg.blind.slice(0,i+1).filter((row:any)=>row.kind!=='BREAK').length)+' 级' }}</span>
+          <select v-model="level.kind" class="st-select" aria-label="级别类型"><option value="BLIND">盲注</option><option value="BREAK">休息</option></select>
+          <label v-if="level.kind!=='BREAK'">小盲（SB）<input v-model.number="level.sb" type="number" min="1" class="st-input" /></label>
+          <label v-if="level.kind!=='BREAK'">大盲（BB）<input v-model.number="level.bb" type="number" min="1" class="st-input" /></label>
+          <label v-if="level.kind!=='BREAK'">Ante<input v-model.number="level.ante" type="number" min="0" class="st-input" /></label>
+          <label>时间（分钟）<input v-model.number="level.dur" type="number" min="1" max="240" class="st-input" /></label>
+          <button type="button" class="st-btn link danger-text" @click="cfg.blind.splice(i,1)">删除</button>
+        </div>
+        <div class="st-inline"><button type="button" class="st-btn ghost sm" @click="addBlind('BLIND')">＋盲注级别</button><button type="button" class="st-btn ghost sm" @click="addBlind('BREAK')">＋休息</button></div>
+        <div class="section-title">Rebuy / Add-on 截止</div>
+        <div class="form-grid">
+          <div class="form-row"><label>Rebuy 截止</label><select v-model.number="cfg.liveEventRules.rebuyCutoffLevel" class="st-select"><option :value="0">不限级别</option><option v-for="level in blindLevels" :key="level" :value="level">第 {{ level }} 级结束后</option></select></div>
+          <div class="form-row"><label>Add-on 截止</label><select v-model.number="cfg.liveEventRules.addOnCutoffLevel" class="st-select"><option :value="0">不限级别</option><option v-for="level in blindLevels" :key="level" :value="level">第 {{ level }} 级结束后</option></select></div>
+        </div>
+        <label class="reminder-option"><input v-model="cfg.liveEventRules.rebuyCutoffReminderEnabled" type="checkbox" :disabled="!cfg.liveEventRules.rebuyCutoffLevel" /> 在 Rebuy 截止级别的最后 1 分钟提醒</label>
+        <p class="st-tiny">例如选择第 9 级：第 9 级剩余 1 分钟时提示「Rebuy 即将截止」，该级结束后停止 Rebuy。休息不计入级别。提醒规则会保存到模板，待公共时钟接入后生效。</p>
       </div>
       <div v-if="step==='rewards'" class="editor-body">
-        <div v-if="rankMode" class="rank-banner"><div>当前为段位模式，排位积分配置将不起作用。名次对应的段位积分请前往段位系统进行配置；名次套餐、酒卡及其他道具奖励仍然生效。</div><button class="st-btn ghost sm" @click="goRankSystem">前往段位积分配置 →</button></div>
-        <div class="reward-intro">奖励名次在基本信息中统一设置。套餐奖励、酒卡和其他道具均按每个名次单独配置。</div>
-        <div v-for="rank in ranks" :key="rank" class="rank-card">
-          <div class="rank-head"><b>第 {{ rank }} 名</b><button class="st-btn link danger-text" @click="removeRank(rank)">删除</button></div>
-          <div class="reward-grid"><div class="form-row"><label>排位积分</label><div class="stepper"><button type="button" @click="adjust(rankRow(rank),'score',-1)">−</button><input v-model.number="rankRow(rank).score" type="number" min="0"/><button type="button" @click="adjust(rankRow(rank),'score',1)">+</button></div></div><div class="form-row"><label>套餐奖励</label><select v-model.number="rankRow(rank).packageItemId" class="st-select"><option :value="null">不发放套餐奖励</option><option v-for="p in packageOptions" :key="p.id" :value="p.id">{{ p.name }}</option></select></div><div class="form-row"><label>酒卡(张)</label><div class="stepper"><button type="button" @click="adjust(rankRow(rank),'drinkCardQuantity',-1)">−</button><input v-model.number="rankRow(rank).drinkCardQuantity" type="number" min="0" step="0.5"/><button type="button" @click="adjust(rankRow(rank),'drinkCardQuantity',1)">+</button></div></div></div>
-          <div class="other-head"><b>其他道具</b><button class="st-btn link" @click="addRankItem(rankRow(rank))">+ 添加道具</button></div>
-          <div v-for="(it,i) in rankRow(rank).items" :key="i" class="reward-item-row"><div class="form-row"><label>道具</label><select v-model.number="it.itemId" class="st-select"><option v-for="x in itemOptions()" :key="x.id" :value="x.id">{{ x.name }}（#{{ x.id }}）</option></select></div><div class="form-row tiny-field"><label>数量</label><div class="stepper"><button type="button" @click="adjust(it,'count',-1,1)">−</button><input v-model.number="it.count" type="number" min="1"/><button type="button" @click="adjust(it,'count',1,1)">+</button></div></div><button type="button" class="unlimited" :class="{on:!it.expireDays}" @click="it.expireDays = it.expireDays ? 0 : 30"><i></i> 无限期</button><button class="st-btn link danger-text" @click="removeRankItem(rankRow(rank),i)">删除</button></div>
-          <div v-if="!rankRow(rank).items?.length" class="st-tiny">暂无其他道具</div>
+        <div v-if="rankMode" class="rank-banner"><div>当前为段位模式。段位积分规则仍在段位系统配置；本页名次奖励先保存到比赛模板。</div><button class="st-btn ghost sm" @click="goRankSystem">前往段位积分配置 →</button></div>
+        <div class="reward-intro">按需添加获奖名次。每个名次可设置积分、酒卡和游戏卡；没有奖励的名次无需添加。实际发奖需待现场结算接入后生效。</div>
+        <div v-for="(reward,index) in cfg.rewardsByRank" :key="index" class="rank-card">
+          <div class="rank-head"><label>获奖名次 <input v-model.number="reward.rank" type="number" min="1" step="1" class="st-input rank-number" /></label><button type="button" class="st-btn link danger-text" @click="removeRank(index)">删除名次</button></div>
+          <div class="form-row"><label>积分</label><input v-model.number="reward.score" type="number" min="0" step="1" class="st-input score-input" /></div>
+          <div class="other-head"><b>奖品</b><button type="button" class="st-btn ghost sm" :disabled="!rewardOptions.length" @click="addRankItem(reward)">＋添加酒卡 / 游戏卡</button></div>
+          <div v-for="(item,itemIndex) in reward.items" :key="itemIndex" class="reward-item-row">
+            <div class="form-row"><label>奖品</label><select v-model.number="item.itemId" class="st-select" @change="changeRewardItem(item)"><option v-for="option in rewardItemOptions(item.itemId)" :key="option.id" :value="option.id">{{ rewardType(option) }} · {{ option.name }}</option></select></div>
+            <div class="form-row"><label>{{ isDrinkReward(item.itemId) ? '酒卡（张）' : '游戏卡（张）' }}</label><input :value="rewardQuantity(item)" @input="setRewardQuantity(item,($event.target as HTMLInputElement).value)" type="number" :min="isDrinkReward(item.itemId) ? 0.5 : 1" :step="isDrinkReward(item.itemId) ? 0.5 : 1" class="st-input" /></div>
+            <button type="button" class="st-btn link danger-text" @click="removeRankItem(reward,itemIndex)">删除奖品</button>
+          </div>
+          <div v-if="!reward.items?.length" class="st-tiny">当前名次只设置积分。</div>
         </div>
-        <div v-if="!ranks.length" class="st-empty">未配置奖励名次，请先在基本信息填写奖励名次。</div>
+        <button type="button" class="st-btn ghost" @click="addRank">＋添加获奖名次</button>
+        <div v-if="!cfg.rewardsByRank.length" class="st-empty">暂未设置名次奖励。</div>
       </div>
     </div></div>
   </div>
@@ -232,4 +297,4 @@ onMounted(async()=>{ await load(); openRequest() })
 
 <style scoped>
 .tabs{display:flex;gap:4px;border-bottom:1px solid var(--st-border);margin-bottom:12px}.tabs button{border:0;background:transparent;color:var(--st-muted);padding:8px 14px;border-bottom:2px solid transparent;font-size:12px}.tabs button.on{color:var(--st-text);border-bottom-color:var(--st-accent)}.tabs b{font-size:10px;margin-left:4px;color:var(--st-muted-2)}.danger-text{color:#f08a8f!important}.st-mono{font-family:var(--st-font-mono,monospace)}.editor-bg{position:fixed;inset:0;background:#000;z-index:70;overflow:auto}.editor{max-width:1080px;margin:0 auto;padding:18px 20px 50px}.editor-head{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:1px solid var(--st-border);padding-bottom:12px;margin-bottom:12px;gap:12px}.editor-head h2{font-size:20px;margin:8px 0 3px}.editor-tabs{display:flex;gap:4px;border-bottom:1px solid var(--st-border);margin-bottom:14px}.editor-tabs button{border:0;background:transparent;color:var(--st-muted);padding:8px 14px;border-bottom:2px solid transparent;font-size:12px}.editor-tabs button.on{color:var(--st-text);border-bottom-color:var(--st-accent)}.editor-body{max-width:900px}.form-row{margin-bottom:10px}.form-row label{display:block;font-size:10px;color:var(--st-muted);margin-bottom:4px}.form-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.st-input.readonly{color:var(--st-muted);background:#0a0a0a}.row-line{display:flex;gap:6px;align-items:center;margin-bottom:6px}.row-line .st-input{flex:1}.row-line .st-select{flex:1.4}.row-line .tiny{width:80px;flex:none}.idx{width:16px;color:var(--st-muted-2);font-size:10px}.section-title{font-size:11px;color:var(--st-gold,#c9aa6e);margin:14px 0 8px;border-left:2px solid var(--st-gold,#c9aa6e);padding-left:7px}.hint{font-size:10px;color:var(--st-muted);background:#0d0d0d;border:1px dashed var(--st-border);padding:8px;border-radius:5px;margin-top:12px;line-height:1.7}.rank-card{border:1px solid var(--st-border);border-radius:7px;padding:10px;margin-bottom:8px;background:#0d0d0d}.rank-head{display:flex;justify-content:space-between;margin-bottom:7px}.switch{width:34px;height:18px;border-radius:99px;background:#2a2521;border:1px solid #3a332c;position:relative;padding:0}.switch i{position:absolute;left:2px;top:2px;width:12px;height:12px;border-radius:50%;background:#897f73}.switch.on{background:#b52a32;border-color:#b52a32}.switch.on i{left:18px;background:#fff}.rank-banner{display:flex;justify-content:space-between;gap:14px;align-items:center;background:#1d0f10;border:1px solid #5b2025;color:#e8a2a2;border-radius:5px;padding:10px;font-size:11px;line-height:1.7;margin-bottom:10px}.reward-intro{font-size:11px;color:#b08a8a;margin-bottom:10px}.rank-card{border:1px solid var(--st-border);border-radius:6px;padding:10px;margin-bottom:8px;background:#0d0d0d}.rank-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}.reward-grid{display:grid;grid-template-columns:1fr 1.5fr 1fr;gap:10px}.other-head{display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--st-border);margin-top:6px;padding-top:8px;font-size:11px}.reward-item-row{display:grid;grid-template-columns:2fr .6fr .7fr auto;gap:8px;align-items:end;margin-top:6px}.reward-item-row .form-row{margin-bottom:0}.tiny-field{width:80px}.unlimited{font-size:10px;color:var(--st-muted);display:flex;align-items:center;gap:5px;padding:5px 7px;border:1px solid var(--st-border);background:#0b0b0b;border-radius:4px;cursor:pointer}.unlimited i{width:14px;height:14px;border-radius:50%;background:#635a50;display:block}.unlimited.on{color:#f1cf78;border-color:#7d6535}.unlimited.on i{background:#e6b96d}.stepper{display:flex;align-items:center}.stepper button{width:30px;height:34px;border:1px solid var(--st-border);background:#0b0b0b;color:var(--st-muted);cursor:pointer}.stepper input{width:70px;height:34px;border:1px solid var(--st-border);border-left:0;border-right:0;background:#0b0b0b;color:var(--st-text);text-align:center;font-size:13px}.danger-text{color:#f08a8f!important}@media(max-width:800px){.reward-grid{grid-template-columns:1fr}.reward-item-row{grid-template-columns:1fr}.rank-banner{flex-direction:column;align-items:flex-start}}@media(max-width:800px){.form-grid{grid-template-columns:1fr}.editor{padding:12px}.row-line{flex-wrap:wrap}}
-</style>
+.blind-row{display:flex;align-items:end;gap:7px;flex-wrap:wrap;margin:8px 0;padding:9px;border:1px solid var(--st-border);border-radius:6px}.blind-row label{display:flex;flex-direction:column;gap:4px;min-width:105px;flex:1;color:#c9c2b9;font-size:11px}.blind-row .st-select{width:90px}.blind-index{min-width:45px;font-size:11px;color:#d9bc80;align-self:center}.reminder-option{display:flex;gap:8px;align-items:center;font-size:12px;margin:7px 0;color:var(--st-text)}.rank-head label{display:flex;align-items:center;gap:8px;font-size:12px}.rank-number{width:90px}.score-input{max-width:170px}.reward-item-row{grid-template-columns:minmax(200px,2fr) 120px auto}.reward-item-row .st-input{width:100%}@media(max-width:700px){.blind-row label{min-width:calc(50% - 7px)}.reward-item-row{grid-template-columns:1fr 1fr}.reward-item-row button{grid-column:1/-1}}</style>

@@ -25,6 +25,18 @@ const error = ref(''); const loading = ref(false); const user = ref<any>(null)
 const view = ref('dashboard')
 const assetSid = ref('')
 const templateRequest = ref<any>(null)
+const dashboardOrderMode = ref<'all'|'open'>('all')
+const dashboardBattleStatus = ref<number|undefined>(undefined)
+function openDashboardTarget(target:'orders'|'battles',status?:number){
+  if(target==='orders') dashboardOrderMode.value=status===0?'open':'all'
+  else dashboardBattleStatus.value=status
+  view.value=target
+}
+function selectView(target:string){
+  dashboardOrderMode.value='all'
+  dashboardBattleStatus.value=undefined
+  view.value=target
+}
 function openTemplateEvent(e:any){ templateRequest.value=e.detail||{}; view.value='battle-settings' }
 function openRankEvent(){ view.value='rank' }
 const roleLabel = computed(() => ({ OWNER:'老板', MANAGER:'店长', SUPER_ADMIN:'平台超级管理员', DEALER:'荷官' } as any)[user.value?.user?.role] || user.value?.user?.role || '—')
@@ -73,7 +85,7 @@ onUnmounted(()=>{ window.removeEventListener('somtop:open-battle-template', open
       <div class="st-store-switch"><span>{{ store?.name || '听花酒馆（桥南店）' }}</span><b>⌄</b></div>
       <div v-for="g in nav" :key="g.label" class="st-side-group">
         <div v-if="g.label" class="label">{{ g.label }}</div>
-        <a v-for="it in g.items" :key="it[0]" :class="{on: view===it[0]}" @click="view=it[0]">{{ it[1] }}<span v-if="it[0]==='groupbuy'" class="st-tag gray" style="margin-left:auto">未上线</span></a>
+        <a v-for="it in g.items" :key="it[0]" :class="{on: view===it[0]}" @click="selectView(it[0])">{{ it[1] }}<span v-if="it[0]==='groupbuy'" class="st-tag gray" style="margin-left:auto">未上线</span></a>
       </div>
       <div class="st-side-note"><b>现场终审 · 荷官</b>报名/落座/Rebuy/结算由荷官即时生效；后台保留配置、查看与纠错。</div>
     </aside>
@@ -87,16 +99,16 @@ onUnmounted(()=>{ window.removeEventListener('somtop:open-battle-template', open
         <div v-if="view!=='users' && view!=='roles'" class="st-page-head"><div><div class="st-kicker">SOMTOP · MANAGER</div><h1>{{ titleMap[view] }}</h1><p>{{ subtitle[view] }}</p></div>
           <div class="actions"></div>
         </div>
-        <AdminDashboard v-if="view==='dashboard'" />
+        <AdminDashboard v-if="view==='dashboard'" @navigate="openDashboardTarget" />
         <AdminPlayers v-else-if="isPlayers" :mode="view" :sid="assetSid" @open-assets="openAssets" />
-        <AdminOrders v-else-if="view==='orders'" />
+        <AdminOrders v-else-if="view==='orders'" :key="dashboardOrderMode" :initial-mode="dashboardOrderMode" />
         <AdminOps v-else-if="['finance','payment-ledger','payment-settings'].includes(view)" :mode="view" />
         <AdminOrders v-else-if="view==='bar-orders'" />
         <AdminCatalog v-else-if="view==='item-definitions'" />
         <AdminSeats v-else-if="view==='seats'" />
         <AdminNotices v-else-if="view==='notices'" />
         <AdminBattleTemplates v-else-if="view==='battle-settings'" :request="templateRequest" @consumed="templateRequest=null" />
-        <AdminBattleRecords v-else-if="view==='battles'" />
+        <AdminBattleRecords v-else-if="view==='battles'" :key="dashboardBattleStatus ?? 'all'" :initial-status="dashboardBattleStatus" />
         <AdminGifts v-else-if="view==='gifts'" />
         <AdminRankSystem v-else-if="view==='rank'" />
         <AdminWinePackages v-else-if="view==='catalog'" />

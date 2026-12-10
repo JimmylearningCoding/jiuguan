@@ -66,15 +66,15 @@ public class BattleService {
         this.jdbc = jdbc;
     }
 
-    public Map<String, Object> page(Integer status, Long battleId, Long templateId, String playerSid,
+    public Map<String, Object> page(Integer status, Long battleId, Long templateId, Long roomId, String playerSid,
                                     String createdFrom, String createdTo, int page, int pageSize) {
         int p = Math.max(1, page); int size = Math.min(100, Math.max(1, pageSize));
         LocalDateTime from = parseDate(createdFrom, false), to = parseDate(createdTo, true);
         List<BattleVO> rows = battleMapper.page(TenantContext.tenantId(), TenantContext.storeId(), status, battleId,
-                        templateId, blank(playerSid), from, to, (p - 1) * size, size)
+                        templateId, roomId, blank(playerSid), from, to, (p - 1) * size, size)
                 .stream().map(this::toVO).toList();
         return Map.of("rows", rows, "total", battleMapper.count(TenantContext.tenantId(), TenantContext.storeId(), status,
-                battleId, templateId, blank(playerSid), from, to), "page", p, "pageSize", size);
+                battleId, templateId, roomId, blank(playerSid), from, to), "page", p, "pageSize", size);
     }
 
     private LocalDateTime parseDate(String value, boolean end) {
@@ -159,6 +159,16 @@ public class BattleService {
         }
         ObjectNode snapshot = objectMapper.createObjectNode();
         snapshot.set("config", parse(template.configJson));
+        if (req.rebuyLimit() != null) {
+            if (req.rebuyLimit() < 0) throw new BusinessException(ErrorCode.BAD_REQUEST, "Rebuy 上限不能小于 0");
+            if (!(snapshot.path("config") instanceof ObjectNode config)) {
+                throw new BusinessException(ErrorCode.BUSINESS_ERROR, "比赛模板配置不可用");
+            }
+            config.put("rebuyLimit", req.rebuyLimit());
+            if (config.path("liveEventRules").isObject()) {
+                ((ObjectNode) config.path("liveEventRules")).put("rebuyLimit", req.rebuyLimit());
+            }
+        }
         ArrayNode roomIds = snapshot.putArray("roomIds");
         rooms.forEach(r -> roomIds.add(r.id));
         snapshot.put("templateName", template.name);

@@ -21,6 +21,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Map;
+import java.util.HashSet;
+import java.util.Set;
 
 @Service
 public class BattleTemplateService {
@@ -218,6 +220,7 @@ public class BattleTemplateService {
 
     private JsonNode normalizeConfig(JsonNode node, BattleTemplateEntity t) {
         ObjectNode cfg = node.isObject() ? (ObjectNode) node.deepCopy() : objectMapper.createObjectNode();
+        validateBlindAndRewards(cfg);
         cfg.put("battleType", "LEAGUE".equals(t.battleType) || "MTT".equals(t.battleType) ? 1 : ("HIGH_STAKES".equals(t.battleType) ? 4 : 3));
         cfg.put("tableMode", "MULTI".equals(t.tableMode) ? "multi" : "single");
         cfg.put("enabled", t.status == 1);
@@ -255,7 +258,53 @@ public class BattleTemplateService {
         if (!cfg.has("rebuyOptions")) cfg.set("rebuyOptions", objectMapper.createArrayNode());
         if (!cfg.has("rewardsByRank")) cfg.set("rewardsByRank", objectMapper.createArrayNode());
         if (!cfg.has("chipConfig")) cfg.set("chipConfig", objectMapper.createObjectNode().put("name", "标准筹码").put("initial", 20000));
+        if (!cfg.has("blind")) cfg.set("blind", objectMapper.createArrayNode());
+        if (!cfg.has("liveEventRules")) cfg.set("liveEventRules", objectMapper.createObjectNode()
+                .put("rebuyCutoffLevel", 0).put("addOnCutoffLevel", 0).put("rebuyCutoffReminderEnabled", false));
         return cfg;
+    }
+
+    private void validateBlindAndRewards(ObjectNode cfg) {
+        JsonNode blind = cfg.path("blind");
+        if (!blind.isMissingNode() && !blind.isArray()) throw new BusinessException(ErrorCode.BAD_REQUEST, "盲注表必须为级别列表");
+        if (blind.isArray() && blind.size() > 100) throw new BusinessException(ErrorCode.BAD_REQUEST, "盲注级别不能超过 100 个");
+        int levels = 0;
+        if (blind.isArray()) for (JsonNode row : blind) {
+            boolean rest = "BREAK".equalsIgnoreCase(row.path("kind").asText());
+            if (!row.path("dur").isIntegralNumber() || row.path("dur").asInt() < 1 || row.path("dur").asInt() > 240
+                    || (!rest && (!row.path("sb").isIntegralNumber() || row.path("sb").asLong() < 1
+                    || !row.path("bb").isIntegralNumber() || row.path("bb").asLong() < row.path("sb").asLong()
+                    || !row.path("ante").isIntegralNumber() || row.path("ante").asLong() < 0)))
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "请填写有效的盲注级别和 1-240 分钟时长");
+            if (!rest) levels++;
+        }
+        JsonNode rules = cfg.path("liveEventRules");
+        if (!rules.isMissingNode()) {
+            if (!rules.isObject()) throw new BusinessException(ErrorCode.BAD_REQUEST, "截止规则格式不正确");
+            for (String field : List.of("rebuyCutoffLevel", "addOnCutoffLevel")) {
+                JsonNode value = rules.path(field);
+                if (!value.isMissingNode() && (!value.isIntegralNumber() || value.asInt() < 0 || value.asInt() > levels))
+                    throw new BusinessException(ErrorCode.BAD_REQUEST, "截止级别必须是已配置的盲注级别");
+            }
+            if (rules.path("rebuyCutoffReminderEnabled").asBoolean(false) && rules.path("rebuyCutoffLevel").asInt(0) == 0)
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "启用 Rebuy 提醒前请设置截止级别");
+        }
+        JsonNode rewards = cfg.path("rewardsByRank");
+        if (!rewards.isMissingNode() && !rewards.isArray()) throw new BusinessException(ErrorCode.BAD_REQUEST, "名次奖励必须为列表");
+        Set<Integer> usedRanks = new HashSet<>();
+        if (rewards.isArray()) for (JsonNode row : rewards) {
+            int rank = row.path("rank").asInt(0);
+            if (!row.path("rank").isIntegralNumber() || rank < 1 || !usedRanks.add(rank)
+                    || (!row.path("score").isMissingNode() && !row.path("score").isIntegralNumber()) || row.path("score").asInt(0) < 0)
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "奖励名次不能重复，积分须为非负整数");
+            JsonNode prizes = row.path("items");
+            if (!prizes.isMissingNode() && !prizes.isArray()) throw new BusinessException(ErrorCode.BAD_REQUEST, "名次奖品必须为列表");
+            if (prizes.isArray()) for (JsonNode prize : prizes) {
+                if (!prize.path("itemId").isIntegralNumber() || prize.path("itemId").asLong() <= 0
+                        || !prize.path("count").isIntegralNumber() || prize.path("count").asInt() < 1)
+                    throw new BusinessException(ErrorCode.BAD_REQUEST, "奖品道具和数量不正确");
+            }
+        }
     }
 
     private JsonNode defaultConfig(BattleTemplateEntity t) {
@@ -271,6 +320,8 @@ public class BattleTemplateService {
         cfg.set("rewardsByRank", objectMapper.createArrayNode());
         cfg.set("chipConfig", objectMapper.createObjectNode().put("name", "标准筹码").put("initial", 20000));
         cfg.set("blind", objectMapper.createArrayNode());
+        cfg.set("liveEventRules", objectMapper.createObjectNode().put("rebuyCutoffLevel", 0)
+                .put("addOnCutoffLevel", 0).put("rebuyCutoffReminderEnabled", false));
         return cfg;
     }
 

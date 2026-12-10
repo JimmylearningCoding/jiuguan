@@ -26,7 +26,7 @@ public final class BattleDtos {
     public record CreateBattleRequest(@NotNull Long templateId, @NotEmpty List<Long> roomIds,
                                       @NotBlank String name, @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss") LocalDateTime openTime,
                                       @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss") LocalDateTime startTime,
-                                      String remark) {}
+                                      String remark, Integer rebuyLimit) {}
     public record BattleVO(Long id, String name, Integer status, String templateName, String roomName,
                            LocalDateTime openTime, LocalDateTime startTime, Integer playerCount, Integer tableCount,
                            String battleType, String templateCode, Integer templateVersion, String tableNames,

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { nextTick, onMounted, ref } from 'vue'
 import { http, type ApiResult } from '@somtop/api-client'
 import DateTimePicker from '@somtop/ui/src/DateTimePicker.vue'
 const rows = ref<any[]>([])
@@ -8,6 +8,26 @@ const editing = ref<any>(null)
 const err = ref(''); const msg = ref(''); const loading = ref(false)
 const form = ref<any>({ title:'', type:1, sort:0, expireTime:'', content:'', content2:'', url:'', remark:'', imgUrl:'', status:0 })
 const fileInput = ref<HTMLInputElement | null>(null)
+const preview = ref<any | null>(null)
+const previewIsDraft = ref(false)
+const previewCloseButton = ref<HTMLButtonElement | null>(null)
+let previewTrigger: HTMLElement | null = null
+function showPreview(notice:any, draft:boolean, event:MouseEvent){
+  previewTrigger = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
+  preview.value = {...notice}
+  previewIsDraft.value = draft
+  nextTick(()=>previewCloseButton.value?.focus())
+}
+function closePreview(){
+  preview.value = null
+  nextTick(()=>previewTrigger?.focus())
+}
+function previewStatus(notice:any){
+  if(previewIsDraft.value) return '未保存预览'
+  if(Number(notice.status)!==0) return '未生效'
+  if(notice.expireTime && new Date(String(notice.expireTime).replace(' ','T')).getTime() < Date.now()) return '已过期'
+  return '生效中'
+}
 async function load() {
   loading.value=true; err.value=''
   try { const r=await http.get<ApiResult<any[]>>('/v1/notices'); if(r.code!==0) throw new Error(r.message); rows.value=r.data||[] }
@@ -48,7 +68,7 @@ onMounted(load)
     <div class="st-panel">
       <div class="st-panel-head"><h2>公告 / 活动</h2><div class="st-inline"><button class="st-btn ghost sm" @click="load">刷新</button><button class="st-btn primary sm" @click="open()">+ 新增活动</button></div></div>
       <div class="st-table-wrap"><table class="st-table"><thead><tr><th>序号</th><th>配图</th><th>标题</th><th>类型</th><th>排序</th><th>生效</th><th>创建时间</th><th>过期时间</th><th>外部 URL</th><th>备注</th><th>操作</th></tr></thead><tbody>
-        <tr v-for="(n,i) in rows" :key="n.id"><td>{{ (i+1) }}</td><td><div class="notice-img"><img v-if="n.imgUrl" :src="n.imgUrl" alt="" /><span v-else>—</span></div></td><td><b>{{ n.title }}</b><div class="st-tiny">{{ (n.content || '').slice(0,40) }}</div></td><td>{{ typeLabel(n.type) }}</td><td>{{ n.sort }}</td><td><button class="switch" :class="{on:Number(n.status)===0}" @click="toggle(n)"><i></i></button><span class="st-tiny">{{ Number(n.status)===0?'生效':'停用' }}</span></td><td>{{ fmt(n.createdAt) }}</td><td>{{ fmt(n.expireTime) }}</td><td>{{ n.url || '—' }}</td><td>{{ n.remark || '—' }}</td><td><button class="st-btn link" @click="open(n)">修改</button><button class="st-btn link danger-text" @click="remove(n)">删除</button></td></tr>
+        <tr v-for="(n,i) in rows" :key="n.id"><td>{{ (i+1) }}</td><td><div class="notice-img"><img v-if="n.imgUrl" :src="n.imgUrl" alt="" /><span v-else>—</span></div></td><td><b>{{ n.title }}</b><div class="st-tiny">{{ (n.content || '').slice(0,40) }}</div></td><td>{{ typeLabel(n.type) }}</td><td>{{ n.sort }}</td><td><button class="switch" :class="{on:Number(n.status)===0}" @click="toggle(n)"><i></i></button><span class="st-tiny">{{ Number(n.status)===0?'生效':'停用' }}</span></td><td>{{ fmt(n.createdAt) }}</td><td>{{ fmt(n.expireTime) }}</td><td>{{ n.url || '—' }}</td><td>{{ n.remark || '—' }}</td><td><button class="st-btn link" @click="showPreview(n,false,$event)">预览</button><button class="st-btn link" @click="open(n)">修改</button><button class="st-btn link danger-text" @click="remove(n)">删除</button></td></tr>
       </tbody></table><div v-if="!rows.length" class="st-empty" style="margin:12px">No Data</div></div>
       <div class="st-pagination"><span>Total {{ rows.length }}</span><span>20/page</span></div>
     </div>
@@ -62,11 +82,26 @@ onMounted(load)
       <div class="form-grid"><div class="form-row"><label>外部 URL</label><input v-model="form.url" class="st-input" /></div><div class="form-row"><label>备注</label><input v-model="form.remark" class="st-input" /></div></div>
       <div class="form-row"><label>图片 URL</label><div class="st-inline"><input v-model="form.imgUrl" class="st-input" placeholder="图片 URL 或相对路径" /><button class="st-btn ghost sm" @click="chooseImage">上传</button></div><div v-if="form.imgUrl" class="preview"><img :src="form.imgUrl" alt="" /></div></div>
       <div class="st-inline" style="margin:10px 0"><label class="st-tiny"><input v-model.number="form.status" type="checkbox" :true-value="0" :false-value="1" /> 生效</label></div>
-      <button class="st-btn primary" style="width:100%" @click="save">保存</button>
+      <div class="notice-actions"><button type="button" class="st-btn ghost" @click="showPreview(form,true,$event)">预览当前内容</button><button class="st-btn primary" @click="save">保存</button></div>
     </div></div>
+    <div v-if="preview" class="notice-preview-bg" @click.self="closePreview" @keydown.esc="closePreview">
+      <div class="notice-preview-modal" role="dialog" aria-modal="true" aria-labelledby="notice-preview-title">
+        <div class="st-panel-head"><div><h2 id="notice-preview-title">公告预览</h2><span class="st-tiny">{{ previewStatus(preview) }}</span></div><button ref="previewCloseButton" type="button" class="st-btn ghost sm" @click="closePreview">关闭</button></div>
+        <article class="notice-preview-card">
+          <div class="notice-preview-meta"><span class="st-tag">{{ typeLabel(preview.type) }}</span><span v-if="preview.expireTime" class="st-tiny">过期时间：{{ fmt(preview.expireTime) }}</span></div>
+          <img v-if="preview.imgUrl || preview.imageUrl" class="notice-preview-image" :src="preview.imgUrl || preview.imageUrl" alt="公告配图" />
+          <h3>{{ preview.title || '未填写标题' }}</h3>
+          <p v-if="preview.content || preview.body" class="notice-preview-copy">{{ preview.content || preview.body }}</p>
+          <p v-if="preview.content2 || preview.body2" class="notice-preview-copy">{{ preview.content2 || preview.body2 }}</p>
+          <p v-if="!preview.content && !preview.body && !preview.content2 && !preview.body2" class="st-tiny">暂无正文</p>
+          <div v-if="preview.url || preview.externalUrl" class="notice-preview-link">外部链接：{{ preview.url || preview.externalUrl }}</div>
+        </article>
+      </div>
+    </div>
   </div>
 </template>
 
 <style scoped>
 .notice-img{width:54px;height:38px;border:1px solid var(--st-border);border-radius:4px;background:#0b0b0b;display:grid;place-items:center;overflow:hidden;color:var(--st-muted-2);font-size:9px}.notice-img img{width:100%;height:100%;object-fit:cover}.switch{width:34px;height:18px;border-radius:99px;background:#2a2521;border:1px solid #3a332c;position:relative;padding:0;vertical-align:middle}.switch i{position:absolute;left:2px;top:2px;width:12px;height:12px;border-radius:50%;background:#897f73}.switch.on{background:#b52a32;border-color:#b52a32}.switch.on i{left:18px;background:#fff}.danger-text{color:#f08a8f!important}.form-row{margin-bottom:9px}.form-row label{display:block;font-size:10px;color:var(--st-muted);margin-bottom:4px}.form-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.preview{margin-top:6px}.preview img{max-height:90px;border-radius:5px;border:1px solid var(--st-border)}.st-modal-bg{position:fixed;inset:0;background:#000000d9;z-index:80;display:flex;align-items:center;justify-content:center;padding:20px}.st-modal{width:min(640px,100%);max-height:90vh;overflow:auto;background:#111;border:1px solid var(--st-border-2);border-radius:12px;padding:18px}@media(max-width:700px){.form-grid{grid-template-columns:1fr}}
+.notice-actions{display:flex;gap:10px;margin-top:12px}.notice-actions .st-btn{flex:1}.notice-preview-bg{position:fixed;inset:0;background:#000000e6;z-index:90;display:flex;align-items:center;justify-content:center;padding:20px}.notice-preview-modal{width:min(560px,100%);max-height:90vh;overflow:auto;background:#111;border:1px solid var(--st-border-2);border-radius:12px;padding:18px}.notice-preview-card{margin-top:14px;padding:20px;background:#191614;border:1px solid var(--st-border);border-radius:10px}.notice-preview-meta{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px}.notice-preview-image{display:block;width:100%;max-height:280px;object-fit:contain;margin-bottom:16px;border-radius:7px;background:#0b0b0b}.notice-preview-card h3{margin:0 0 14px;font-size:20px;line-height:1.4}.notice-preview-copy{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7;margin:0 0 12px}.notice-preview-link{border-top:1px solid var(--st-border);padding-top:12px;margin-top:14px;color:var(--st-muted);overflow-wrap:anywhere}@media(max-width:700px){.notice-actions{flex-direction:column}}
 </style>

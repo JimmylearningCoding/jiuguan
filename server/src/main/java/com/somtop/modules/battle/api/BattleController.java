@@ -27,12 +27,13 @@ public class BattleController {
     public ApiResult<Map<String, Object>> list(@RequestParam(required = false) Integer status,
                                                @RequestParam(required = false) Long battleId,
                                                @RequestParam(required = false) Long templateId,
+                                               @RequestParam(required = false) Long roomId,
                                                @RequestParam(required = false) String playerSid,
                                                @RequestParam(required = false) String createdFrom,
                                                @RequestParam(required = false) String createdTo,
                                                @RequestParam(defaultValue = "1") int page,
                                                @RequestParam(defaultValue = "20") int pageSize) {
-        return ApiResult.ok(service.page(status, battleId, templateId, playerSid, createdFrom, createdTo, page, pageSize));
+        return ApiResult.ok(service.page(status, battleId, templateId, roomId, playerSid, createdFrom, createdTo, page, pageSize));
     }
 
     @PostMapping

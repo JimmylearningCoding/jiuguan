@@ -43,7 +43,7 @@ public class UserService {
 
     @Transactional
     public UserVO create(String username, String password, String nickname, String phone, Long roleId) {
-        if (password == null || password.length() < 8) throw new BusinessException(ErrorCode.BAD_REQUEST, "密码至少 8 位");
+        validatePassword(password);
         Long tenantId = TenantContext.tenantId();
         Long storeId = TenantContext.storeId();
         if (userMapper.findForLogin(tenantId, username) != null) {
@@ -97,7 +97,7 @@ public class UserService {
     }
 
     public void resetPassword(Long userId, String password) {
-        if (password == null || password.length() < 8) throw new BusinessException(ErrorCode.BAD_REQUEST, "密码至少 8 位");
+        validatePassword(password);
         UserEntity user = requireUser(userId);
         userMapper.resetPassword(user.id, user.tenantId, passwordEncoder.encode(password));
         auditService.record("USER_RESET_PASSWORD", "USER", userId, 2, Map.of());
@@ -116,6 +116,12 @@ public class UserService {
 
     private boolean isPlatformSuper(Long userId) {
         return membershipMapper.listByUser(TenantContext.tenantId(), userId).stream().anyMatch(m -> "SUPER_ADMIN".equals(m.roleKey));
+    }
+
+    private void validatePassword(String password) {
+        if (password == null || !password.matches("^(?=.*[A-Z])(?=.*[a-z])(?=.*[0-9])\\S{8,32}$")) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "密码须为 8-32 位，同时包含大写字母、小写字母和数字，不能包含空格");
+        }
     }
 
     private RoleEntity requireRole(Long tenantId, Long storeId, Long roleId) {

@@ -41,15 +41,15 @@ class BattleServiceCreateTest {
         template.status = 1; template.tableMode = "MULTI";
         when(templates.findOne(8L, 1L, 2L)).thenReturn(template);
         var now = LocalDateTime.now();
-        assertThrows(BusinessException.class, () -> service.create(new CreateBattleRequest(8L, List.of(4L), "赛", now, now.plusHours(1), null), "once"));
-        assertThrows(BusinessException.class, () -> service.create(new CreateBattleRequest(8L, List.of(4L, 4L), "赛", now, now.plusHours(1), null), null));
+        assertThrows(BusinessException.class, () -> service.create(new CreateBattleRequest(8L, List.of(4L), "赛", now, now.plusHours(1), null, null), "once"));
+        assertThrows(BusinessException.class, () -> service.create(new CreateBattleRequest(8L, List.of(4L, 4L), "赛", now, now.plusHours(1), null, null), null));
 
         RoomEntity first = new RoomEntity(); first.id = 4L; first.status = 1; first.name = "一桌";
         RoomEntity second = new RoomEntity(); second.id = 5L; second.status = 1; second.name = "二桌";
         when(rooms.lockOne(4L, 1L, 2L)).thenReturn(first);
         when(rooms.lockOne(5L, 1L, 2L)).thenReturn(second);
         when(battles.countActiveByRoom(1L, 2L, 5L)).thenReturn(1);
-        assertThrows(BusinessException.class, () -> service.create(new CreateBattleRequest(8L, List.of(5L, 4L), "赛", now, now.plusHours(1), null), null));
+        assertThrows(BusinessException.class, () -> service.create(new CreateBattleRequest(8L, List.of(5L, 4L), "赛", now, now.plusHours(1), null, null), null));
         verify(rooms).lockOne(4L, 1L, 2L);
         verify(rooms).lockOne(5L, 1L, 2L);
         verify(battles, never()).insert(any(BattleEntity.class));
