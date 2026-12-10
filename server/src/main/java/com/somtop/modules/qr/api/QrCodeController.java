@@ -26,6 +26,18 @@ public class QrCodeController {
         return ResponseEntity.ok().contentType(MediaType.IMAGE_PNG).body(qr.storePng());
     }
 
+    @GetMapping(value = "/booth", produces = MediaType.IMAGE_PNG_VALUE)
+    @PreAuthorize("@perm.has('battle:view')")
+    public ResponseEntity<byte[]> booth(@RequestParam Long boothId) {
+        return ResponseEntity.ok().contentType(MediaType.IMAGE_PNG).body(qr.boothPng(boothId));
+    }
+
+    @GetMapping("/booth/link")
+    @PreAuthorize("@perm.has('battle:view')")
+    public ApiResult<Map<String, String>> boothLink(@RequestParam Long boothId) {
+        return ApiResult.ok(Map.of("url", qr.boothUrl(boothId)));
+    }
+
     @GetMapping(value = "/seat", produces = MediaType.IMAGE_PNG_VALUE)
     @PreAuthorize("@perm.has('battle:view')")
     public ResponseEntity<byte[]> seat(@RequestParam Long roomId, @RequestParam Integer seatNo,

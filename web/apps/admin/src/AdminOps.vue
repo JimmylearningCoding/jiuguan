@@ -80,7 +80,7 @@ watch(()=>props.mode, load); onMounted(load)
 
     <template v-if="mode==='exports'"><div class="st-panel"><div class="st-panel-head"><h2>报表导出</h2><span class="st-tiny">CSV / 收款记录</span></div><div class="st-filterbar"><input v-model="date" type="date" class="st-input" /><button class="st-btn primary" @click="csv">导出收款 CSV</button></div><p class="st-tiny">导出文件含 UTF-8 BOM，可直接用 Excel 打开。</p></div></template>
 
-    <template v-if="mode==='bar-orders'"><div class="st-panel"><div class="st-panel-head"><h2>吧台订单</h2><span class="st-tiny">{{ rows.length }} 单</span></div><table class="st-table"><thead><tr><th>ID</th><th>玩家</th><th>金额</th><th>状态</th><th>时间</th></tr></thead><tbody><tr v-for="o in rows" :key="o.id"><td>{{ o.id }}</td><td>{{ o.playerName }}</td><td>{{ money(o.totalCent) }}</td><td>{{ o.status }}</td><td>{{ o.createdAt }}</td></tr></tbody></table></div></template>
+    <template v-if="mode==='bar-orders'"><div class="st-panel"><div class="st-panel-head"><h2>吧台订单</h2><span class="st-tiny">{{ rows.length }} 单</span></div><table class="st-table"><thead><tr><th>ID</th><th>玩家</th><th>送达位置</th><th>酒卡 / 金额</th><th>状态</th><th>时间</th></tr></thead><tbody><tr v-for="o in rows" :key="o.id"><td>{{ o.id }}</td><td>{{ o.playerName }}</td><td>{{ o.deliveryPosition || '—' }}</td><td>{{ o.deliveryType==='DRINK_CARD' ? `${(Number(o.drinkCardUnits)||0)/1000} 张酒卡` : money(o.totalCent) }}</td><td>{{ o.status }}</td><td>{{ o.createdAt }}</td></tr></tbody></table></div></template>
 
     <template v-if="mode==='gifts'">
       <div class="st-panel"><div class="st-panel-head"><h2>礼包</h2><div class="st-inline"><button class="st-btn primary sm" @click="modal=true">+ 新建礼包</button></div></div>

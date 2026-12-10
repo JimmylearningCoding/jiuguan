@@ -41,6 +41,21 @@ public class QrCodeService {
         return h5BaseUrl + "/?storeId=" + TenantContext.storeId() + "&roomId=" + roomId + "&seatNo=" + seatNo;
     }
 
+    public String boothUrl(Long boothId) {
+        booth(boothId);
+        return h5BaseUrl + "/?storeId=" + TenantContext.storeId() + "&boothId=" + boothId;
+    }
+
+    public Map<String, Object> booth(Long boothId) {
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT id,booth_no AS boothNo,name FROM bt_booth WHERE id=? AND tenant_id=? AND store_id=? AND status=1 AND deleted_at IS NULL",
+                boothId, TenantContext.tenantId(), TenantContext.storeId());
+        if (rows.isEmpty()) throw new BusinessException(ErrorCode.NOT_FOUND, "吧台或卡座不存在或已停用");
+        return rows.get(0);
+    }
+
+    public byte[] boothPng(Long boothId) { return png(boothUrl(boothId), 320); }
+
     public byte[] storePng() { return png(storeUrl(), 320); }
 
     public byte[] seatPng(Long roomId, Integer seatNo) {

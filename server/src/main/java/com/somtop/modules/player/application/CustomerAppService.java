@@ -62,6 +62,16 @@ public class CustomerAppService {
                 "topRanking", List.of(), "public", true);
     }
 
+    public Map<String, Object> publicBooth(Long storeId, Long boothId) {
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT b.id,b.booth_no AS boothNo,b.name,b.store_id AS storeId FROM bt_booth b " +
+                        "JOIN tn_store s ON s.id=b.store_id AND s.tenant_id=b.tenant_id " +
+                        "WHERE b.id=? AND b.store_id=? AND b.status=1 AND b.deleted_at IS NULL " +
+                        "AND s.status<>0 AND s.deleted_at IS NULL", boothId, storeId);
+        if (rows.isEmpty()) throw new BusinessException(ErrorCode.NOT_FOUND, "吧台或卡座不存在或已停用");
+        return rows.get(0);
+    }
+
     /** Public room/table overview for the customer battles page; no SID/phone/private data. */
     public Map<String, Object> publicBattleRooms(Long storeId) {
         List<Map<String, Object>> stores = jdbc.queryForList(

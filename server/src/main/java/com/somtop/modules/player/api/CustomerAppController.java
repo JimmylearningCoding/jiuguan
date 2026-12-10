@@ -40,6 +40,11 @@ public class CustomerAppController {
         return ApiResult.ok(service.publicHome(storeId));
     }
 
+    @GetMapping("/public/booth")
+    public ApiResult<Map<String, Object>> publicBooth(@RequestParam Long storeId, @RequestParam Long boothId) {
+        return ApiResult.ok(service.publicBooth(storeId, boothId));
+    }
+
     @GetMapping("/packages")
     @PreAuthorize("@perm.has('customer:self')")
     public ApiResult<List<Map<String, Object>>> packages() { return ApiResult.ok(orderService.availablePackages()); }

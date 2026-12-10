@@ -25,6 +25,7 @@ import com.somtop.modules.payment.infrastructure.PaymentMapper;
 import com.somtop.modules.payment.infrastructure.RefundMapper;
 import com.somtop.modules.player.domain.PlayerEntity;
 import com.somtop.modules.player.infrastructure.PlayerMapper;
+import com.somtop.modules.qr.application.QrCodeService;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -47,10 +48,12 @@ public class OrderService {
     private final AssetService assetService;
     private final AuditService auditService;
     private final ObjectMapper objectMapper;
+    private final QrCodeService qrCodeService;
 
     public OrderService(OrderMapper orderMapper, OrderItemMapper itemMapper, PaymentMapper paymentMapper,
                         RefundMapper refundMapper, PlayerMapper playerMapper, ItemMapper catalogItemMapper,
-                        SkuMapper skuMapper, ComponentMapper componentMapper, AssetService assetService, AuditService auditService, ObjectMapper objectMapper) {
+                        SkuMapper skuMapper, ComponentMapper componentMapper, AssetService assetService, AuditService auditService,
+                        ObjectMapper objectMapper, QrCodeService qrCodeService) {
         this.orderMapper = orderMapper;
         this.itemMapper = itemMapper;
         this.paymentMapper = paymentMapper;
@@ -62,6 +65,7 @@ public class OrderService {
         this.assetService = assetService;
         this.auditService = auditService;
         this.objectMapper = objectMapper;
+        this.qrCodeService = qrCodeService;
     }
 
     public PageResponse page(Integer status, String keyword, int page, int pageSize) {
@@ -241,7 +245,8 @@ public class OrderService {
         order.playerId = player.id; order.status = drinkOrder ? 1 : 0; order.totalCent = total;
         order.drinkCardItemId = drinkCardItemId; order.drinkCardUnits = drinkUnits;
         order.deliveryType = drinkOrder ? "DRINK_CARD" : req.deliveryType();
-        order.deliveryPosition = req.deliveryPosition(); order.remark = req.remark();
+        order.deliveryPosition = drinkOrder ? drinkDeliveryPosition(req) : req.deliveryPosition();
+        order.remark = req.remark();
         order.operatorId = TenantContext.userId(); order.idempotencyKey = idemKey;
         try { orderMapper.insert(order); }
         catch (DuplicateKeyException e) {
@@ -263,6 +268,18 @@ public class OrderService {
         auditService.record("ORDER_CREATE", "ORDER", order.id, 1, Map.of("playerId", player.id, "totalCent", total,
                 "deliveryType", order.deliveryType == null ? "" : order.deliveryType, "drinkCardUnits", drinkUnits));
         return detail(order.id);
+    }
+
+    private String drinkDeliveryPosition(CreateOrderRequest req) {
+        String type = req.deliveryType();
+        if (type == null || !type.startsWith("BOOTH:")) return req.deliveryPosition();
+        try {
+            Long boothId = Long.valueOf(type.substring(6));
+            Map<String, Object> booth = qrCodeService.booth(boothId);
+            return booth.get("name") + "（" + booth.get("boothNo") + "号）";
+        } catch (NumberFormatException e) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "无效的吧台二维码");
+        }
     }
 
     private OrderDetailVO repeatCreate(OrderEntity previous, PlayerEntity player, CreateOrderRequest req,

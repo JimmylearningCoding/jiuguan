@@ -50,6 +50,7 @@ const profileOpen = ref(false); const profileName = ref(''); const profileError 
 const smsSeconds = ref(0)
 let smsTimer: ReturnType<typeof setInterval> | undefined
 const seatIntent = ref<{ storeId: number; battleId: number; tableId: number; roomId: number; seatNo: number } | null>(null)
+const boundBooth = ref<{ id: number; name: string; storeId: number } | null>(null)
 const seatResult = ref<any>(null)
 const seating = ref(false)
 const tab = ref<'home' | 'ranking' | 'rank' | 'order' | 'profile'>('home')
@@ -389,6 +390,7 @@ async function changeStore(id: number) {
       if (seatIntent.value?.storeId !== id) seatIntent.value = null
     }
     storeId.value = id
+    if (boundBooth.value?.storeId !== id) boundBooth.value = null
     localStorage.setItem('somtop.customer.storeId', String(id))
     storeModal.value = false
     await loadStores()
@@ -411,8 +413,25 @@ async function boot() {
     if (sourceStoreId === storeId.value && roomId && seatNo) {
       if (!await querySeat(roomId, seatNo)) return false
     }
+    await openScannedBooth()
     return true
   } catch (e) { fail(e); return false } finally { loading.value = false }
+}
+
+async function openScannedBooth() {
+  const boothId = Number(initialParams.get('boothId') || 0)
+  if (!boothId || !sourceStoreId) return
+  if (sourceStoreId !== storeId.value) {
+    boundBooth.value = null
+    error.value = '吧台二维码属于其他门店，请先切换门店'
+    return
+  }
+  const r = await http.get<ApiResult<any>>('/v1/customer/public/booth', { params: { storeId: sourceStoreId, boothId } })
+  if (r.code !== 0) throw new Error(r.message)
+  boundBooth.value = { id: Number(r.data.id), name: r.data.name, storeId: sourceStoreId }
+  deliveryPosition.value = `${r.data.name}（${r.data.boothNo}号）`
+  tab.value = 'order'
+  if (!token.value) openLogin()
 }
 async function loadPublicHome() {
   if (!storeId.value) { const list = await customerStores(sourceStoreId || undefined); stores.value = list || []; storeId.value = stores.value[0]?.id || 0 }
@@ -816,7 +835,9 @@ async function submitOrder() {
   if (!orderKey.value) orderKey.value = newUuid()
   try {
     ensureOnline()
-    const body = { items: cart.value.map(x => ({ itemId: x.itemId, skuId: x.skuId, quantity: x.quantity })), deliveryPosition: deliveryPosition.value.trim(), remark: orderRemark.value.trim() }
+    const body = { items: cart.value.map(x => ({ itemId: x.itemId, skuId: x.skuId, quantity: x.quantity })),
+      deliveryType: boundBooth.value?.storeId === storeId.value ? `BOOTH:${boundBooth.value.id}` : undefined,
+      deliveryPosition: deliveryPosition.value.trim(), remark: orderRemark.value.trim() }
     const res = await http.post<ApiResult<any>>('/v1/customer/orders', body, { headers: { 'Idempotency-Key': orderKey.value } })
     if (res.code !== 0) throw new Error(res.message)
     cart.value = []; orderKey.value = ''; orderRemark.value = ''
@@ -858,7 +879,7 @@ onMounted(async () => {
   window.addEventListener('hashchange', syncBattleRoute)
   window.addEventListener('offline', handleOffline)
   window.addEventListener('online', handleOnline)
-  try { await loadStores(); if (token.value) await boot(); else await loadPublicHome(); if (isBattlesPath()) await openBattlesPage() } catch (e) { fail(e) }
+  try { await loadStores(); if (token.value) await boot(); else { await loadPublicHome(); await openScannedBooth() } if (isBattlesPath()) await openBattlesPage() } catch (e) { fail(e) }
 })
 onBeforeUnmount(() => {
   if (smsTimer) clearInterval(smsTimer)
@@ -1066,13 +1087,14 @@ onBeforeUnmount(() => {
 
     <template v-if="tab==='order'">
       <div class="c-title">饮品酒卡点单</div>
+      <div v-if="boundBooth" class="c-card"><b>已绑定：{{ boundBooth.name }}</b><p class="muted">本次点单将送到这里</p></div>
       <div class="c-card asset-summary"><span>本人酒卡余额</span><b>{{ cardUnits(myAssets.drinkCardUnits) }}</b></div>
       <div class="table-tabs"><button :class="{on:activeCategory===null}" @click="activeCategory=null">全部</button><button v-for="c in drinkCategories" :key="c.id" :class="{on:activeCategory===c.id}" @click="activeCategory=c.id">{{ c.name }}</button></div>
       <div class="c-card drink-menu">
         <div class="drink-item" v-for="i in visibleDrinkItems" :key="i.id"><div class="drink-name"><b>{{ i.name }}</b><small>{{ i.description || i.unit || '店内饮品' }}</small></div><div class="drink-sku" v-for="sku in i.skus || []" :key="sku.id"><span>{{ specText(sku) }}<small>{{ cardUnits(sku.unitsPrice) }} / 件</small></span><button class="add" :disabled="!sku.drinkCardItemId || !sku.unitsPrice" @click="addCart(i,sku)">＋</button></div></div>
         <div v-if="!visibleDrinkItems.length" class="c-empty">暂无可用饮品</div>
       </div>
-      <div class="c-card" v-if="cart.length"><div class="c-row"><h3>购物车</h3><span class="tag gold">合计 {{ cardUnits(cartTotalUnits) }}</span></div><div class="c-row" v-for="(x,i) in cart" :key="x.key"><span>{{ x.name }} · {{ x.spec }}<small class="cart-spec">{{ cardUnits(x.units*x.quantity) }}</small></span><div class="qty"><button @click="changeCartQuantity(x,-1)">−</button><b>{{ x.quantity }}</b><button @click="changeCartQuantity(x,1)">＋</button></div><button class="mini" @click="removeCart(i)">删</button></div><input v-model="deliveryPosition" class="order-input" maxlength="80" placeholder="桌位 / 卡座 / 送达位置（必填）"/><textarea v-model="orderRemark" class="order-input" maxlength="255" placeholder="整单备注（可选）"></textarea><button class="c-primary" style="margin-top:10px" :disabled="submittingOrder" @click="submitOrder">{{ submittingOrder ? '核销中…' : `确认核销 ${cardUnits(cartTotalUnits)} 并下单` }}</button><div class="privacy">提交即由服务端核销本人酒卡，不收取现金、POS、钱包或欠费；余额不足不会生成订单。</div></div>
+      <div class="c-card" v-if="cart.length"><div class="c-row"><h3>购物车</h3><span class="tag gold">合计 {{ cardUnits(cartTotalUnits) }}</span></div><div class="c-row" v-for="(x,i) in cart" :key="x.key"><span>{{ x.name }} · {{ x.spec }}<small class="cart-spec">{{ cardUnits(x.units*x.quantity) }}</small></span><div class="qty"><button @click="changeCartQuantity(x,-1)">−</button><b>{{ x.quantity }}</b><button @click="changeCartQuantity(x,1)">＋</button></div><button class="mini" @click="removeCart(i)">删</button></div><input v-model="deliveryPosition" class="order-input" maxlength="80" :readonly="!!boundBooth" placeholder="桌位 / 卡座 / 送达位置（必填）"/><textarea v-model="orderRemark" class="order-input" maxlength="255" placeholder="整单备注（可选）"></textarea><button class="c-primary" style="margin-top:10px" :disabled="submittingOrder" @click="submitOrder">{{ submittingOrder ? '核销中…' : `确认核销 ${cardUnits(cartTotalUnits)} 并下单` }}</button><div class="privacy">提交即由服务端核销本人酒卡，不收取现金、POS、钱包或欠费；余额不足不会生成订单。</div></div>
       <div class="c-section"><h3>我的订单</h3><button class="privacy-link" @click="refreshOrderState">刷新状态</button><span>{{ orders.length }} 单</span></div><div class="c-card"><div class="order-row" v-for="o in orders" :key="o.id"><div class="c-row"><span>#{{ o.id }} · {{ o.deliveryType==='DRINK_CARD' ? '饮品酒卡单' : '套餐 POS 单' }}</span><b>{{ o.deliveryType==='DRINK_CARD' ? cardUnits(o.drinkCardUnits) : money(o.totalCent) }}</b><span class="tag">{{ orderStatusText(o) }}</span></div><p class="muted">{{ o.itemCount }} 行商品 · {{ o.deliveryPosition || '位置未填写' }}<template v-if="o.remark"> · {{ o.remark }}</template></p></div><div v-if="!orders.length" class="c-empty">暂无订单</div></div>
     </template>
 
