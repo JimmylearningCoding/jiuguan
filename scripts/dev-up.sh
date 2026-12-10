@@ -7,6 +7,8 @@ if [ -z "${DB_NAME:-}" ] && [ -f "$RUN/db-name" ]; then
   DB_NAME="$(cat "$RUN/db-name")"
 fi
 DB_NAME="${DB_NAME:-somtop}"
+LAN_IP="${LAN_IP:-$(ipconfig getifaddr en0 2>/dev/null || true)}"
+H5_BASE_URL="${H5_BASE_URL:-http://${LAN_IP:-localhost}:5276}"
 MYSQL_NAME="${MYSQL_NAME:-somtop-mysql-local}"
 REDIS_NAME="${REDIS_NAME:-somtop-redis-local}"
 MYSQL_PORT="${MYSQL_PORT:-3307}"
@@ -62,6 +64,7 @@ if ! curl -fsS --max-time 2 http://127.0.0.1:8080/actuator/health >/dev/null 2>&
   SERVER_PORT=8080 SPRING_PROFILES_ACTIVE=local \
   DB_HOST=127.0.0.1 DB_PORT="$MYSQL_PORT" DB_NAME="$DB_NAME" DB_USER=root DB_PASSWORD="$DB_PASSWORD" \
   REDIS_HOST=127.0.0.1 REDIS_PORT="$REDIS_PORT" \
+  H5_BASE_URL="$H5_BASE_URL" SOMTOP_SMS_COOLDOWN_SECONDS="${SOMTOP_SMS_COOLDOWN_SECONDS:-0}" \
   JWT_SECRET="${JWT_SECRET:-local-dev-secret-change-me-32-bytes-minimum}" \
   nohup java -Duser.timezone=Asia/Shanghai -jar target/somtop-server-0.1.0-SNAPSHOT.jar \
   > "$RUN/backend.log" 2>&1 &
@@ -98,6 +101,7 @@ SOMTOP 本地环境已启动
 平台运营   http://localhost:5274/
 荷官 H5    http://localhost:5275/
 顾客 H5    http://localhost:5276/
+手机顾客端 $H5_BASE_URL/
 后端健康   http://localhost:8080/actuator/health
 本地数据库 $DB_NAME
 
