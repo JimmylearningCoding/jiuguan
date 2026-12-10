@@ -98,9 +98,9 @@ public class CustomerAppService {
                 Long battleId = ((Number) b.get("battleId")).longValue();
                 Long tableId = ((Number) b.get("tableId")).longValue();
                 List<Map<String, Object>> seated = jdbc.queryForList(
-                        "SELECT bp.seat_no AS seatNo,p.name,p.avatar_url AS avatarUrl FROM bt_battle_player bp " +
+                        "SELECT bp.seat_no AS seatNo,bp.status,p.name,p.avatar_url AS avatarUrl FROM bt_battle_player bp " +
                                 "JOIN as_player p ON p.id=bp.player_id AND p.tenant_id=bp.tenant_id AND p.store_id=bp.store_id " +
-                                "WHERE bp.table_id=? AND bp.tenant_id=? AND bp.store_id=? AND bp.seat_no IS NOT NULL AND bp.deleted_at IS NULL",
+                                "WHERE bp.table_id=? AND bp.tenant_id=? AND bp.store_id=? AND bp.seat_no IS NOT NULL AND bp.status IN (1,5) AND bp.deleted_at IS NULL",
                         tableId, tenantId, id);
                 Map<Integer, Map<String, Object>> bySeat = new HashMap<>();
                 for (Map<String, Object> p : seated) bySeat.put(((Number) p.get("seatNo")).intValue(), p);
@@ -108,7 +108,7 @@ public class CustomerAppService {
                     Map<String, Object> p = bySeat.get(n);
                     Map<String, Object> seat = new LinkedHashMap<>();
                     seat.put("seatNo", n);
-                    seat.put("status", p == null ? "EMPTY" : "OCCUPIED");
+                    seat.put("status", p == null ? "EMPTY" : ((Number) p.get("status")).intValue() == 5 ? "PENDING" : "OCCUPIED");
                     seat.put("playerName", p == null ? null : p.get("name"));
                     seat.put("avatarUrl", p == null ? null : p.get("avatarUrl"));
                     seats.add(seat);
@@ -175,7 +175,7 @@ public class CustomerAppService {
             } catch (Exception ignored) { /* Older battles may have no usable snapshot. */ }
         }
         List<Map<String, Object>> tables = jdbc.queryForList("SELECT id,room_id AS roomId,table_name AS tableName,seat_count AS seatCount FROM bt_battle_table WHERE battle_id=? AND tenant_id=? AND store_id=? AND deleted_at IS NULL ORDER BY id", id, TenantContext.tenantId(), TenantContext.storeId());
-        List<Map<String, Object>> players = jdbc.queryForList("SELECT p.name,bp.table_id AS tableId,bp.seat_no AS seatNo,bp.status,(p.customer_id=?) AS isMe," +
+        List<Map<String, Object>> players = jdbc.queryForList("SELECT p.name,bp.table_id AS tableId,bp.seat_no AS seatNo,bp.status,bp.ticket_status AS ticketStatus,(p.customer_id=?) AS isMe," +
                 "CASE WHEN p.customer_id=? THEN bp.chips END AS chips,CASE WHEN p.customer_id=? THEN bp.rebuy_count END AS rebuyCount," +
                 "CASE WHEN p.customer_id=? THEN bp.add_on_count END AS addOnCount,CASE WHEN p.customer_id=? THEN bp.rank_no END AS rankNo " +
                 "FROM bt_battle_player bp JOIN as_player p ON p.id=bp.player_id " +
@@ -196,7 +196,7 @@ public class CustomerAppService {
     public Map<String, Object> seat(Long roomId, Integer seatNo) {
         if (roomId == null || seatNo == null || roomId <= 0 || seatNo <= 0) throw new BusinessException(com.somtop.common.api.ErrorCode.BAD_REQUEST, "桌位码无效");
         List<Map<String, Object>> rows = jdbc.queryForList("SELECT b.id AS battleId,b.name AS battleName,b.status,t.id AS tableId,t.table_name AS tableName,bp.seat_no AS seatNo,bp.id AS occupancyId,p.name " +
-                "FROM bt_battle_table t JOIN bt_battle b ON b.id=t.battle_id LEFT JOIN bt_battle_player bp ON bp.table_id=t.id AND bp.seat_no=? AND bp.status=1 AND bp.deleted_at IS NULL " +
+                "FROM bt_battle_table t JOIN bt_battle b ON b.id=t.battle_id LEFT JOIN bt_battle_player bp ON bp.table_id=t.id AND bp.seat_no=? AND bp.status IN (1,5) AND bp.deleted_at IS NULL " +
                 "LEFT JOIN as_player p ON p.id=bp.player_id WHERE t.room_id=? AND t.tenant_id=? AND t.store_id=? AND t.deleted_at IS NULL AND t.seat_count>=? AND b.status=1 AND b.deleted_at IS NULL ORDER BY b.id DESC LIMIT 1", seatNo, roomId, TenantContext.tenantId(), TenantContext.storeId(), seatNo);
         if (rows.isEmpty()) return Map.of("found", false);
         Map<String, Object> row = new HashMap<>(rows.get(0));

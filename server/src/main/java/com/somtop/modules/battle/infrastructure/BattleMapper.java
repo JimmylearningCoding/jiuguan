@@ -18,7 +18,7 @@ public interface BattleMapper extends BaseMapper<BattleEntity> {
     @InterceptorIgnore(tenantLine = "true")
     @Select("SELECT b.*,t.name AS templateName,t.battle_type AS templateType,t.code AS templateCode,u.nickname AS createdByName," +
             "(SELECT GROUP_CONCAT(t2.table_name SEPARATOR '、') FROM bt_battle_table t2 WHERE t2.battle_id=b.id AND t2.deleted_at IS NULL) AS tableNames," +
-            "(SELECT COUNT(1) FROM bt_battle_player p WHERE p.battle_id=b.id AND p.deleted_at IS NULL AND p.status=0) AS pendingCount," +
+            "(SELECT COUNT(1) FROM bt_battle_player p WHERE p.battle_id=b.id AND p.deleted_at IS NULL AND p.status IN (0,5)) AS pendingCount," +
             "(SELECT COUNT(1) FROM bt_battle_player p WHERE p.battle_id=b.id AND p.deleted_at IS NULL AND p.status=1) AS confirmedCount " +
             "FROM bt_battle b LEFT JOIN bt_template t ON t.id=b.template_id LEFT JOIN id_user u ON u.id=b.created_by " +
             "WHERE b.id=#{id} AND b.tenant_id=#{tenantId} AND b.store_id=#{storeId} AND b.deleted_at IS NULL")
@@ -31,7 +31,7 @@ public interface BattleMapper extends BaseMapper<BattleEntity> {
             "u.nickname AS createdByName," +
             "(SELECT GROUP_CONCAT(t2.table_name SEPARATOR '、') FROM bt_battle_table t2 WHERE t2.battle_id=b.id AND t2.deleted_at IS NULL) AS tableNames," +
             "(SELECT COUNT(1) FROM bt_battle_player p WHERE p.battle_id=b.id AND p.deleted_at IS NULL) AS playerCount," +
-            "(SELECT COUNT(1) FROM bt_battle_player p WHERE p.battle_id=b.id AND p.deleted_at IS NULL AND p.status=0) AS pendingCount," +
+            "(SELECT COUNT(1) FROM bt_battle_player p WHERE p.battle_id=b.id AND p.deleted_at IS NULL AND p.status IN (0,5)) AS pendingCount," +
             "(SELECT COUNT(1) FROM bt_battle_player p WHERE p.battle_id=b.id AND p.deleted_at IS NULL AND p.status=1) AS confirmedCount," +
             "(SELECT COUNT(1) FROM bt_battle_table t2 WHERE t2.battle_id=b.id AND t2.deleted_at IS NULL) AS tableCount " +
             "FROM bt_battle b LEFT JOIN bt_template t ON t.id=b.template_id LEFT JOIN id_user u ON u.id=b.created_by " +

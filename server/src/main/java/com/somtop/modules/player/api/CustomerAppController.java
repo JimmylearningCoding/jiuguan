@@ -65,6 +65,15 @@ public class CustomerAppController {
 
     public record CustomerSeatRequest(Long roomId, Long tableId, Integer seatNo) {}
 
+    @PostMapping("/battles/{id}/reserve-seat")
+    @PreAuthorize("@perm.has('customer:self')")
+    public ApiResult<Map<String, Object>> reserveSeat(@PathVariable Long id, @RequestBody CustomerSeatRequest request) {
+        if (request.roomId() == null || request.tableId() == null || request.seatNo() == null)
+            throw new com.somtop.common.exception.BusinessException(com.somtop.common.api.ErrorCode.BAD_REQUEST, "请扫描有效的桌位码");
+        battleService.reserveCustomerSeat(id, new SeatRequest(request.tableId(), request.seatNo()), request.roomId());
+        return ApiResult.ok(service.battle(id));
+    }
+
     @PostMapping("/battles/{id}/seat")
     @PreAuthorize("@perm.has('customer:self')")
     public ApiResult<Map<String, Object>> confirmSeat(@PathVariable Long id, @RequestBody CustomerSeatRequest request) {
