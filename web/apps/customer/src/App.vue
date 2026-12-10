@@ -43,6 +43,7 @@ const cropNaturalH = ref(0)
 const cropBaseScale = ref(1)
 const cropUploading = ref(false)
 const manualSeatOpen = ref(false)
+const scanEntryOpen = ref(false)
 const manualRoom = ref(''); const manualSeatNo = ref(''); const manualSeatError = ref('')
 const profileOpen = ref(false); const profileName = ref(''); const profileError = ref('')
 const smsSeconds = ref(0)
@@ -88,15 +89,19 @@ const battleRooms = ref<any[]>([])
 const activeRoomId = ref(0)
 const battleRoomsLoading = ref(false)
 const seatPositions9 = [
-  { left: '68%', top: '6%' }, { left: '86%', top: '28%' }, { left: '86%', top: '58%' },
-  { left: '68%', top: '82%' }, { left: '50%', top: '90%' }, { left: '28%', top: '82%' },
-  { left: '14%', top: '58%' }, { left: '14%', top: '28%' }, { left: '32%', top: '6%' }
+  { left: '68%', top: '10%' }, { left: '86%', top: '32%' }, { left: '86%', top: '58%' },
+  { left: '72%', top: '84%' }, { left: '50%', top: '84%' }, { left: '28%', top: '84%' },
+  { left: '14%', top: '58%' }, { left: '14%', top: '32%' }, { left: '32%', top: '10%' }
 ]
 const seatPositions10 = [
-  { left: '68%', top: '6%' }, { left: '86%', top: '28%' }, { left: '86%', top: '58%' },
+  { left: '68%', top: '10%' }, { left: '86%', top: '32%' }, { left: '86%', top: '58%' },
   { left: '78%', top: '84%' }, { left: '60%', top: '84%' }, { left: '40%', top: '84%' },
-  { left: '22%', top: '84%' }, { left: '14%', top: '58%' }, { left: '14%', top: '28%' },
-  { left: '32%', top: '6%' }
+  { left: '22%', top: '84%' }, { left: '14%', top: '58%' }, { left: '14%', top: '32%' },
+  { left: '32%', top: '10%' }
+]
+const seatPositions6 = [
+  { left: '68%', top: '12%' }, { left: '86%', top: '40%' }, { left: '68%', top: '80%' },
+  { left: '32%', top: '80%' }, { left: '14%', top: '40%' }, { left: '32%', top: '12%' }
 ]
 const activeTableId = ref<number | null>(null)
 const activeTable = computed(() => (battleDetail.value?.tables || []).find((t: any) => t.id === activeTableId.value))
@@ -533,7 +538,8 @@ function roomSeat(seatNo: number) {
   return (activeRoom.value?.seats || []).find((s: any) => s.seatNo === seatNo)
 }
 function seatStyle(n: number) {
-  const positions = activeRoom.value?.seatCount === 10 ? seatPositions10 : seatPositions9
+  const count = activeRoom.value?.seatCount || 9
+  const positions = count === 10 ? seatPositions10 : (count === 6 ? seatPositions6 : seatPositions9)
   return positions[(n - 1) % positions.length]
 }
 function isMySeat(n: number) { return myBattlePlayer.value?.tableId === activeRoom.value?.tableId && myBattlePlayer.value?.seatNo === n }
@@ -558,8 +564,7 @@ async function battlePrimary() {
     try { await showBattle(activeRoom.value.battleId, activeRoom.value.tableId) } catch (e) { fail(e) }
     return
   }
-  if (!myBattlePlayer.value) await joinBattle()
-  else ok('已报名，桌位状态见上方')
+  openScanEntry()
 }
 async function loginFromBattle() { await goHome(); openLogin() }
 async function openBattlesPage() {
@@ -629,6 +634,12 @@ async function confirmSeat() {
     ok(`${intent.seatNo} 号座已确认`)
   } catch (e) { fail(e); await querySeat(intent.roomId, intent.seatNo) } finally { seating.value = false }
 }
+function openScanEntry() {
+  if (!token.value) { loginFromBattle(); return }
+  scanEntryOpen.value = true
+}
+function openScanCamera() { scanEntryOpen.value = false; scanCamera() }
+function openScanManual() { scanEntryOpen.value = false; openManualSeat() }
 function openManualSeat() { manualRoom.value=''; manualSeatNo.value=''; manualSeatError.value=''; manualSeatOpen.value=true }
 async function submitManualSeat() {
   const roomId = Number(manualRoom.value), seatNo = Number(manualSeatNo.value)
@@ -677,7 +688,11 @@ async function scanCamera() {
       }
     }
     error.value = '未识别到二维码，请重试或手动输入'
-  } catch (e) { fail(e) } finally {
+  } catch (e) {
+    fail(e)
+    openManualSeat()
+    manualSeatError.value = '摄像头不可用，请手动输入桌号/座位号'
+  } finally {
     stream?.getTracks().forEach(t => t.stop())
     box.remove()
   }
@@ -768,7 +783,7 @@ onBeforeUnmount(() => {
             <div class="battle-toolbar-stats"><span v-if="activeRoom?.status==='ACTIVE'">参赛 {{ activeRoom?.playerCount || 0 }} 人</span><span v-else>请等待店员组织比赛</span><span>酒水券 {{ Number(((myAssets.drinkCardUnits || 0) / 1000).toFixed(3)) }} 张</span></div>
           </div>
           <button class="battle-icon-btn" aria-label="刷新桌况" :disabled="battleRoomsLoading" @click="refreshBattle">↻</button>
-          <button class="battle-icon-btn" aria-label="扫码确认座位" @click="token ? scanCamera() : loginFromBattle()">⌗</button>
+          <button class="battle-icon-btn" aria-label="扫码入座" @click="token ? openScanEntry() : loginFromBattle()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V5a1 1 0 0 1 1-1h4M20 9V5a1 1 0 0 0-1-1h-4M4 15v4a1 1 0 0 0 1 1h4M20 15v4a1 1 0 0 1-1 1h-4M4 12h16"/></svg></button>
         </div>
 
         <div v-if="battleRooms.length" class="battle-room-tabs">
@@ -968,6 +983,15 @@ onBeforeUnmount(() => {
     </div>
 
 
+  </div>
+
+    <div v-if="scanEntryOpen" class="c-modal-bg" @click.self="scanEntryOpen=false"><div class="c-modal scan-choice">
+      <div class="c-row"><h3>扫码入座</h3><button class="st-btn ghost sm" @click="scanEntryOpen=false">关闭</button></div>
+      <p class="muted">扫描桌面上的座位二维码，确认空闲座位后即可入座；已有座位会显示当前桌号和座位。</p>
+      <button class="scan-choice-primary" @click="openScanCamera"><span class="scan-choice-icon">▣</span><span><b>打开摄像头扫码</b><small>对准桌位二维码</small></span></button>
+      <button class="scan-choice-secondary" @click="openScanManual">手动输入桌号 / 座位号</button>
+      <p class="muted">摄像头不可用时，可使用手动输入。</p>
+    </div></div>
     <div v-if="manualSeatOpen" class="c-modal-bg" @click.self="manualSeatOpen=false"><div class="c-modal"><div class="c-row"><h3>输入桌位</h3><button class="st-btn ghost sm" @click="manualSeatOpen=false">关闭</button></div><p class="muted">摄像头不可用时，可手动输入桌号/座位号完成定位。</p><div class="c-field"><span>桌号 roomId</span><input v-model="manualRoom" inputmode="numeric" placeholder="例如：1" /></div><div class="c-field"><span>座位号</span><input v-model="manualSeatNo" inputmode="numeric" placeholder="例如：1" /></div><p v-if="manualSeatError" class="error">{{ manualSeatError }}</p><button class="c-primary" @click="submitManualSeat">查询座位</button></div></div>
     <div v-if="profileOpen" class="c-modal-bg" @click.self="profileOpen=false"><div class="c-modal"><div class="c-row"><h3>编辑资料</h3><button class="st-btn ghost sm" @click="profileOpen=false">关闭</button></div><div class="c-field"><span>昵称</span><input v-model="profileName" maxlength="20" placeholder="请输入昵称" /></div><p v-if="profileError" class="error">{{ profileError }}</p><button class="c-primary" @click="submitProfile">保存</button></div></div>
     <div v-if="storeModal" class="c-modal-bg" @click.self="!switching && (storeModal=false)"><div class="c-modal"><div class="c-row"><h3>选择门店</h3><button class="st-btn ghost sm" :disabled="switching" @click="storeModal=false">关闭</button></div><p class="muted">切换后将重新签发会话，并清空旧店比赛、购物车、资产和订单页面数据。</p><button class="store-option" :class="{current:s.id===storeId}" v-for="s in stores" :key="s.id" :disabled="switching" @click="changeStore(s.id)"><span><b>{{ s.name }}</b><small>{{ s.address || '暂无地址' }} · ID {{ s.id }}</small></span><strong>{{ s.id===storeId ? '当前门店' : '选择' }}</strong></button><div v-if="!stores.length" class="c-empty">暂无门店，请联系工作人员</div></div></div>
@@ -982,7 +1006,6 @@ onBeforeUnmount(() => {
         <template v-else><p class="muted">请先用游戏卡报名本场。已有游戏卡可直接报名；需要套餐时请在荷官 POS 付款。</p><select v-model.number="selectedPackageId" class="c-select"><option :value="0">选择套餐</option><option v-for="p in seatPackages" :key="p.id" :value="p.id">{{ p.name }} · {{ money(p.priceCent) }} · 游戏卡 {{ p.gameCardQty }} 张 / 酒卡 {{ p.drinkCardQty }} 张</option></select><p v-if="selectedPackageId" class="debug">向荷官出示 SID {{ home.assets?.sid || myAssets.sid }} 和套餐，选择本身不会扣款。</p><button class="c-primary ghost" @click="openSeatBattle">查看比赛并报名</button></template>
       </template><p v-else class="error">未找到当前门店开放落座的有效桌位，请联系工作人员。</p>
     </div></div>
-  </div>
 </template>
 
 <style scoped>
@@ -1012,14 +1035,14 @@ onBeforeUnmount(() => {
 .battle-page{max-width:430px;margin:0 auto;min-height:100dvh;background:#070707;padding:10px 14px calc(96px + env(safe-area-inset-bottom,0px));overflow:hidden}
 .battle-shell{position:relative}
 .battle-toolbar{display:flex;align-items:stretch;gap:8px;margin:2px 0 10px;background:linear-gradient(120deg,#1d1512,#0b0b0b);border:1px solid #4b3328;border-radius:12px;padding:12px}
-.battle-toolbar-meta{flex:1;min-width:0}.battle-toolbar-title{display:flex;align-items:center;gap:7px;flex-wrap:wrap}.battle-toolbar-title b{font-size:17px;color:#f3e6d5}.battle-toolbar-title strong{font-size:15px;color:#e6d2b1;font-weight:600}.battle-state{font-size:10px;color:#d5ad74;border:1px solid #6d5233;border-radius:4px;padding:2px 6px}.battle-toolbar-stats{display:flex;gap:12px;margin-top:8px;color:#a99b8c;font-size:11px}.battle-toolbar-stats span{white-space:nowrap}.battle-icon-btn{width:48px;min-width:48px;border:1px solid #4d3b2d;border-radius:8px;background:#0d0c0b;color:#d5ad74;font-size:22px;display:grid;place-items:center}.battle-icon-btn:disabled{opacity:.45}
-.battle-room-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin-bottom:10px}.battle-room-tab{min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:5px;padding:9px 10px;border:1px solid #4a3028;border-radius:9px;background:#100d0d;color:#d8cbbd;text-align:left}.battle-room-tab b{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.battle-room-tab.on{border-color:#d5ad74;box-shadow:0 0 0 1px #d5ad7466 inset;background:#1b1410;color:#f4ede1}.battle-room-tab.on b{color:#f1cf78}.battle-room-tab .room-active{color:#e6c37b;font-size:10px;line-height:1.3}.battle-room-tab .room-active small{display:block;color:#a79a8b;font-size:9px}.battle-room-tab .room-idle{color:#7f766d;font-size:10px}
-.battle-seat-stage.ten .battle-seat{width:56px;min-height:78px;padding:7px 2px 4px}.battle-seat-stage.ten .battle-seat-avatar{width:27px;height:27px}.battle-seat-stage.ten .battle-seat-name{font-size:9px;min-height:21px}.battle-seat-stage.ten .battle-seat-no{width:18px;height:18px;font-size:9px}.battle-seat-stage{position:relative;height:min(590px,148vw);min-height:500px;border-radius:18px;background:radial-gradient(ellipse at 50% 48%,#4b2020 0%,#241313 32%,#100909 64%,#070707 100%);border:1px solid #3b211c;box-shadow:inset 0 0 45px #000;overflow:hidden}
+.battle-toolbar-meta{flex:1;min-width:0}.battle-toolbar-title{display:flex;align-items:center;gap:7px;flex-wrap:wrap}.battle-toolbar-title b{font-size:17px;color:#f3e6d5}.battle-toolbar-title strong{font-size:15px;color:#e6d2b1;font-weight:600}.battle-state{font-size:10px;color:#d5ad74;border:1px solid #6d5233;border-radius:4px;padding:2px 6px}.battle-toolbar-stats{display:flex;gap:12px;margin-top:8px;color:#a99b8c;font-size:11px}.battle-toolbar-stats span{white-space:nowrap}.battle-icon-btn{width:48px;min-width:48px;border:1px solid #4d3b2d;border-radius:8px;background:#0d0c0b;color:#d5ad74;font-size:22px;display:grid;place-items:center}.battle-icon-btn svg{width:23px;height:23px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}.battle-icon-btn:disabled{opacity:.45}
+.battle-room-tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;margin-bottom:10px}.battle-room-tab{min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:5px;padding:9px 10px;border:1px solid #4a3028;border-radius:9px;background:#100d0d;color:#d8cbbd;text-align:left}.battle-room-tab b{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.battle-room-tab.on{border-color:#d5ad74;box-shadow:0 0 0 1px #d5ad7466 inset;background:#1b1410;color:#f4ede1}.battle-room-tab.on b{color:#f1cf78}.battle-room-tab .room-active{color:#e6c37b;font-size:10px;line-height:1.3}.battle-room-tab .room-active small{display:block;color:#a79a8b;font-size:9px}.battle-room-tab .room-idle{color:#7f766d;font-size:10px}
+.battle-seat-stage.ten .battle-seat{width:56px;min-height:78px;padding:7px 2px 4px}.battle-seat-stage.ten .battle-seat-avatar{width:27px;height:27px}.battle-seat-stage.ten .battle-seat-name{font-size:9px;min-height:21px}.battle-seat-stage.ten .battle-seat-no{width:18px;height:18px;font-size:9px}.battle-seat-stage{position:relative;height:min(610px,150vw);min-height:500px;border-radius:18px;background:radial-gradient(ellipse at 50% 48%,#4b2020 0%,#241313 32%,#100909 64%,#070707 100%);border:1px solid #3b211c;box-shadow:inset 0 0 45px #000;overflow:hidden}
 .battle-table-bg{position:absolute;left:50%;top:53%;width:66%;height:31%;transform:translate(-50%,-50%);border-radius:50%;background:radial-gradient(ellipse at center,#321414 0%,#1b1111 55%,#0b0808 100%);border:8px solid #8d5d37;box-shadow:0 0 0 4px #2c1712,0 0 0 9px #704a31,0 16px 34px #000,inset 0 0 30px #000;display:grid;place-items:center}
 .battle-table-logo{font-family:Georgia,serif;font-weight:900;font-size:64px;line-height:1;color:#b22a2c;text-shadow:0 0 18px #e03a3e88;transform:skewY(-4deg);letter-spacing:-6px;opacity:.9}.battle-dealer{position:absolute;left:50%;top:34%;transform:translate(-50%,-50%);border:1px solid #8f6a40;background:#0c0b0a;color:#e9c882;border-radius:6px;padding:9px 12px;font-size:10px;letter-spacing:1px;z-index:3;box-shadow:0 4px 16px #000}
 .battle-seat{position:absolute;transform:translate(-50%,-50%);width:64px;min-height:82px;border:1px solid #4d3322;border-radius:9px;background:linear-gradient(180deg,#1b1411,#0b0908);color:#b9aa98;padding:8px 3px 5px;display:flex;flex-direction:column;align-items:center;gap:3px;z-index:2;box-shadow:0 4px 12px #0008}.battle-seat.busy{border-color:#9d7442;background:linear-gradient(180deg,#2b1c13,#100c09);color:#f2d79f}.battle-seat.me{border-color:#e7c276;box-shadow:0 0 0 1px #e7c276,0 0 18px #d4a64c55}.battle-seat-no{position:absolute;left:-4px;top:-3px;width:20px;height:20px;border-radius:50%;background:#d5ad74;color:#1b130b;font-size:10px;font-weight:800;display:grid;place-items:center;border:2px solid #0b0908}.battle-seat-avatar{width:30px;height:30px;display:grid;place-items:center;border-radius:50%;background:#2b2018;color:#d5ad74;overflow:hidden;font-size:16px;margin-top:2px}.battle-seat-avatar img{width:100%;height:100%;object-fit:cover}.battle-seat-chair{font-size:18px;line-height:1}.battle-seat-name{font-size:10px;line-height:1.18;max-width:100%;min-height:23px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-all;text-align:center}.battle-seat.busy .battle-seat-name{color:#f1dfba}
 .battle-idle-hint{position:absolute;left:50%;top:62%;transform:translate(-50%,-50%);text-align:center;color:#d9c7aa;font-size:15px;line-height:1.7;z-index:4}.battle-idle-hint small{font-size:10px;color:#938473}.battle-seat-stage.idle .battle-seat{opacity:.72}
-.battle-detail-card{margin-top:12px;background:#12100f;border:1px solid #3f2d25;border-radius:12px;padding:14px}.battle-detail-head{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}.battle-detail-head b{font-size:15px;color:#f4ede1}.battle-detail-head p{font-size:10px;color:#9d9184;margin:5px 0 0}.battle-muted{font-size:11px;color:#a99b8d;line-height:1.7;margin:7px 0}.battle-live-state,.battle-package,.battle-logs{border-top:1px solid #33251f;margin-top:10px;padding-top:10px}.battle-live-state .c-row,.battle-logs .c-row{display:flex;justify-content:space-between;gap:8px;align-items:center}.battle-links{display:flex;gap:8px;margin-top:9px}.battle-link-btn{flex:1;min-height:44px;border:1px solid #5a4a30;border-radius:8px;background:#171310;color:#d5ad74;font-size:11px}.battle-link-btn:disabled{opacity:.5}.battle-actions{position:fixed;left:50%;bottom:0;transform:translateX(-50%);width:100%;max-width:430px;display:flex;gap:8px;padding:10px 14px calc(12px + env(safe-area-inset-bottom,0px));background:#080808;border-top:1px solid #2b211b;z-index:20;box-sizing:border-box}.battle-actions button{min-height:50px;border-radius:8px;font-size:14px;font-weight:700}.battle-action-secondary{flex:1;border:1px solid #5a4a30;background:#12100e;color:#d8c6aa}.battle-action-primary{flex:1.45;border:1px solid #e0bc78;background:linear-gradient(180deg,#e8ca87,#b58b43);color:#21170d}.battle-action-primary:disabled{opacity:.55}.battle-actions .battle-action-secondary:only-child{flex:1}
+.battle-detail-card{margin-top:12px;background:#12100f;border:1px solid #3f2d25;border-radius:12px;padding:14px}.battle-detail-head{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}.battle-detail-head b{font-size:15px;color:#f4ede1}.battle-detail-head p{font-size:10px;color:#9d9184;margin:5px 0 0}.battle-muted{font-size:11px;color:#a99b8d;line-height:1.7;margin:7px 0}.battle-live-state,.battle-package,.battle-logs{border-top:1px solid #33251f;margin-top:10px;padding-top:10px}.battle-live-state .c-row,.battle-logs .c-row{display:flex;justify-content:space-between;gap:8px;align-items:center}.battle-links{display:flex;gap:8px;margin-top:9px}.battle-link-btn{flex:1;min-height:44px;border:1px solid #5a4a30;border-radius:8px;background:#171310;color:#d5ad74;font-size:11px}.battle-link-btn:disabled{opacity:.5}.battle-actions{position:fixed;left:50%;bottom:0;transform:translateX(-50%);width:100%;max-width:430px;display:flex;gap:8px;padding:10px 14px calc(12px + env(safe-area-inset-bottom,0px));background:#080808;border-top:1px solid #2b211b;z-index:20;box-sizing:border-box}.battle-actions button{min-height:50px;border-radius:8px;font-size:14px;font-weight:700}.battle-action-secondary{flex:1;border:1px solid #5a4a30;background:#12100e;color:#d8c6aa}.battle-action-primary{flex:1.45;border:1px solid #e0bc78;background:linear-gradient(180deg,#e8ca87,#b58b43);color:#21170d}.battle-action-primary:disabled{opacity:.55}.battle-actions .battle-action-secondary:only-child{flex:1}.scan-choice .c-row{border-bottom:0}.scan-choice-primary{width:100%;display:flex;align-items:center;gap:12px;text-align:left;border:1px solid #d5ad74;border-radius:10px;background:#211810;color:#f1cf78;padding:14px;margin:12px 0}.scan-choice-primary .scan-choice-icon{width:44px;height:44px;display:grid;place-items:center;border:1px solid #d5ad74;border-radius:10px;font-size:24px}.scan-choice-primary b{display:block;font-size:14px}.scan-choice-primary small{display:block;color:#b8a27b;font-size:10px;margin-top:4px}.scan-choice-secondary{width:100%;min-height:48px;border:1px solid #4a3a32;border-radius:9px;background:#151210;color:#d8c6aa;font-size:12px}.scan-choice p.muted{text-align:center}
 @media(max-width:380px){.battle-page{padding-left:10px;padding-right:10px}.battle-toolbar{padding:10px}.battle-toolbar-title b{font-size:15px}.battle-toolbar-title strong{font-size:13px}.battle-icon-btn{width:44px;min-width:44px}.battle-seat{width:58px;min-height:72px}.battle-room-tab{padding:8px 7px}.battle-table-logo{font-size:52px}}
 
 </style>

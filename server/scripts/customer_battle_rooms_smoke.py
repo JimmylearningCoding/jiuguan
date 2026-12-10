@@ -20,6 +20,7 @@ def main():
  if active:
   r=active[0]; check('active room has battle/table',bool(r.get('battleId')) and bool(r.get('tableId')),str(r)[:250]); check('seats match seat count',len(r.get('seats',[]))==r.get('seatCount'),str(r)[:250]); check('empty seats can be computed',r.get('emptySeats')==r.get('seatCount')-len([s for s in r.get('seats',[]) if s.get('status')=='OCCUPIED']),str(r)[:300]); check('no phone/sid leaked',all('phone' not in s and 'sid' not in s for s in r.get('seats',[])),str(r)[:300])
  idle=[r for r in rooms if r.get('status')=='IDLE']; check('idle rooms returned',bool(idle),str(rooms)[:300])
+ ten=[r for r in rooms if r.get('seatCount')==10]; check('10-seat room configured',bool(ten),str(rooms)[:300])
  print(f'\nALL PASS: {passed} assertions'); return 0
 if __name__=='__main__':
  try: sys.exit(main())
