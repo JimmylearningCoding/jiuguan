@@ -74,6 +74,7 @@ const activeCategory = ref<number | null>(null)
 const deliveryPosition = ref('')
 const orderRemark = ref('')
 const submittingOrder = ref(false)
+const drinkCardShortageOpen = ref(false)
 const orderKey = ref('')
 const assets = ref<any>(null)
 const assetNotOpened = ref(false)
@@ -88,6 +89,7 @@ const assetPanel = ref<'cards'|'wallet'>('cards')
 const itemPage = ref(1)
 const battleDetail = ref<any>(null)
 const currentSeat = ref<any>(null)
+const seatRemovalNotice = ref<'DEALER_CANCELLED' | 'EXPIRED' | null>(null)
 const seatClock = ref(Date.now())
 let seatClockTimer: ReturnType<typeof setInterval> | undefined
 let currentSeatTimer: ReturnType<typeof setInterval> | undefined
@@ -206,7 +208,7 @@ function orderStatusText(o: any) {
   if (o.deliveryType === 'DRINK_CARD') return ({ 0: '核销处理中', 1: '待交付', 2: '已交付', 3: '已关闭', 4: '已退款' } as any)[o.status] || '—'
   return ({ 0: '待确认', 1: '处理中', 2: '已完成', 3: '已关闭', 4: '已退款' } as any)[o.status] || '—'
 }
-function cardUnits(units: number | null | undefined) { return `${Number(((units || 0) / 1000).toFixed(3))} 张酒卡` }
+function cardUnits(units: number | null | undefined) { return `${((units || 0) / 1000).toFixed(1)} 张酒卡` }
 function specText(sku: any) {
   if (sku?.specsJson) {
     try {
@@ -220,7 +222,7 @@ function giftStatus(s: number) { return ({ 0: '可用', 1: '已核销', 2: '已�
 function battleStatus(s: number) { return ({ 0: '未开始', 1: '开放落座', 2: '进行中', 3: '已结算', 4: '已作废' } as any)[s] || '—' }
 function battleLogType(s: string) { return ({ BATTLE_JOIN: '比赛报名', BATTLE_REBUY: 'Rebuy', BATTLE_ADD_ON: 'Add-on', BATTLE_REWARD: '名次奖励' } as any)[s] || s }
 function battleLogQty(log: any) {
-  if (log.itemType === 'DRINK_CARD') return `${log.changeQty > 0 ? '+' : ''}${Number((Number(log.changeQty || 0) / 1000).toFixed(3))} 张酒卡`
+  if (log.itemType === 'DRINK_CARD') return `${log.changeQty > 0 ? '+' : ''}${(Number(log.changeQty || 0) / 1000).toFixed(1)} 张酒卡`
   return `${log.changeQty > 0 ? '+' : ''}${log.changeQty} ${log.unit || '张'}`
 }
 function eventLimitText(n: number | undefined) { return Number(n) > 0 ? ` / 上限 ${n} 次` : ' / 不限次数' }
@@ -401,6 +403,7 @@ function resetPrivateData() {
   cart.value = []; assets.value = null; debts.value = []; gifts.value = []; itemLogs.value = []; walletLogs.value = []; journey.value = []; packages.value = []; selectedPackageId.value = 0
   activeCategory.value = null; deliveryPosition.value = ''; orderRemark.value = ''; orderKey.value = ''; submittingOrder.value = false
   battleDetail.value = null; battleOpen.value = false; battleStatusOpen.value = false; packageMenuOpen.value = false; seatResult.value = null; activeTableId.value = null
+  drinkCardShortageOpen.value = false; seatRemovalNotice.value = null
   setCurrentSeat(null); boundBooth.value = null
   tab.value = 'home'
 }
@@ -866,12 +869,17 @@ function removeCart(i: number) { cart.value.splice(i, 1); orderKey.value = '' }
 async function submitOrder() {
   if (submittingOrder.value) return
   if (!cart.value.length) { error.value = '购物车为空'; return }
-  await loadCurrentSeat()
-  if (!activeDeliveryPosition.value.trim()) { error.value = '请填写桌位或送达位置'; return }
   submittingOrder.value = true; error.value = ''
-  if (!orderKey.value) orderKey.value = newUuid()
   try {
     ensureOnline()
+    await loadCurrentSeat()
+    if (!activeDeliveryPosition.value.trim()) { error.value = '请填写桌位或送达位置'; return }
+    await loadAssets()
+    if (cartTotalUnits.value > Number(myAssets.value.drinkCardUnits || 0)) {
+      drinkCardShortageOpen.value = true
+      return
+    }
+    if (!orderKey.value) orderKey.value = newUuid()
     const body = { items: cart.value.map(x => ({ itemId: x.itemId, skuId: x.skuId, quantity: x.quantity })),
       deliveryType: boundBooth.value?.storeId === storeId.value ? `BOOTH:${boundBooth.value.id}` : undefined,
       deliveryPosition: activeDeliveryPosition.value.trim(), remark: orderRemark.value.trim() }
@@ -879,7 +887,13 @@ async function submitOrder() {
     if (res.code !== 0) throw new Error(res.message)
     cart.value = []; orderKey.value = ''; orderRemark.value = ''
     await Promise.all([loadOrders(), loadAssets(), loadHome()]); tab.value = 'order'; ok(`已核销 ${cardUnits(res.data.order.drinkCardUnits)}，等待荷官交付`)
-  } catch (e) { fail(e) } finally { submittingOrder.value = false }
+  } catch (e) {
+    const message = (e as any)?.response?.data?.message || (e instanceof Error ? e.message : '')
+    if (String(message).includes('券卡余额不足')) {
+      drinkCardShortageOpen.value = true
+      await loadAssets().catch(() => {})
+    } else fail(e)
+  } finally { submittingOrder.value = false }
 }
 async function refreshOrderState() {
   try { await Promise.all([loadOrders(), loadAssets(), loadHome()]); ok('订单与酒卡余额已刷新') } catch (e) { fail(e) }
@@ -915,11 +929,16 @@ onMounted(async () => {
   seatClockTimer = setInterval(() => { seatClock.value = Date.now() }, 1000)
   currentSeatTimer = setInterval(() => {
     if (!token.value || document.hidden) return
-    const wasPending = currentSeat.value?.status === 5
+    const pendingSeat = currentSeat.value?.status === 5 ? { ...currentSeat.value } : null
     loadCurrentSeat().then(async () => {
-      if (wasPending && !currentSeat.value) {
-        if (battleOpen.value) await loadBattleRooms(battleDetail.value?.battle?.id, activeTableId.value)
-        ok('座位保留已结束，请重新扫码选座')
+      if (pendingSeat && !currentSeat.value) {
+        let reason: 'DEALER_CANCELLED' | 'EXPIRED' = 'EXPIRED'
+        try {
+          const detail = await get<any>(`/v1/customer/battles/${pendingSeat.battleId}`)
+          if (detail.players?.some((p: any) => p.isMe && p.status === 4 && p.ticketStatus === 'DEALER_CANCELLED')) reason = 'DEALER_CANCELLED'
+        } catch { /* 座位已释放，仍提示顾客重新确认。 */ }
+        if (battleOpen.value) await loadBattleRooms(pendingSeat.battleId, activeTableId.value).catch(() => {})
+        seatRemovalNotice.value = reason
       }
     }).catch(() => {})
   }, 10000)
@@ -946,7 +965,7 @@ onBeforeUnmount(() => {
         <div class="battle-toolbar">
           <div class="battle-toolbar-meta">
             <div class="battle-toolbar-title"><b>{{ activeRoom?.roomName || '牌桌' }}</b><strong>{{ activeRoom?.battleName || '暂无比赛' }}</strong><span class="battle-state">{{ roomStatusText(activeRoom) }}</span></div>
-            <div class="battle-toolbar-stats"><span v-if="activeRoom?.status==='ACTIVE'">参赛 {{ activeRoom?.playerCount || 0 }} 人</span><span v-else>请等待店员组织比赛</span><span>酒水券 {{ Number(((myAssets.drinkCardUnits || 0) / 1000).toFixed(3)) }} 张</span></div>
+            <div class="battle-toolbar-stats"><span v-if="activeRoom?.status==='ACTIVE'">参赛 {{ activeRoom?.playerCount || 0 }} 人</span><span v-else>请等待店员组织比赛</span><span>酒水券 {{ ((myAssets.drinkCardUnits || 0) / 1000).toFixed(1) }} 张</span></div>
           </div>
           <button class="battle-icon-btn" aria-label="刷新桌况" :disabled="battleRoomsLoading" @click="refreshBattle">↻</button>
           <button v-if="!myBattlePlayer?.seatNo" class="battle-icon-btn" aria-label="扫码入座" @click="token ? openScanEntry() : loginFromBattle()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V5a1 1 0 0 1 1-1h4M20 9V5a1 1 0 0 0-1-1h-4M4 15v4a1 1 0 0 0 1 1h4M20 15v4a1 1 0 0 1-1 1h-4M4 12h16"/></svg></button>
@@ -1202,6 +1221,17 @@ onBeforeUnmount(() => {
         <template v-else><p class="muted">先保留这个座位，进入比赛后显示待付游戏卡；此步不会扣卡。</p><button class="c-primary ghost" :disabled="seating" @click="openSeatBattle">{{ seating ? '占座中…' : '查看比赛并报名' }}</button></template>
       </template><p v-else class="error">未找到当前门店开放落座的有效桌位，请联系工作人员。</p>
     </div></div>
+    <div v-if="drinkCardShortageOpen" class="c-modal-bg prompt-overlay" role="alertdialog" aria-modal="true" aria-labelledby="drink-card-shortage-title"><div class="c-modal prompt-modal">
+      <h3 id="drink-card-shortage-title">酒卡余额不足</h3>
+      <p>本单需要 {{ cardUnits(cartTotalUnits) }}，目前可用 {{ cardUnits(myAssets.drinkCardUnits) }}。请联系工作人员购买酒卡，到账后刷新资产再下单。</p>
+      <button class="c-primary" @click="drinkCardShortageOpen=false">知道了</button>
+    </div></div>
+    <div v-if="seatRemovalNotice" class="c-modal-bg prompt-overlay" role="alertdialog" aria-modal="true" aria-labelledby="seat-removal-title"><div class="c-modal prompt-modal">
+      <h3 id="seat-removal-title">座位已释放</h3>
+      <p v-if="seatRemovalNotice==='DEALER_CANCELLED'">因待付游戏卡期间长时间未完成操作，荷官已取消你的占座。请咨询荷官；如需继续参加比赛，可重新扫码选择空座。</p>
+      <p v-else>待付游戏卡的五分钟保留时间已结束，座位已自动释放。如需继续参加比赛，请重新扫码选择空座。</p>
+      <button class="c-primary" @click="seatRemovalNotice=null">知道了</button>
+    </div></div>
 </template>
 
 <style scoped>
@@ -1246,6 +1276,12 @@ onBeforeUnmount(() => {
 .battle-menu-button{width:100%;min-height:48px;margin:8px 0;border:1px solid #8c6a3b;border-radius:8px;background:#241a11;color:#f0c77e;font-size:13px;font-weight:700;display:flex;align-items:center;justify-content:space-between;padding:0 14px}.battle-menu-button span{font-size:24px;font-weight:400}.package-menu-bg{z-index:42}.package-menu-modal{box-sizing:border-box;max-height:calc(100dvh - 48px);padding-bottom:calc(20px + env(safe-area-inset-bottom,0px))}.package-menu-item{width:100%;min-height:68px;display:flex;align-items:center;justify-content:space-between;gap:10px;text-align:left;margin-top:10px;padding:12px;border:1px solid #5a4a30;border-radius:9px;background:#1b1510;color:#f0e0c8}.package-menu-item.chosen{border-color:#d5ad74;background:#2b1d11}.package-menu-item b,.package-menu-item small{display:block}.package-menu-item b{font-size:13px}.package-menu-item small{margin-top:5px;color:#b7a58d;font-size:10px}.package-menu-item strong{white-space:nowrap;color:#f1cf78;font-size:13px}
 .battle-seat.playing{border-color:#4caf73;background:linear-gradient(180deg,#142b20,#0b1510);box-shadow:0 0 0 1px #3b8e5d,0 0 16px #36b86b55}.battle-seat-playing-dot{width:9px;height:9px;border-radius:50%;background:#62d988;box-shadow:0 0 0 2px #102218,0 0 8px #62d988;flex:none}.battle-seat-playing-text{color:#79dea0;font-size:8px;line-height:1}
 .current-battle-float{position:fixed!important;right:max(12px,calc((100vw - 430px)/2 + 12px));bottom:calc(84px + env(safe-area-inset-bottom,0px));z-index:20!important;display:flex;flex-direction:column;gap:2px;align-items:flex-start;max-width:min(210px,55vw);padding:10px 13px;border:1px solid #d5ad74;border-radius:12px;background:#241b11;color:#f1cf78;box-shadow:0 8px 24px #000a;text-align:left}.current-battle-float b{font-size:12px}.current-battle-float small{font-size:10px;color:#c8b89c;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+</style>
+<style scoped>
+.prompt-overlay{z-index:100;align-items:center;padding:20px;box-sizing:border-box}
+.prompt-modal{border:1px solid #5a4a30;border-radius:14px;max-width:390px;box-shadow:0 16px 40px #000b}
+.prompt-modal h3{font-size:17px;color:#f4ede1;margin:0 0 10px}
+.prompt-modal p{font-size:13px;line-height:1.7;color:#cfc7bb;margin:0 0 16px}
 </style>
 <style scoped>
 .register-card{width:100%;max-width:390px;background:linear-gradient(160deg,#1c0d0f,#0b0b0b);border:1px solid #4a2024;border-radius:16px;padding:20px;max-height:90dvh;overflow:auto}.register-head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}.register-head h2{font-size:22px;margin:4px 0 0;color:#f4ede1}.register-close{width:36px;height:36px;border:1px solid #4a3a3a;background:transparent;color:#b8aaa0;border-radius:50%;font-size:20px}.register-desc{font-size:11px;color:#9a9288;line-height:1.7;margin:8px 0 14px}.register-avatar-row{display:flex;align-items:center;gap:14px;margin-bottom:16px}.register-avatar{width:72px;height:72px;border-radius:50%;border:1px solid #5a4a30;background:#171514;display:grid;place-items:center;color:#d5ad74;font-size:24px;overflow:hidden;flex:0 0 72px}.register-avatar img{width:100%;height:100%;object-fit:cover}.register-upload{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 14px;border:1px solid #5a4a30;border-radius:9px;color:#d5ad74;font-size:12px;cursor:pointer}.register-upload input{display:none}.register-avatar-row p{margin:6px 0 0;font-size:10px}.register-agree{display:flex;align-items:center;gap:8px;font-size:11px;color:#b8aaa0;margin:10px 0}.register-agree input{width:18px;height:18px;accent-color:#ce4048}.register-back{display:block;width:100%;border:0;background:transparent;color:#9a9288;font-size:11px;padding:12px 0 2px}.crop-bg{position:fixed;inset:0;z-index:100;background:rgba(0,0,0,.9);display:grid;place-items:center;padding:20px}.crop-card{width:100%;max-width:360px;background:#141416;border:1px solid #4a2024;border-radius:14px;padding:16px}.crop-head{display:flex;justify-content:space-between;align-items:flex-start}.crop-head h3{font-size:17px;margin:4px 0 10px;color:#f4ede1}.crop-close{width:34px;height:34px;border:1px solid #4a3a3a;background:transparent;color:#b8aaa0;border-radius:50%;font-size:18px}.crop-stage{width:280px;height:280px;max-width:100%;position:relative;margin:8px auto;overflow:hidden;background:#050505;border:1px solid #5a4a30;touch-action:none;cursor:grab;border-radius:8px}.crop-stage img{position:absolute;transform:translate(-50%,-50%);user-select:none;pointer-events:none;max-width:none}.crop-mask{position:absolute;inset:0;pointer-events:none;border:2px solid rgba(201,170,110,.85);border-radius:8px;box-shadow:0 0 0 999px rgba(0,0,0,.35) inset}.crop-controls{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:10px;color:#9a9288}.crop-controls input{flex:1;accent-color:#ce4048}.crop-hint{font-size:10px;color:#9a9288;line-height:1.6;text-align:center;margin:7px 0}.crop-actions{display:flex;gap:8px}.crop-actions button{flex:1;min-height:44px;border:1px solid #4a3a3a;border-radius:8px;background:#171514;color:#d8d0c4;font-size:12px}.crop-actions .primary{background:#ce4048;border-color:#ce4048;color:#fff;font-weight:700}.agreement-page{position:fixed;inset:0;z-index:95;background:#080808;display:flex;flex-direction:column;max-width:430px;margin:0 auto;padding-bottom:env(safe-area-inset-bottom,0px)}.agreement-head{display:flex;align-items:center;justify-content:space-between;padding:12px 14px;border-bottom:1px solid #ffffff12;color:#f4ede1;background:#080808;position:sticky;top:0;z-index:2}.agreement-head button{border:0;background:transparent;color:#d5ad74;font-size:12px;padding:8px 0;min-width:52px;text-align:left}.agreement-head b{font-size:14px}.agreement-head span{width:52px}.agreement-body{overflow:auto;padding:14px 18px 24px;flex:1;color:#b8aaa0;font-size:12px;line-height:1.85}.agreement-body h1{font-size:22px;color:#f4ede1;margin:4px 0 16px}.agreement-body h2{font-size:13px;color:#d5ad74;margin:18px 0 6px}.agreement-body p{margin:0 0 8px}.agreement-footer{padding:10px 14px calc(12px + env(safe-area-inset-bottom,0px));border-top:1px solid #ffffff12;background:#080808}.agreement-footer .c-primary{margin-top:0}.agreement-link{border:0;background:transparent;color:#d5ad74;font-size:11px;padding:0;text-decoration:underline}.profile-card .avatar img{width:100%;height:100%;object-fit:cover;border-radius:50%}.c-login-card.login-modal-card{margin:0;max-width:430px;width:100%;max-height:90dvh;overflow:auto}

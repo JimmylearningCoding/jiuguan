@@ -102,8 +102,9 @@ class BattleSeatReservationTest {
         BattlePlayerEntity pending = new BattlePlayerEntity();
         pending.playerId = 11L; pending.status = 5; pending.tableId = 22L; pending.seatNo = 4;
         when(players.lock(8L, 9L, 88L, 11L)).thenReturn(pending);
+        when(players.cancelPendingSeatByDealer(8L, 9L, 88L, 11L)).thenReturn(1);
         service.cancelPendingSeat(88L, "SID11", 22L, "cancel-hold");
-        verify(players).clearSeat(8L, 9L, 88L, 11L, 4);
+        verify(players).cancelPendingSeatByDealer(8L, 9L, 88L, 11L);
         pending.status = 1;
         assertThrows(BusinessException.class, () -> service.cancelPendingSeat(88L, "SID11", 22L, "another-key"));
     }

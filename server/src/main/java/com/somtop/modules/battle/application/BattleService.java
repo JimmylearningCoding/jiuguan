@@ -554,7 +554,8 @@ public class BattleService {
         long assignmentId = tableAssignments.requireLiveTableAccess(id, bp.tableId, bp.playerId, "SEAT_CANCEL");
         Map<String, Object> context = Map.of("playerId", bp.playerId, "tableId", bp.tableId,
                 "seatNo", bp.seatNo, "assignmentId", assignmentId);
-        playerMapper.clearSeat(TenantContext.tenantId(), TenantContext.storeId(), id, bp.playerId, 4);
+        if (playerMapper.cancelPendingSeatByDealer(TenantContext.tenantId(), TenantContext.storeId(), id, bp.playerId) != 1)
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "待付座位状态已变化，请刷新后重试");
         action(id, bp.playerId, "SEAT_CANCEL", context, idemKey);
         auditService.record("BATTLE_SEAT_CANCEL", "BATTLE", id, 1, context);
         return detail(id);

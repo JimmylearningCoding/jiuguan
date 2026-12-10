@@ -52,4 +52,11 @@ public interface BattlePlayerMapper extends BaseMapper<BattlePlayerEntity> {
             "WHERE tenant_id=#{tenantId} AND store_id=#{storeId} AND battle_id=#{battleId} AND player_id=#{playerId}")
     int clearSeat(@Param("tenantId") Long tenantId, @Param("storeId") Long storeId, @Param("battleId") Long battleId,
                   @Param("playerId") Long playerId, @Param("status") Integer status);
+
+    @InterceptorIgnore(tenantLine = "true")
+    @Update("UPDATE bt_battle_player SET table_id=NULL,seat_no=NULL,status=4,ticket_status='DEALER_CANCELLED'," +
+            "updated_at=NOW(3),version=version+1 WHERE tenant_id=#{tenantId} AND store_id=#{storeId} " +
+            "AND battle_id=#{battleId} AND player_id=#{playerId} AND status=5 AND deleted_at IS NULL")
+    int cancelPendingSeatByDealer(@Param("tenantId") Long tenantId, @Param("storeId") Long storeId,
+                                  @Param("battleId") Long battleId, @Param("playerId") Long playerId);
 }
