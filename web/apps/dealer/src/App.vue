@@ -771,7 +771,7 @@ onBeforeUnmount(() => {
                 <b>{{ seatOf(t.id,n)?.name || '空座' }}</b>
                 <small v-if="seatOf(t.id,n)?.status===5">待付游戏卡</small>
                 <small v-else-if="seatOf(t.id,n)?.status===1" class="dealer-seat-playing-text">正在游戏中</small>
-                <small v-if="seatOf(t.id,n) && seatOf(t.id,n).status!==5">筹码 {{ seatOf(t.id,n).chips || 0 }}</small>
+                <small v-if="seatOf(t.id,n)?.status===1" class="dealer-seat-event-counts">Rebuy {{ seatOf(t.id,n).rebuyCount || 0 }} 次<br />Add-on {{ seatOf(t.id,n).addOnCount || 0 }} 次</small>
               </button>
             </div>
           </div>
@@ -825,8 +825,8 @@ onBeforeUnmount(() => {
     <div v-if="playerAction" class="modal-bg" @click.self="!eventSubmitting && (playerAction=null)"><div class="modal">
       <div class="modal-head"><b>{{ playerAction.name }} · 玩家现场操作</b><button class="ghost" :disabled="eventSubmitting" @click="playerAction=null">关闭</button></div>
       <p class="confirm">SID {{ playerAction.sid }} · {{ playerTableName(playerAction) }} {{ playerAction.seatNo || '—' }} 号座 · {{ playerStatus(playerAction.status) }}</p>
-      <div class="event-stats"><div><small>当前筹码</small><b>{{ playerAction.chips || 0 }}</b></div><div><small>可用游戏卡</small><b>{{ playerAction.gameCardBalance ?? 0 }} 张</b></div></div>
-      <p class="muted">Rebuy {{ playerAction.rebuyCount || 0 }} 次 · Add-on {{ playerAction.addOnCount || 0 }} 次。操作由服务端复核原座、次数、截止和余额。</p>
+      <div class="event-stats"><div><small>Rebuy 次数</small><b>{{ playerAction.rebuyCount || 0 }} 次</b></div><div><small>Add-on 次数</small><b>{{ playerAction.addOnCount || 0 }} 次</b></div></div>
+      <p class="muted">可用游戏卡 {{ playerAction.gameCardBalance ?? 0 }} 张。操作由服务端复核原座、次数、截止和余额。</p>
       <div v-if="playerAction.status===5 && permitted('order:create') && permitted('payment:create')" class="player-package-section">
         <h3>套餐菜单</h3>
         <p class="muted">请先核对玩家向你报的套餐，并在 POS 实际收款后选择；确认入账会发游戏卡与酒卡。</p>
@@ -930,4 +930,5 @@ h1{font-size:32px;margin:8px 0 4px}.login p{color:var(--st-muted);font-size:12px
 .dealer-table-seat.pending{border-color:#ed963c;background:linear-gradient(180deg,#382111,#160d08)}.dealer-seat-pending-dot{width:9px;height:9px;border-radius:50%;background:#ff9d33;box-shadow:0 0 0 2px #2a170b,0 0 8px #ff9d33;flex:none}
 .dealer-table-seat.playing{border-color:#4caf73;background:linear-gradient(180deg,#142b20,#0b1510);box-shadow:0 0 0 1px #3b8e5d,0 0 16px #36b86b55}.dealer-seat-playing-dot{width:9px;height:9px;border-radius:50%;background:#62d988;box-shadow:0 0 0 2px #102218,0 0 8px #62d988;flex:none}.dealer-table-seat small.dealer-seat-playing-text{color:#79dea0}
 .player-package-section{border-top:1px solid #3a3024;margin-top:14px;padding-top:12px}.player-package-section h3{font-size:13px;color:#e8c47a;margin:0 0 8px}.player-package-choice{width:100%;min-height:62px;display:flex;align-items:center;justify-content:space-between;gap:10px;text-align:left;margin-top:10px;padding:10px 12px;border:1px solid #5a4a30;border-radius:8px;background:#211a12;color:#f4ede1}.player-package-choice b,.player-package-choice small{display:block}.player-package-choice b{font-size:12px}.player-package-choice small{font-size:10px;color:#b7a58d;margin-top:4px}.player-package-choice strong{font-size:12px;color:#f1cf78;white-space:nowrap}.package-confirm-bg{z-index:40}.package-confirm-bg .confirm{line-height:1.7;margin:14px 0}.package-confirm-bg .muted{line-height:1.7;margin-bottom:12px}
+.dealer-table-seat small.dealer-seat-event-counts{white-space:normal;line-height:1.15;color:#b5d8bd;text-overflow:clip}
 </style>
