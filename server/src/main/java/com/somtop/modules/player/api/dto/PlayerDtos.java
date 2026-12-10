@@ -13,7 +13,6 @@ public final class PlayerDtos {
     private PlayerDtos() {}
 
     public record CreatePlayerRequest(@NotBlank String name, String phone, String avatarUrl) {}
-    public record OpenCardRequest(@NotBlank String phone, String name, String avatarUrl) {}
     public record UpdatePlayerRequest(String name, String phone, String avatarUrl, Integer status) {}
     public record PlayerVO(Long id, String sid, Long customerId, String name, String phone, String avatarUrl,
                            Integer status, Integer specialScore, Long principalCent, Long bonusCent,

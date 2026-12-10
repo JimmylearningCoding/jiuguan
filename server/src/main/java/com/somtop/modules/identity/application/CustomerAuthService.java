@@ -68,6 +68,7 @@ public class CustomerAuthService {
             customer.status = 1;
             customer.registrationCompleted = 0;
             customerMapper.insertCustomer(customer);
+            bindPlayerWithContext(store, customer);
             return registrationRequired(store, customer);
         }
         if (customer.status == null || customer.status != 1) {
@@ -75,8 +76,7 @@ public class CustomerAuthService {
         }
         customerMapper.touchLogin(customer.id);
         bindPlayerWithContext(store, customer);
-        if ((customer.registrationCompleted != null && customer.registrationCompleted == 0)
-                || !playerService.hasPlayerForCustomer(store.tenantId, store.id, customer.id)) {
+        if (customer.registrationCompleted != null && customer.registrationCompleted == 0) {
             return registrationRequired(store, customer);
         }
         return new LoginResult(issueSession(store, customer), null,
@@ -137,7 +137,7 @@ public class CustomerAuthService {
     private void bindPlayerWithContext(StoreEntity store, CustomerEntity customer) {
         TenantInfo previous = TenantContext.get();
         TenantContext.set(new TenantInfo(store.tenantId, store.id, customer.id, "customer", null));
-        try { playerService.autoBindUnlinked(store.tenantId, store.id, customer); }
+        try { playerService.ensureCustomerPlayer(store.tenantId, store.id, customer.id, customer.phone, customer.nickname, customer.avatarUrl); }
         finally { if (previous == null) TenantContext.clear(); else TenantContext.set(previous); }
     }
 
@@ -210,7 +210,7 @@ public class CustomerAuthService {
         if (customer == null || !customer.tenantId.equals(principal.tenantId()) || customer.status == null || customer.status != 1) {
             throw new BusinessException(ErrorCode.UNAUTHORIZED, "账号不存在或已停用");
         }
-        playerService.autoBindUnlinked(principal.tenantId(), principal.storeId(), customer);
+        playerService.ensureCustomerPlayer(principal.tenantId(), principal.storeId(), customer.id, customer.phone, customer.nickname, customer.avatarUrl);
         return Map.of("id", customer.id, "phone", customer.phone, "nickname", customer.nickname,
                 "avatarUrl", customer.avatarUrl == null ? "" : customer.avatarUrl,
                 "audience", "customer", "tenantId", customer.tenantId, "storeId", principal.storeId());

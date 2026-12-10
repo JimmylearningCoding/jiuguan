@@ -6,7 +6,6 @@ import com.somtop.common.exception.BusinessException;
 import com.somtop.modules.audit.application.AuditService;
 import com.somtop.modules.asset.domain.WalletEntity;
 import com.somtop.modules.asset.infrastructure.WalletMapper;
-import com.somtop.modules.identity.domain.CustomerEntity;
 import com.somtop.modules.identity.infrastructure.CustomerMapper;
 import com.somtop.modules.player.api.dto.PlayerDtos.*;
 import com.somtop.modules.player.domain.PlayerEntity;
@@ -38,19 +37,9 @@ public class PlayerService {
         this.jdbc = jdbc;
     }
 
-    public List<Map<String, Object>> pendingCustomers(String keyword) {
-        Long tenantId = TenantContext.tenantId(), storeId = TenantContext.storeId();
-        String kw = keyword == null || keyword.isBlank() ? null : keyword.trim();
-        return jdbc.queryForList("SELECT c.id,c.phone,c.nickname,c.avatar_url AS avatarUrl," +
-                "c.registration_completed AS registrationCompleted,c.created_at AS createdAt " +
-                "FROM id_customer c WHERE c.tenant_id=? AND c.deleted_at IS NULL " +
-                "AND NOT EXISTS (SELECT 1 FROM as_player p WHERE p.tenant_id=c.tenant_id AND p.store_id=? " +
-                "AND p.customer_id=c.id AND p.deleted_at IS NULL) " +
-                "AND (? IS NULL OR c.phone LIKE CONCAT('%',?,'%') OR c.nickname LIKE CONCAT('%',?,'%')) " +
-                "ORDER BY c.id DESC LIMIT 100", tenantId, storeId, kw, kw, kw);
-    }
-
+    @Transactional
     public PageResponse page(String keyword, int page, int pageSize) {
+        ensureCustomersHavePlayers(TenantContext.tenantId(), TenantContext.storeId());
         int p = Math.max(1, page);
         int size = Math.min(100, Math.max(1, pageSize));
         String kw = keyword == null || keyword.isBlank() ? null : keyword.trim();
@@ -58,6 +47,18 @@ public class PlayerService {
         Long storeId = TenantContext.storeId();
         List<PlayerVO> rows = playerMapper.page(tenantId, storeId, kw, (p - 1) * size, size).stream().map(this::toVO).toList();
         return new PageResponse(rows, playerMapper.count(tenantId, storeId, kw), p, size);
+    }
+
+    /** Repair legacy customer-only accounts: every customer in this store must also be a player. */
+    private void ensureCustomersHavePlayers(Long tenantId, Long storeId) {
+        List<Map<String, Object>> customers = jdbc.queryForList("SELECT c.id,c.phone,c.nickname,c.avatar_url AS avatarUrl " +
+                "FROM id_customer c WHERE c.tenant_id=? AND c.deleted_at IS NULL " +
+                "AND NOT EXISTS (SELECT 1 FROM as_player p WHERE p.tenant_id=c.tenant_id AND p.store_id=? " +
+                "AND p.customer_id=c.id AND p.deleted_at IS NULL) LIMIT 500", tenantId, storeId);
+        for (Map<String, Object> c : customers) {
+            ensureCustomerPlayer(tenantId, storeId, ((Number) c.get("id")).longValue(), (String) c.get("phone"),
+                    (String) c.get("nickname"), (String) c.get("avatarUrl"));
+        }
     }
 
     public PlayerView require(String sid) {
@@ -71,34 +72,29 @@ public class PlayerService {
         return createInternal(TenantContext.tenantId(), TenantContext.storeId(), name, phone, avatarUrl, null);
     }
 
-    /** Staff opens a player asset and binds it to the customer account with this verified phone. */
+    /** Customer and player are 1:1: every customer gets a zero-asset player, never an "unopened customer" state. */
     @Transactional
-    public PlayerVO openCard(String phone, String name, String avatarUrl) {
-        Long tenantId = TenantContext.tenantId(), storeId = TenantContext.storeId();
-        CustomerEntity customer = customerMapper.findByPhone(tenantId, phone == null ? "" : phone.trim());
-        if (customer == null) throw new BusinessException(ErrorCode.NOT_FOUND, "顾客账号不存在，请让顾客先登录一次");
-        if (customer.status == null || customer.status != 1) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "顾客账号已停用");
-        PlayerEntity existing = playerMapper.findByCustomer(tenantId, storeId, customer.id);
+    public void ensureCustomerPlayer(Long tenantId, Long storeId, Long customerId, String phone, String name, String avatarUrl) {
+        PlayerEntity existing = playerMapper.findByCustomer(tenantId, storeId, customerId);
         if (existing != null) {
-            ensureCustomerStore(tenantId, storeId, customer.id, existing.id, false);
-            return toVO(playerMapper.findBySid(tenantId, storeId, existing.sid));
+            ensureCustomerStore(tenantId, storeId, customerId, existing.id, true);
+            return;
         }
-        PlayerEntity unbound = playerMapper.findUnboundByPhone(tenantId, storeId, phone.trim());
+        PlayerEntity unbound = playerMapper.findUnboundByPhone(tenantId, storeId, phone);
         if (unbound != null) {
-            if (playerMapper.bindCustomer(tenantId, storeId, unbound.id, customer.id) != 1)
+            if (playerMapper.bindCustomer(tenantId, storeId, unbound.id, customerId) != 1)
                 throw new BusinessException(ErrorCode.BUSINESS_ERROR, "该玩家已被其他顾客绑定");
             ensureWallet(tenantId, storeId, unbound.id);
-            ensureCustomerStore(tenantId, storeId, customer.id, unbound.id, false);
-            auditService.record("PLAYER_BIND_CUSTOMER", "PLAYER", unbound.id, 1, Map.of("customerId", customer.id, "phone", phone));
-            return toVO(playerMapper.findBySid(tenantId, storeId, unbound.sid));
+            ensureCustomerStore(tenantId, storeId, customerId, unbound.id, true);
+            auditService.record("PLAYER_BIND_CUSTOMER", "PLAYER", unbound.id, 2, Map.of("customerId", customerId, "phone", phone));
+            return;
         }
-        PlayerVO player = createInternal(tenantId, storeId, name == null || name.isBlank() ? customer.nickname : name,
-                phone.trim(), avatarUrl, customer.id);
-        ensureCustomerStore(tenantId, storeId, customer.id, player.id(), false);
-        return player;
+        PlayerVO player = createInternal(tenantId, storeId, name == null || name.isBlank() ? "顾客" + phone.substring(Math.max(0, phone.length() - 4)) : name,
+                phone, avatarUrl, customerId);
+        ensureCustomerStore(tenantId, storeId, customerId, player.id(), true);
     }
 
-    /** First-time customer registration: create a zero-asset player and bind it, or bind an existing unlinked player. */
+    /** First-time customer registration: update the existing customer player profile. */
     @Transactional
     public void ensureRegisteredPlayer(Long tenantId, Long storeId, Long customerId, String phone, String name, String avatarUrl) {
         PlayerEntity existing = playerMapper.findByCustomer(tenantId, storeId, customerId);
@@ -109,34 +105,7 @@ public class PlayerService {
             ensureCustomerStore(tenantId, storeId, customerId, existing.id, true);
             return;
         }
-        PlayerEntity unbound = playerMapper.findUnboundByPhone(tenantId, storeId, phone);
-        if (unbound != null) {
-            if (playerMapper.bindCustomer(tenantId, storeId, unbound.id, customerId) != 1)
-                throw new BusinessException(ErrorCode.BUSINESS_ERROR, "该玩家已被其他顾客绑定");
-            unbound.customerId = customerId;
-            if (name != null && !name.isBlank()) unbound.name = name;
-            if (avatarUrl != null && !avatarUrl.isBlank()) unbound.avatarUrl = avatarUrl;
-            playerMapper.updateById(unbound);
-            ensureWallet(tenantId, storeId, unbound.id);
-            ensureCustomerStore(tenantId, storeId, customerId, unbound.id, true);
-            auditService.record("PLAYER_REGISTER_BIND", "PLAYER", unbound.id, 1, Map.of("customerId", customerId));
-            return;
-        }
-        PlayerVO player = createInternal(tenantId, storeId, name, phone, avatarUrl, customerId);
-        ensureCustomerStore(tenantId, storeId, customerId, player.id(), true);
-    }
-
-    /** Called after a verified customer login: only binds an existing unlinked player with the same phone. */
-    @Transactional
-    public void autoBindUnlinked(Long tenantId, Long storeId, CustomerEntity customer) {
-        if (customer == null || customer.phone == null) return;
-        if (playerMapper.findByCustomer(tenantId, storeId, customer.id) != null) return;
-        PlayerEntity unbound = playerMapper.findUnboundByPhone(tenantId, storeId, customer.phone);
-        if (unbound == null) return;
-        if (playerMapper.bindCustomer(tenantId, storeId, unbound.id, customer.id) != 1) return;
-        ensureWallet(tenantId, storeId, unbound.id);
-        ensureCustomerStore(tenantId, storeId, customer.id, unbound.id, true);
-        auditService.record("PLAYER_AUTO_BIND_CUSTOMER", "PLAYER", unbound.id, 2, Map.of("customerId", customer.id, "phone", customer.phone));
+        ensureCustomerPlayer(tenantId, storeId, customerId, phone, name, avatarUrl);
     }
 
     private PlayerVO createInternal(Long tenantId, Long storeId, String name, String phone, String avatarUrl, Long customerId) {
@@ -186,10 +155,6 @@ public class PlayerService {
         }
         playerMapper.updateById(player);
         auditService.record("PLAYER_UPDATE", "PLAYER", player.id, 1, Map.of("sid", sid));
-    }
-
-    public boolean hasPlayerForCustomer(Long tenantId, Long storeId, Long customerId) {
-        return playerMapper.findByCustomer(tenantId, storeId, customerId) != null;
     }
 
     public PlayerEntity findEntity(String sid) {

@@ -552,16 +552,6 @@ async function confirmPackage() {
     chosenPackage.value=0; posReceived.value=false; packageKey.value=''
   } catch(e) { fail(e) } finally { confirmingPackage.value=false }
 }
-async function openCardPlayer() {
-  openActionDialog('开卡 / 绑定顾客', [
-    { key:'phone', label:'顾客登录手机号', type:'text', value:'' },
-    { key:'name', label:'玩家名称（可选）', type:'text', value:'' }
-  ], async (v) => {
-    if (!String(v.phone || '').trim()) throw new Error('请输入顾客登录手机号')
-    const result = await apiPost<any>('/v1/players/open-card', { phone:String(v.phone).trim(), name:String(v.name || '').trim() })
-    ok(`开卡成功：${result.sid}`); await loadPlayers()
-  }, '仅绑定已经用该手机号登录过 H5 的顾客；普通新增玩家不会绑定顾客。')
-}
 async function createPlayer() {
   openActionDialog('新增玩家', [
     { key:'name', label:'玩家名称', type:'text', value:'' },
@@ -706,7 +696,7 @@ onBeforeUnmount(() => {
     </template>
 
     <template v-if="tab === 'players' || tab === 'packages'">
-      <template v-if="!assets"><div class="search"><input v-model="keyword" placeholder="SID / 名称 / 手机号" @keyup.enter="loadPlayers().catch(fail)" /><button @click="loadPlayers().catch(fail)">搜索</button></div><div v-if="tab === 'players'" class="card-actions"><button class="h5-btn gold" @click="openCardPlayer">开卡 / 绑定顾客</button><button class="h5-btn ghost" @click="createPlayer">＋ 新增玩家</button></div><div class="list"><div class="player-row clickable" v-for="p in players" :key="p.sid" @click="openPlayer(p)"><div><b>{{ p.name }}</b><small>{{ p.sid }} · {{ p.phone || '—' }}</small></div><div class="money"><b>{{ money(p.principalCent) }}</b><small>本金 · 赠金 {{ money(p.bonusCent) }}</small></div></div></div></template>
+      <template v-if="!assets"><div class="search"><input v-model="keyword" placeholder="SID / 名称 / 手机号" @keyup.enter="loadPlayers().catch(fail)" /><button @click="loadPlayers().catch(fail)">搜索</button></div><div v-if="tab === 'players'" class="card-actions"><button class="h5-btn gold" @click="createPlayer">＋ 新增玩家</button></div><div class="list"><div class="player-row clickable" v-for="p in players" :key="p.sid" @click="openPlayer(p)"><div><b>{{ p.name }}</b><small>{{ p.sid }} · {{ p.phone || '—' }}</small></div><div class="money"><b>{{ money(p.principalCent) }}</b><small>本金 · 赠金 {{ money(p.bonusCent) }}</small></div></div></div></template>
       <template v-else><button class="back" @click="assets=null">‹ 返回玩家列表</button><div class="battle-head"><div><h2>{{ assets.player.name }}</h2><p>{{ assets.player.sid }}</p></div></div><div v-if="tab === 'players'"><div class="wallet"><div><small>本金</small><b>{{ money(assets.wallet.principalCent) }}</b></div><div><small>赠金</small><b>{{ money(assets.wallet.bonusCent) }}</b></div></div><div class="card-actions"><button class="h5-btn ghost sm" @click="adjustWallet">余额调整</button><button class="h5-btn ghost sm" @click="adjustItem">券卡调整</button></div></div><h3 class="sub">券卡批次</h3><div class="batch" v-for="b in assets.itemBatches" :key="b.id"><span>{{ b.itemName }}<small v-if="b.itemType==='DRINK_CARD'"> · {{ b.remaining }} Units</small></span><b>{{ b.itemType==='DRINK_CARD' ? (b.remaining/1000) : b.remaining }} {{ b.unit }}</b></div><template v-if="tab === 'players'"><h3 class="sub">欠费</h3><div class="batch" v-for="d in assets.debts" :key="d.id"><span>{{ d.bizType }} · {{ d.remark || '欠费' }}</span><b>{{ money(d.amountCent-d.paidCent) }}</b><button v-if="d.status===0" class="mini" @click="clearDebt(d)">清欠</button></div></template></template>
       <div v-if="assets && permitted('order:create') && permitted('payment:create')" class="st-h5-card">
         <h3>确认 POS 套餐入账</h3>
