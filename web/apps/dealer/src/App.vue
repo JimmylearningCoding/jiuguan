@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { http, login, logout, me, switchStore, type ApiResult } from '@somtop/api-client'
 import DateTimePicker from '@somtop/ui/src/DateTimePicker.vue'
 const token = ref(sessionStorage.getItem('somtop.accessToken') || '')
@@ -10,6 +10,7 @@ const tab = ref<'matches' | 'orders' | 'players' | 'packages' | 'gifts' | 'overv
 const loading = ref(false)
 const error = ref('')
 const notice = ref('')
+const online = ref(navigator.onLine)
 const matches = ref<any[]>([])
 const templates = ref<any[]>([])
 const rooms = ref<any[]>([])
@@ -114,9 +115,25 @@ function clearSession() {
 }
 function fail(e: unknown) {
   const status = (e as any)?.response?.status
+  const code = (e as any)?.code
   const message = (e as any)?.response?.data?.message
   if (status === 401) { clearSession(); error.value = '登录已过期，请重新登录'; return }
+  if ((e as any)?.name === 'OfflineError' || !navigator.onLine) {
+    online.value = false
+    error.value = '当前网络已断开：数据可能过期，写操作不会离线排队；恢复后请核对提交结果。'
+    return
+  }
+  if (['ERR_NETWORK', 'ECONNABORTED', 'ETIMEDOUT'].includes(code)) {
+    error.value = '网络请求未完成：数据可能过期，写操作不会离线排队；请恢复网络后刷新，并用原操作安全重试。'
+    return
+  }
   error.value = message || (e instanceof Error ? e.message : '操作失败')
+}
+function ensureOnline() {
+  if (navigator.onLine) { online.value = true; return }
+  const e = new Error('当前离线')
+  e.name = 'OfflineError'
+  throw e
 }
 
 async function apiGet<T>(path: string): Promise<T> {
@@ -125,6 +142,7 @@ async function apiGet<T>(path: string): Promise<T> {
   return res.data
 }
 async function apiPost<T>(path: string, body: any = {}, idem?: string): Promise<T> {
+  ensureOnline()
   const config = idem ? { headers: { 'Idempotency-Key': idem } } : undefined
   const res = await http.post<ApiResult<T>>(path, body, config)
   if (res.code !== 0) throw new Error(res.message)
@@ -136,6 +154,7 @@ async function doLogin() {
   error.value = ''
   if (!account.value.username.trim() || !account.value.password) { error.value = '请输入账号和密码'; return }
   try {
+    ensureOnline()
     await login(account.value.username.trim(), account.value.password, false, account.value.tenantCode, 'dealer')
     if (rememberUsername.value) {
       localStorage.setItem('somtop.dealer.username', account.value.username.trim())
@@ -149,7 +168,7 @@ async function doLogin() {
     await boot()
   } catch (e) { fail(e) }
 }
-async function doLogout() { try { await logout() } finally { clearSession(); storeModal.value = false } }
+async function doLogout() { try { if (navigator.onLine) await logout() } finally { clearSession(); storeModal.value = false } }
 
 function resetBusinessData() {
   matches.value = []; templates.value = []; rooms.value = []; orders.value = []; players.value = []
@@ -183,19 +202,20 @@ async function boot() {
     if (visibleTabs.value.overview) jobs.push(loadOverview())
     await Promise.all(jobs)
     if ((profile.value?.stores || []).length > 1 && canSwitchStore.value && !currentStore.value) storeModal.value = true
-  } catch (e) { fail(e) } finally { loading.value = false }
+    return true
+  } catch (e) { fail(e); return false } finally { loading.value = false }
 }
 
 async function changeStore(storeId: number) {
   if (switching.value || storeId === profile.value?.user?.storeId) { storeModal.value = false; return }
   switching.value = true; error.value = ''
   try {
+    ensureOnline()
     await switchStore(storeId)
     token.value = sessionStorage.getItem('somtop.accessToken') || ''
     resetBusinessData()
     storeModal.value = false
-    await boot()
-    ok('已切换门店，业务数据已刷新')
+    if (await boot()) ok('已切换门店，业务数据已刷新')
   } catch (e) { fail(e) } finally { switching.value = false }
 }
 
@@ -531,15 +551,41 @@ async function clearDebt(d: any) {
 
 function money(c: number | null | undefined) { return '¥' + ((c || 0) / 100).toFixed(2) }
 
-onMounted(async () => { if (token.value) await boot() })
+let reconnecting = false
+function handleOffline() {
+  online.value = false
+  error.value = '当前网络已断开：数据可能过期，写操作不会离线排队；恢复后请核对提交结果。'
+}
+async function handleOnline() {
+  online.value = true
+  if (!token.value || reconnecting) return
+  reconnecting = true
+  notice.value = '网络已恢复，正在重新获取服务端状态…'
+  try {
+    if (!await boot()) { notice.value = ''; return }
+    if (selected.value) await reloadBattle()
+    if (assets.value) assets.value = await apiGet<any>(`/v1/players/${assets.value.player.sid}/assets`)
+    ok('网络已恢复，已刷新服务端权威状态；可用原操作安全重试')
+  } catch (e) { notice.value = ''; fail(e) } finally { reconnecting = false }
+}
+onMounted(async () => {
+  window.addEventListener('offline', handleOffline)
+  window.addEventListener('online', handleOnline)
+  if (token.value) await boot()
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('offline', handleOffline)
+  window.removeEventListener('online', handleOnline)
+})
 </script>
 
 <template>
   <div v-if="!token" class="login">
     <div class="login-brand"><div class="brand-mark">S</div><div><b>SOMTOP</b><small>DEALER CONSOLE</small></div></div>
-    <div class="st-kicker">SOMTOP · DEALER</div><h1>上头管理端</h1><p>听花酒馆 · 荷官现场工作台</p>
+    <div class="st-kicker">SOMTOP · DEALER</div><h1>上头管理端</h1><p>SOMTOP · 荷官现场工作台</p>
     <input v-model="account.username" autocomplete="username" placeholder="请输入账号" @keyup.enter="doLogin" />
     <input v-model="account.password" autocomplete="current-password" type="password" placeholder="请输入密码" @keyup.enter="doLogin" />
+    <p v-if="!online" class="offline-banner" role="status">网络已断开：登录与业务写操作已暂停，恢复后可重试。</p>
     <label class="remember"><input v-model="rememberUsername" type="checkbox" />记住用户名（不保存密码）</label>
     <p v-if="error" class="error">{{ error }}</p><button class="primary" :disabled="loading" @click="doLogin">{{ loading ? '登录中…' : '登录' }}</button>
   </div>
@@ -550,19 +596,20 @@ onMounted(async () => { if (token.value) await boot() })
       <div><h1>{{ tab==='matches' && !selected ? storeName : tabTitle }}</h1><p v-if="tab==='matches' && !selected">管理未开始、开放落座和进行中的比赛</p><p v-else>{{ storeName }}</p></div>
       <button class="head-btn" @click="doLogout">退出</button>
     </header>
-    <p v-if="error" class="error session-error">{{ error }}</p>
-    <p v-if="notice" class="ok session-error">{{ notice }}</p>
+    <p v-if="!online" class="offline-banner" role="status">网络已断开：当前数据可能过期；写操作已暂停且不会离线排队，恢复后自动刷新。</p>
+    <p v-if="error" class="error session-error" role="alert">{{ error }}</p>
+    <p v-if="notice" class="ok session-error" role="status">{{ notice }}</p>
 
     <template v-if="tab === 'matches'">
       <template v-if="!selected">
         <div class="hero-actions"><button class="h5-btn gold" @click="openCreate">＋ 创建比赛</button><button class="h5-btn ghost" @click="refresh">刷新</button></div>
-        <div class="seg three"><button :class="{on: statusFilter===0}" @click="statusFilter=0; loadMatches()">未开始</button><button :class="{on: statusFilter===1}" @click="statusFilter=1; loadMatches()">开放落座</button><button :class="{on: statusFilter===2}" @click="statusFilter=2; loadMatches()">进行中</button></div>
+        <div class="seg three"><button :class="{on: statusFilter===0}" @click="statusFilter=0; loadMatches().catch(fail)">未开始</button><button :class="{on: statusFilter===1}" @click="statusFilter=1; loadMatches().catch(fail)">开放落座</button><button :class="{on: statusFilter===2}" @click="statusFilter=2; loadMatches().catch(fail)">进行中</button></div>
         <div class="list">
           <div class="match" v-for="m in matches" :key="m.id">
             <div class="match-top"><b>{{ m.name }}</b><span class="pill" :class="'s'+m.status">{{ statusText(m.status) }}</span></div>
             <div class="meta"><span>开放报名</span><b>{{ fmt(m.openTime) || '—' }}</b></div>
             <div class="meta"><span>人数</span><b>{{ m.playerCount }} 人</b></div>
-            <div class="card-actions"><button class="h5-btn ghost sm" @click="openBattle(m)">查看详情</button><button class="h5-btn danger sm" @click="openBattle(m)">进入现场</button></div>
+            <div class="card-actions"><button class="h5-btn gold sm" @click="openBattle(m)">{{ m.status === 2 ? '进入现场' : '查看详情' }}</button></div>
           </div>
           <div v-if="!matches.length" class="empty">暂无比赛</div>
         </div>
@@ -572,7 +619,7 @@ onMounted(async () => { if (token.value) await boot() })
         <button class="back" @click="selected=null">‹ 返回比赛列表</button>
         <div class="battle-head"><div><h2>{{ selected.battle.name }}</h2><p>{{ selected.battle.templateName }} · {{ selected.battle.roomName }}</p><div class="chips"><span class="pill" :class="'s'+selected.battle.status">{{ statusText(selected.battle.status) }}</span><span class="tag-gold">现场赛</span></div></div></div>
         <div class="timeline"><div><span>开放</span><b>{{ selected.battle.openTime || '—' }}</b></div><div><span>落座</span><b>{{ selected.battle.startTime || '—' }}</b></div><div><span>玩家</span><b>{{ selected.players.length }} 人</b></div></div>
-        <div class="quick-actions"><button v-if="selected.battle.status===0" @click="openSeating">开放落座</button><button v-if="selected.battle.status===1" @click="startBattle">开始比赛</button><button v-if="selected.battle.status===0||selected.battle.status===1" @click="joinOpen=true;loadPlayers()">代报名</button><button @click="reloadBattle">刷新现场</button><button v-if="selected.battle.status===2" class="gold" @click="openSettlement">结算</button><button class="danger" @click="voidBattle">删除/作废</button></div>
+        <div class="quick-actions"><button v-if="selected.battle.status===0" @click="openSeating">开放落座</button><button v-if="selected.battle.status===1" @click="startBattle">开始比赛</button><button v-if="selected.battle.status===0||selected.battle.status===1" @click="joinOpen=true;loadPlayers().catch(fail)">代报名</button><button @click="reloadBattle">刷新现场</button><button v-if="selected.battle.status===2" class="gold" @click="openSettlement">结算</button><button v-if="selected.battle.status<3" class="danger" @click="voidBattle">作废比赛</button></div>
         <div class="st-h5-card assignment-panel">
           <div class="st-h5-row"><h3>牌桌负责人</h3><span class="muted">自行认领、店长交接（暂定规则，待需求确认）</span></div>
           <p class="muted">单桌与多桌均须先认领；玩家操作以服务端原桌和当前有效认领为准。记录不用于按桌工资或工时。</p>
@@ -607,7 +654,7 @@ onMounted(async () => { if (token.value) await boot() })
     </template>
 
     <template v-if="tab === 'players' || tab === 'packages'">
-      <template v-if="!assets"><div class="search"><input v-model="keyword" placeholder="SID / 名称 / 手机号" @keyup.enter="loadPlayers" /><button @click="loadPlayers">搜索</button></div><button v-if="tab === 'players'" class="h5-btn gold" @click="createPlayer">＋ 新增玩家</button><div class="list"><div class="player-row clickable" v-for="p in players" :key="p.sid" @click="openPlayer(p)"><div><b>{{ p.name }}</b><small>{{ p.sid }} · {{ p.phone || '—' }}</small></div><div class="money"><b>{{ money(p.principalCent) }}</b><small>本金 · 赠金 {{ money(p.bonusCent) }}</small></div></div></div></template>
+      <template v-if="!assets"><div class="search"><input v-model="keyword" placeholder="SID / 名称 / 手机号" @keyup.enter="loadPlayers().catch(fail)" /><button @click="loadPlayers().catch(fail)">搜索</button></div><button v-if="tab === 'players'" class="h5-btn gold" @click="createPlayer">＋ 新增玩家</button><div class="list"><div class="player-row clickable" v-for="p in players" :key="p.sid" @click="openPlayer(p)"><div><b>{{ p.name }}</b><small>{{ p.sid }} · {{ p.phone || '—' }}</small></div><div class="money"><b>{{ money(p.principalCent) }}</b><small>本金 · 赠金 {{ money(p.bonusCent) }}</small></div></div></div></template>
       <template v-else><button class="back" @click="assets=null">‹ 返回玩家列表</button><div class="battle-head"><div><h2>{{ assets.player.name }}</h2><p>{{ assets.player.sid }}</p></div></div><div v-if="tab === 'players'"><div class="wallet"><div><small>本金</small><b>{{ money(assets.wallet.principalCent) }}</b></div><div><small>赠金</small><b>{{ money(assets.wallet.bonusCent) }}</b></div></div><div class="card-actions"><button class="h5-btn ghost sm" @click="adjustWallet">余额调整</button><button class="h5-btn ghost sm" @click="adjustItem">券卡调整</button></div></div><h3 class="sub">券卡批次</h3><div class="batch" v-for="b in assets.itemBatches" :key="b.id"><span>{{ b.itemName }}<small v-if="b.itemType==='DRINK_CARD'"> · {{ b.remaining }} Units</small></span><b>{{ b.itemType==='DRINK_CARD' ? (b.remaining/1000) : b.remaining }} {{ b.unit }}</b></div><template v-if="tab === 'players'"><h3 class="sub">欠费</h3><div class="batch" v-for="d in assets.debts" :key="d.id"><span>{{ d.bizType }} · {{ d.remark || '欠费' }}</span><b>{{ money(d.amountCent-d.paidCent) }}</b><button v-if="d.status===0" class="mini" @click="clearDebt(d)">清欠</button></div></template></template>
       <div v-if="assets && permitted('order:create') && permitted('payment:create')" class="st-h5-card">
         <h3>确认 POS 套餐入账</h3>
@@ -641,7 +688,7 @@ onMounted(async () => { if (token.value) await boot() })
     <div v-if="storeModal" class="modal-bg" @click.self="!switching && (storeModal=false)"><div class="modal"><div class="modal-head"><b>切换门店</b><button class="ghost" :disabled="switching" @click="storeModal=false">关闭</button></div><p class="muted">切换后重新签发会话并清空旧店数据。</p><button class="batch store-choice" :class="{current:s.id===profile?.user?.storeId}" v-for="s in (profile?.stores || []).filter((s:any)=>s.status!==0)" :key="s.id" :disabled="switching || s.id===profile?.user?.storeId" @click="changeStore(s.id)"><span>{{ s.name }}<small>ID {{ s.id }} · {{ s.address || '暂无地址' }}</small></span><b>{{ s.id===profile?.user?.storeId ? '当前门店' : (switching ? '切换中…' : '切换') }}</b></button><button class="primary" style="margin-top:12px" :disabled="switching" @click="doLogout">退出登录</button></div></div>
 
     <div v-if="seatTarget" class="modal-bg" @click.self="seatTarget=null"><div class="modal"><div class="modal-head"><b>代选座 · {{ seatTarget.tableName }} {{ seatTarget.seatNo }} 号</b><button class="ghost" @click="seatTarget=null">关闭</button></div><p class="muted">仅选择本场已报名且未落座的玩家。</p><select v-model="seatSid" class="st-select"><option value="">选择玩家</option><option v-for="p in selected?.players?.filter((x:any)=>x.status===0&&!x.tableId) || []" :key="p.sid" :value="p.sid">{{ p.name }} · {{ p.sid }}</option></select><button class="primary" :disabled="!seatSid||seating" @click="seatPlayer">{{ seating?'落座中…':'确认代落座' }}</button></div></div>
-    <div v-if="joinOpen" class="modal-bg" @click.self="joinOpen=false"><div class="modal"><div class="modal-head"><b>代报名 · {{ selected?.battle?.name }}</b><button class="ghost" @click="joinOpen=false">关闭</button></div><p class="muted">按商家比赛模板扣所选玩家的游戏卡；请先核对本人和卡余额。</p><div class="search"><input v-model="keyword" placeholder="按 SID / 昵称搜索" @keyup.enter="loadPlayers"><button @click="loadPlayers">搜索</button></div><select v-model="joinSid" class="st-select"><option value="">选择玩家</option><option v-for="p in players" :key="p.sid" :value="p.sid">{{ p.name }} · {{ p.sid }}</option></select><button class="primary" :disabled="!joinSid||joiningPlayer" @click="joinPlayer">{{ joiningPlayer?'报名中…':'确认代报名' }}</button></div></div>
+    <div v-if="joinOpen" class="modal-bg" @click.self="joinOpen=false"><div class="modal"><div class="modal-head"><b>代报名 · {{ selected?.battle?.name }}</b><button class="ghost" @click="joinOpen=false">关闭</button></div><p class="muted">按商家比赛模板扣所选玩家的游戏卡；请先核对本人和卡余额。</p><div class="search"><input v-model="keyword" placeholder="按 SID / 昵称搜索" @keyup.enter="loadPlayers().catch(fail)"><button @click="loadPlayers().catch(fail)">搜索</button></div><select v-model="joinSid" class="st-select"><option value="">选择玩家</option><option v-for="p in players" :key="p.sid" :value="p.sid">{{ p.name }} · {{ p.sid }}</option></select><button class="primary" :disabled="!joinSid||joiningPlayer" @click="joinPlayer">{{ joiningPlayer?'报名中…':'确认代报名' }}</button></div></div>
 
     <div v-if="playerAction" class="modal-bg" @click.self="!eventSubmitting && (playerAction=null)"><div class="modal">
       <div class="modal-head"><b>{{ playerAction.name }} · 玩家现场操作</b><button class="ghost" :disabled="eventSubmitting" @click="playerAction=null">关闭</button></div>
@@ -706,5 +753,13 @@ h1{font-size:32px;margin:8px 0 4px}.login p{color:var(--st-muted);font-size:12px
 .order{padding:11px;margin-bottom:7px}.order-top{display:flex;justify-content:space-between;font-size:12px}.order-meta{font-size:9px;color:#9c9489;margin-top:5px}.order-card-consume{font-size:11px;color:#d5ad74;margin-top:7px}.search{display:flex;gap:6px;margin:8px 0}.search input{flex:1;background:#171514;border:1px solid #3a352e;color:#f5f2eb;border-radius:7px;padding:10px;font-size:12px}.search button{background:#c9aa6e;color:#1b150b;border:0;border-radius:7px;padding:0 12px;font-weight:700}.wallet{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin:8px 0}.wallet div{padding:9px}.wallet small{display:block;color:#9c9489;font-size:9px}.wallet b{display:block;font-size:16px;margin-top:3px}.batch{display:flex;align-items:center;gap:6px;padding:9px;margin-bottom:5px;font-size:11px}.batch b{margin-left:auto;color:#d5ad74}.batch small{display:block;color:#6f6961;font-size:9px}.mini{background:#b52a32;border:0;color:#fff;border-radius:4px;padding:4px 6px;font-size:9px}.ok{color:#7fc79a;font-size:11px}.muted{color:#9c9489;font-size:10px;line-height:1.5}
 .bottom{position:fixed;left:50%;bottom:0;transform:translateX(-50%);width:100%;max-width:430px;display:grid;grid-template-columns:repeat(6,1fr);padding:7px 0 13px;background:#101012;border-top:1px solid #242428;z-index:10}.bottom button{border:0;background:transparent;color:#8a857c;display:flex;flex-direction:column;align-items:center;gap:2px;font-size:9px}.bottom button i{width:20px;height:20px;border:1px solid currentColor;border-radius:6px;display:grid;place-items:center;font-size:10px;font-style:normal}.bottom button.on{color:#c9aa6e}.bottom button.on i{border-color:#c9aa6e;background:rgba(201,170,110,.14)}
 .modal-bg{position:fixed;inset:0;background:rgba(0,0,0,.75);backdrop-filter:blur(4px);display:flex;align-items:flex-end;justify-content:center;z-index:30}.modal{width:100%;max-width:430px;background:#141416;border-radius:16px 16px 0 0;padding:16px;border-top:1px solid #5a4a30;max-height:82vh;overflow:auto}.modal-head{display:flex;justify-content:space-between;align-items:center;padding-bottom:10px;border-bottom:1px solid #2b2b2f;margin-bottom:10px}.modal-head b{font-size:14px}.modal-head span{font-size:10px;color:#9c9489}.ghost{background:transparent;color:#9c9489;border:1px solid #343438;border-radius:6px;padding:5px 8px;font-size:10px}.steps{display:flex;gap:5px;margin:8px 0}.steps i{height:3px;flex:1;background:#2b2b2f;border-radius:2px}.steps i.on{background:#c9aa6e}.label{color:#9c9489;font-size:11px;margin:8px 0 5px}.modal select,.modal input{width:100%;background:#0b0b0c;border:1px solid #343438;color:#f4ede1;border-radius:6px;padding:10px;margin-bottom:6px;font-size:12px}.room-choice label{display:flex;align-items:center;gap:9px;padding:8px 3px;font-size:12px}.modal .room-choice input{width:18px;height:18px;margin:0;padding:0;accent-color:#c9aa6e}.confirm p{font-size:12px;color:#cfc7bb;margin:5px 0}.modal-actions{display:flex;gap:8px;margin-top:12px}.modal-actions button{flex:1;border:1px solid #343438;border-radius:7px;padding:10px;background:#141416;color:#cfc7bb;font-size:12px}.modal-actions .primary{background:#c9aa6e;color:#1b150b;border:0;font-weight:800}.modal .primary{width:100%;padding:10px;border:0;border-radius:7px;background:#c9aa6e;color:#1b150b;font-weight:800}
-.assignment-panel{margin:8px 0}.assignment-panel h3{margin:0;font-size:13px}.assignment-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;border-top:1px solid #2b2b2f;padding:9px 0}.assignment-row>div:first-child{flex:1;min-width:110px}.assignment-row b{display:block;font-size:12px}.assignment-row small{display:block;color:#9c9489;font-size:9px;margin-top:3px;line-height:1.5}.assignment-manager{display:flex;gap:5px;align-items:center;width:100%}.assignment-manager .st-select{flex:1;min-width:0}.assignment-audit{border-top:1px solid #343438;margin-top:5px;padding-top:8px}.assignment-audit summary{cursor:pointer;color:#d5ad74;font-size:11px}.assignment-audit h4{font-size:10px;color:#d5ad74;margin:10px 0 4px}.assignment-audit div{padding:2px 0}.live-rules{margin:8px 0}.live-rules>b{font-size:12px}.event-stats{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0}.event-stats div{background:#0b0b0c;border:1px solid #343438;border-radius:7px;padding:10px}.event-stats small{display:block;color:#9c9489;font-size:10px}.event-stats b{display:block;color:#e8d3ad;font-size:18px;margin-top:4px}.event-btn{margin-top:8px;min-height:44px}.zero-prompt{background:#2a241b;border:1px solid #5a4a30;color:#e8d3ad;border-radius:7px;padding:10px;font-size:11px;line-height:1.6;margin:10px 0}.modal-actions .danger{color:#f08a8f;border-color:#6d262c}.settle-row{display:grid;grid-template-columns:1fr 80px 90px;gap:7px;align-items:center;margin-bottom:6px}.settle-row b{font-size:12px}.settle-row input{margin:0;min-width:0}
+.assignment-panel{margin:8px 0}.assignment-panel h3{margin:0;font-size:13px}.assignment-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;border-top:1px solid #2b2b2f;padding:9px 0}.assignment-row>div:first-child{flex:1;min-width:110px}.assignment-row b{display:block;font-size:12px}.assignment-row small{display:block;color:#9c9489;font-size:9px;margin-top:3px;line-height:1.5}.assignment-manager{display:flex;gap:5px;align-items:center;width:100%}.assignment-manager .st-select{flex:1;min-width:0}.assignment-audit{border-top:1px solid #343438;margin-top:5px;padding-top:8px}.assignment-audit summary{cursor:pointer;color:#d5ad74;font-size:11px}.assignment-audit h4{font-size:10px;color:#d5ad74;margin:10px 0 4px}.assignment-audit div{padding:2px 0}.live-rules{margin:8px 0}.live-rules>b{font-size:12px}.event-stats{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0}.event-stats div{background:#0b0b0c;border:1px solid #343438;border-radius:7px;padding:10px}.event-stats small{display:block;color:#9c9489;font-size:10px}.event-stats b{display:block;color:#e8d3ad;font-size:18px;margin-top:4px}.event-btn{margin-top:8px;min-height:48px}.zero-prompt{background:#2a241b;border:1px solid #5a4a30;color:#e8d3ad;border-radius:7px;padding:10px;font-size:11px;line-height:1.6;margin:10px 0}.modal-actions .danger{color:#f08a8f;border-color:#6d262c}.settle-row{display:grid;grid-template-columns:1fr 80px 90px;gap:7px;align-items:center;margin-bottom:6px}.settle-row b{font-size:12px}.settle-row input{margin:0;min-width:0}
+
+/* P08：窄屏、安全区、键盘视口与离线状态。 */
+.login{min-height:100dvh}.login input{box-sizing:border-box;min-height:48px}.h5{min-height:100dvh;padding-bottom:calc(92px + env(safe-area-inset-bottom,0px))}
+.offline-banner{margin:0 0 10px;padding:10px 12px;border:1px solid #8a6a2f;border-radius:8px;background:#2a241b;color:#e8d3ad;font-size:11px;line-height:1.6}
+.h5-btn,.h5-btn.sm,.event-btn{min-height:48px}.head-btn{min-width:48px}.head-btn,.back,.quick-actions button,.seg button,.search button,.search input,.modal .primary,.modal-actions button,.modal-head .ghost,.mini{min-height:48px}.seat{min-height:48px;font-size:9px}.seat small{font-size:8px}
+.bottom{padding-bottom:calc(13px + env(safe-area-inset-bottom,0px))}.bottom button{min-height:48px}.h5>.modal-bg{position:fixed}.modal{box-sizing:border-box;max-height:82dvh;padding-bottom:calc(16px + env(safe-area-inset-bottom,0px));scroll-padding-block:16px calc(96px + env(safe-area-inset-bottom,0px));overscroll-behavior:contain}.modal-actions{position:sticky;bottom:0;z-index:2;background:#141416;padding:12px 0 4px}.modal select,.modal input{box-sizing:border-box;min-height:48px}.room-choice label{min-height:48px}
+@media(max-width:380px){.h5{padding-left:12px;padding-right:12px}.bottom button{font-size:8px}.table-oval{padding:12px;gap:6px}.settle-row{grid-template-columns:minmax(0,1fr) 64px 72px}}
+@media(max-height:600px){.modal{max-height:calc(100dvh - 12px);border-radius:12px 12px 0 0}.modal-actions{position:static}}
 </style>
