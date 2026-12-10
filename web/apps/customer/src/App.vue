@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { customerLogin, customerLogout, customerMe, customerSms, customerStores, customerSwitchStore, http, type ApiResult } from '@somtop/api-client'
+import { customerAvatarUpload, customerLogin, customerLogout, customerMe, customerRegister, customerSms, customerStores, customerSwitchStore, http, type ApiResult } from '@somtop/api-client'
 
 const token = ref(sessionStorage.getItem('somtop.accessToken') || '')
 const phone = ref('')
@@ -20,6 +20,15 @@ const privacyOpen = ref(false)
 const privacyAccepted = ref(localStorage.getItem('somtop.customer.privacy') === 'accepted')
 const loginOpen = ref(false)
 const publicLoading = ref(false)
+const registrationOpen = ref(false)
+const registrationToken = ref('')
+const regNickname = ref('')
+const regAvatarUrl = ref('')
+const regAvatarPreview = ref('')
+const regAgreed = ref(false)
+const regUploading = ref(false)
+const regSubmitting = ref(false)
+const regError = ref('')
 const manualSeatOpen = ref(false)
 const manualRoom = ref(''); const manualSeatNo = ref(''); const manualSeatError = ref('')
 const profileOpen = ref(false); const profileName = ref(''); const profileError = ref('')
@@ -200,13 +209,58 @@ async function doLogin() {
   if (!storeId.value || !/^1\d{10}$/.test(phone.value) || !/^\d{6}$/.test(code.value)) { error.value = '请填写门店、手机号和 6 位验证码'; return }
   try {
     ensureOnline()
-    await customerLogin(storeId.value, phone.value, code.value)
+    const result: any = await customerLogin(storeId.value, phone.value, code.value)
+    if (result.registrationRequired) {
+      registrationToken.value = result.registrationToken || ''
+      regNickname.value = ''; regAvatarUrl.value = ''; regAvatarPreview.value = ''
+      regAgreed.value = false; regError.value = ''
+      loginOpen.value = false; registrationOpen.value = true
+      return
+    }
     token.value = sessionStorage.getItem('somtop.accessToken') || ''
     localStorage.setItem('somtop.customer.storeId', String(storeId.value))
     code.value = ''; debugCode.value = ''
     await boot()
     loginOpen.value = false
   } catch (e) { fail(e) }
+}
+
+async function onRegistrationAvatar(e: Event) {
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) { regError.value = '仅支持 JPG / PNG / WebP 图片'; return }
+  if (file.size > 5 * 1024 * 1024) { regError.value = '头像不能超过 5MB'; return }
+  regError.value = ''; regUploading.value = true
+  try {
+    const uploaded: any = await customerAvatarUpload(file, registrationToken.value)
+    regAvatarUrl.value = uploaded.url
+    regAvatarPreview.value = URL.createObjectURL(file)
+  } catch (e) { regError.value = (e as any)?.message || '头像上传失败' } finally { regUploading.value = false }
+}
+
+function backToLogin() {
+  registrationOpen.value = false; registrationToken.value = ''
+  loginOpen.value = true
+}
+
+async function submitRegistration() {
+  if (regSubmitting.value) return
+  regError.value = ''
+  if (!regNickname.value.trim()) { regError.value = '请设置昵称'; return }
+  if (!regAvatarUrl.value) { regError.value = '请先上传头像'; return }
+  if (!regAgreed.value) { regError.value = '请先阅读并同意用户协议'; return }
+  regSubmitting.value = true
+  try {
+    ensureOnline()
+    await customerRegister(registrationToken.value, regNickname.value.trim(), regAvatarUrl.value, true)
+    token.value = sessionStorage.getItem('somtop.accessToken') || ''
+    localStorage.setItem('somtop.customer.storeId', String(storeId.value))
+    registrationOpen.value = false; registrationToken.value = ''
+    code.value = ''; debugCode.value = ''
+    await boot(); ok('注册成功，欢迎加入')
+  } catch (e) { regError.value = (e as any)?.message || '注册失败，请稍后重试' } finally { regSubmitting.value = false }
 }
 async function doLogout() { try { if (navigator.onLine) await customerLogout() } finally { clearSession(); storeModal.value = false; seatResult.value = null; error.value = ''; notice.value = ''; await loadPublicHome() } }
 
@@ -559,6 +613,16 @@ onBeforeUnmount(() => {
     <div v-if="!(home.battles || []).length" class="c-empty">当前暂无比赛</div>
     <nav class="c-bottom"><button class="on" @click="loadPublicHome().catch(fail)"><i>⌂</i>首页</button><button @click="openLogin"><i>♛</i>荣誉榜</button><button @click="openLogin"><i>◈</i>段位</button><button @click="openLogin"><i>▤</i>服务</button><button @click="openLogin"><i>◉</i>我的</button></nav>
     <div v-if="storeModal" class="c-modal-bg" @click.self="storeModal=false"><div class="c-modal"><div class="c-row"><h3>选择门店</h3><button class="st-btn ghost sm" @click="storeModal=false">关闭</button></div><button class="store-option" :class="{current:s.id===storeId}" v-for="s in stores" :key="s.id" @click="changeStore(s.id)"><span><b>{{ s.name }}</b><small>{{ s.address || '暂无地址' }} · ID {{ s.id }}</small></span><strong>{{ s.id===storeId ? '当前门店' : '选择' }}</strong></button></div></div>
+    <div v-if="registrationOpen" class="privacy-bg"><div class="register-card">
+      <div class="register-head"><div><div class="st-kicker">WELCOME TO SOMTOP</div><h2>完善会员资料</h2></div><button class="register-close" type="button" :disabled="regSubmitting" @click="backToLogin">×</button></div>
+      <p class="register-desc">首次登录需要设置昵称和头像，完成后即可使用会员身份、排行榜和比赛座位。</p>
+      <div class="register-avatar-row"><div class="register-avatar"><img v-if="regAvatarPreview" :src="regAvatarPreview" alt="头像预览" /><span v-else>+</span></div><div><label class="register-upload"><input type="file" accept="image/jpeg,image/png,image/webp" :disabled="regUploading || regSubmitting" @change="onRegistrationAvatar" />{{ regUploading ? '上传中…' : '上传头像' }}</label><p class="muted">JPG / PNG / WebP，最大 5MB</p></div></div>
+      <label class="c-field"><span>昵称</span><input v-model="regNickname" maxlength="20" placeholder="起个名字吧" :disabled="regSubmitting" /></label>
+      <label class="register-agree"><input v-model="regAgreed" type="checkbox" :disabled="regSubmitting" /> 阅读并同意《用户协议》与隐私提示</label>
+      <p v-if="regError" class="error">{{ regError }}</p>
+      <button class="c-primary" :disabled="regSubmitting || regUploading" @click="submitRegistration">{{ regSubmitting ? '注册中…' : '完成注册' }}</button>
+      <button class="register-back" type="button" :disabled="regSubmitting" @click="backToLogin">返回登录</button>
+    </div></div>
     <div v-if="loginOpen" class="privacy-bg" @click.self="loginOpen=false"><div class="c-login-card login-modal-card">
       <div class="st-kicker" style="color:#c98287">WELCOME TO SOMTOP</div><h1>登录 / 注册</h1><p>加入 SOMTOP 俱乐部，开启专属体验</p>
       <div class="c-field"><span>门店</span><select v-model.number="storeId"><option v-for="s in stores" :key="s.id" :value="s.id">{{ s.name }}</option></select></div>
@@ -630,7 +694,7 @@ onBeforeUnmount(() => {
     <template v-if="tab==='profile'">
       <div class="c-title">个人中心</div>
       <div class="store-line">📍 当前门店 <b>{{ currentStore.name || '当前门店' }}</b><button class="privacy-link" @click="storeModal=true">切换门店</button></div>
-      <div class="c-card profile-card"><div class="profile-top"><div class="avatar">{{ (me?.nickname || '顾').slice(0,1) }}</div><div><h3>{{ me?.nickname || '顾客' }}</h3><p class="muted">{{ me?.phone }} · SID {{ myAssets.sid || '—' }}</p></div><span class="tag gold">会员</span></div><div class="c-stats"><div><small>游戏卡</small><b>{{ myAssets.gameCardQty || 0 }} 张</b></div><div><small>酒卡</small><b>{{ cardUnits(myAssets.drinkCardUnits) }}</b></div><div><small>段位</small><b>{{ rankData.tier?.name || '未定级' }}</b></div></div></div>
+      <div class="c-card profile-card"><div class="profile-top"><div class="avatar"><img v-if="me?.avatarUrl" :src="me.avatarUrl" alt="头像" /><template v-else>{{ (me?.nickname || '顾').slice(0,1) }}</template></div><div><h3>{{ me?.nickname || '顾客' }}</h3><p class="muted">{{ me?.phone }} · SID {{ myAssets.sid || '—' }}</p></div><span class="tag gold">会员</span></div><div class="c-stats"><div><small>游戏卡</small><b>{{ myAssets.gameCardQty || 0 }} 张</b></div><div><small>酒卡</small><b>{{ cardUnits(myAssets.drinkCardUnits) }}</b></div><div><small>段位</small><b>{{ rankData.tier?.name || '未定级' }}</b></div></div></div>
       <div class="c-section"><h3>我的资产流水</h3><button class="privacy-link" @click="loadAssets().catch(fail)">刷新</button></div><div class="c-seg"><button :class="{on:assetPanel==='cards'}" @click="assetPanel='cards'">游戏卡 / 酒卡</button><button :class="{on:assetPanel==='wallet'}" @click="assetPanel='wallet'">历史钱包</button></div>
       <div v-if="assetPanel==='cards'" class="c-card"><h3>游戏卡流水</h3><div class="c-row" v-for="l in gameCardLogs" :key="l.id"><span>{{ l.itemName }}<small class="st-tiny">{{ l.bizType }} · {{ String(l.createdAt||'').slice(0,16) }}</small></span><b>{{ l.changeQty>0?'+':'' }}{{ l.changeQty }} 张</b></div><div v-if="!gameCardLogs.length" class="c-empty">本页暂无游戏卡流水</div><h3>酒卡流水</h3><div class="c-row" v-for="l in drinkCardLogs" :key="l.id"><span>{{ l.itemName }}<small class="st-tiny">{{ l.bizType }} · {{ String(l.createdAt||'').slice(0,16) }}</small></span><b>{{ l.changeQty>0?'+':'' }}{{ cardUnits(l.changeQty) }}</b></div><div v-if="!drinkCardLogs.length" class="c-empty">本页暂无酒卡流水</div><div class="c-row"><button v-if="itemPage>1" class="c-primary ghost" @click="itemPage--;loadItemLogs().catch(fail)">上一页</button><button v-if="itemLogs.length===20" class="c-primary ghost" @click="itemPage++;loadItemLogs().catch(fail)">下一页</button></div></div>
       <div v-else class="c-card"><p class="muted">历史钱包余额 {{ money(myAssets.principalCent) }}，赠金 {{ money(myAssets.bonusCent) }}；饮品由酒卡结算。</p><div class="c-row" v-for="l in walletLogs" :key="l.id"><span>{{ l.bizType }} · {{ String(l.createdAt||'').slice(0,16) }}</span><b>{{ l.direction===2?'-':'+' }}{{ money(l.amountCent) }}</b></div><div v-if="!walletLogs.length" class="c-empty">暂无钱包流水</div></div>
@@ -719,6 +783,6 @@ onBeforeUnmount(() => {
 @media(max-height:600px){.c-modal{max-height:calc(100dvh - 12px);border-radius:12px 12px 0 0}}
 </style>
 <style scoped>
-.c-login-card.login-modal-card{margin:0;max-width:430px;width:100%;max-height:90dvh;overflow:auto}
+.register-card{width:100%;max-width:390px;background:linear-gradient(160deg,#1c0d0f,#0b0b0b);border:1px solid #4a2024;border-radius:16px;padding:20px;max-height:90dvh;overflow:auto}.register-head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}.register-head h2{font-size:22px;margin:4px 0 0;color:#f4ede1}.register-close{width:36px;height:36px;border:1px solid #4a3a3a;background:transparent;color:#b8aaa0;border-radius:50%;font-size:20px}.register-desc{font-size:11px;color:#9a9288;line-height:1.7;margin:8px 0 14px}.register-avatar-row{display:flex;align-items:center;gap:14px;margin-bottom:16px}.register-avatar{width:72px;height:72px;border-radius:50%;border:1px solid #5a4a30;background:#171514;display:grid;place-items:center;color:#d5ad74;font-size:24px;overflow:hidden;flex:0 0 72px}.register-avatar img{width:100%;height:100%;object-fit:cover}.register-upload{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 14px;border:1px solid #5a4a30;border-radius:9px;color:#d5ad74;font-size:12px;cursor:pointer}.register-upload input{display:none}.register-avatar-row p{margin:6px 0 0;font-size:10px}.register-agree{display:flex;align-items:center;gap:8px;font-size:11px;color:#b8aaa0;margin:10px 0}.register-agree input{width:18px;height:18px;accent-color:#ce4048}.register-back{display:block;width:100%;border:0;background:transparent;color:#9a9288;font-size:11px;padding:12px 0 2px}.profile-card .avatar img{width:100%;height:100%;object-fit:cover;border-radius:50%}.c-login-card.login-modal-card{margin:0;max-width:430px;width:100%;max-height:90dvh;overflow:auto}
 @media(max-width:380px){.c-public{padding-left:12px;padding-right:12px}.c-public .c-hero{margin-left:-12px;margin-right:-12px}}
 </style>

@@ -86,6 +86,34 @@ public class PlayerService {
         return player;
     }
 
+    /** First-time customer registration: create a zero-asset player and bind it, or bind an existing unlinked player. */
+    @Transactional
+    public void ensureRegisteredPlayer(Long tenantId, Long storeId, Long customerId, String phone, String name, String avatarUrl) {
+        PlayerEntity existing = playerMapper.findByCustomer(tenantId, storeId, customerId);
+        if (existing != null) {
+            if (name != null && !name.isBlank()) existing.name = name;
+            if (avatarUrl != null && !avatarUrl.isBlank()) existing.avatarUrl = avatarUrl;
+            playerMapper.updateById(existing);
+            ensureCustomerStore(tenantId, storeId, customerId, existing.id, true);
+            return;
+        }
+        PlayerEntity unbound = playerMapper.findUnboundByPhone(tenantId, storeId, phone);
+        if (unbound != null) {
+            if (playerMapper.bindCustomer(tenantId, storeId, unbound.id, customerId) != 1)
+                throw new BusinessException(ErrorCode.BUSINESS_ERROR, "该玩家已被其他顾客绑定");
+            unbound.customerId = customerId;
+            if (name != null && !name.isBlank()) unbound.name = name;
+            if (avatarUrl != null && !avatarUrl.isBlank()) unbound.avatarUrl = avatarUrl;
+            playerMapper.updateById(unbound);
+            ensureWallet(tenantId, storeId, unbound.id);
+            ensureCustomerStore(tenantId, storeId, customerId, unbound.id, true);
+            auditService.record("PLAYER_REGISTER_BIND", "PLAYER", unbound.id, 1, Map.of("customerId", customerId));
+            return;
+        }
+        PlayerVO player = createInternal(tenantId, storeId, name, phone, avatarUrl, customerId);
+        ensureCustomerStore(tenantId, storeId, customerId, player.id(), true);
+    }
+
     /** Called after a verified customer login: only binds an existing unlinked player with the same phone. */
     @Transactional
     public void autoBindUnlinked(Long tenantId, Long storeId, CustomerEntity customer) {
@@ -146,6 +174,10 @@ public class PlayerService {
         }
         playerMapper.updateById(player);
         auditService.record("PLAYER_UPDATE", "PLAYER", player.id, 1, Map.of("sid", sid));
+    }
+
+    public boolean hasPlayerForCustomer(Long tenantId, Long storeId, Long customerId) {
+        return playerMapper.findByCustomer(tenantId, storeId, customerId) != null;
     }
 
     public PlayerEntity findEntity(String sid) {

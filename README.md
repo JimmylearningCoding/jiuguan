@@ -214,7 +214,7 @@ cd web/apps/admin && npx vite --host 0.0.0.0 --port 5273 --strictPort
 ## 六、H5 公开首页与默认演示
 
 - 顾客 H5 未登录可浏览门店首页、活动和比赛；`GET /api/v1/customer/public/home?storeId=11`。
-- V28 默认生成游戏卡、198 元体验套餐（5 张游戏卡 + 2 张酒卡）和 `H5 体验赛` SNG 模板。
+- V28 默认生成游戏卡、198 元体验套餐（5 张游戏卡 + 2 张酒卡）和 `H5 体验赛` SNG 模板；V29 增加顾客注册完成状态，首次登录必须完成昵称/头像注册。
 - 已有游戏卡允许直接报名，不强制重复购买套餐。
 - POS 退款/补单、饮品取消返卡继续安全拒绝，由店长人工处理。
 
@@ -241,9 +241,10 @@ BASE_URL=http://127.0.0.1:8080 python3 scripts/report_smoke.py
 BASE_URL=http://127.0.0.1:8080 python3 scripts/worklog_smoke.py
 BASE_URL=http://127.0.0.1:8080 python3 scripts/user_role_smoke.py
 BASE_URL=http://127.0.0.1:8080 python3 scripts/player_binding_smoke.py
+BASE_URL=http://127.0.0.1:8080 python3 scripts/customer_registration_smoke.py
 ```
 
-H5 合并后 smoke 契约已按新规则改造（工时套件无可编辑比赛时做只读回退）；测试服务使用：
+H5 合并后 smoke 契约已按新规则改造（含顾客注册/开卡；工时套件无可编辑比赛时做只读回退）；测试服务使用：
 
 ```bash
 SOMTOP_SMS_COOLDOWN_SECONDS=0
@@ -259,8 +260,8 @@ UI 重构 16 / 超级管理员 10 / 商品配置 12
 比赛记录/座位管理 10 / 礼包/段位 14
 酒卡与酒水套餐 11 / 经营数据汇总 9
 报表导出 11 / 工时明细 6+ / 用户/角色 20
-顾客开卡绑定 10
-合计 402 PASS
+顾客开卡绑定 11 / 顾客注册 10
+合计 413 PASS
 ```
 
 H5 分支后端单元测试另有：
@@ -269,7 +270,7 @@ H5 分支后端单元测试另有：
 49 PASS
 ```
 
-V28 默认 H5 数据、公开顾客首页、扫码隐私和 H5 自动续期已验证构建。
+V29 注册/开卡流程、公开顾客首页、扫码隐私和 H5 自动续期已验证构建。
 
 > smoke 会写入演示数据；不要拿它跑生产库。
 
@@ -368,7 +369,7 @@ docker compose --env-file .env logs -f app
 jiuguan/
 ├── server/                 # Spring Boot 后端
 │   ├── src/main/java/com/somtop/
-│   ├── src/main/resources/db/migration/  # Flyway V1–V28
+│   ├── src/main/resources/db/migration/  # Flyway V1–V29
 │   ├── scripts/            # smoke 脚本
 │   └── Dockerfile
 ├── web/                    # npm workspaces

@@ -26,6 +26,8 @@ import java.util.Set;
 @Service
 public class CustomerAuthService {
     public record SessionResult(String accessToken, long expiresIn, String refreshToken, CustomerVO customer) {}
+    public record LoginResult(SessionResult session, String registrationToken, CustomerVO customer) {}
+    public record RegistrationIdentity(Long tenantId, Long storeId, Long customerId, CustomerEntity customer) {}
 
     private final StoreMapper storeMapper;
     private final TenantMapper tenantMapper;
@@ -52,7 +54,7 @@ public class CustomerAuthService {
         return smsCodeService.send(store.tenantId, phone);
     }
 
-    public SessionResult login(Long storeId, String phone, String code) {
+    public LoginResult login(Long storeId, String phone, String code) {
         StoreEntity store = requireStore(storeId);
         if (!smsCodeService.verify(store.tenantId, phone, code)) {
             throw new BusinessException(ErrorCode.UNAUTHORIZED, "验证码错误或已过期");
@@ -64,16 +66,72 @@ public class CustomerAuthService {
             customer.phone = phone;
             customer.nickname = "顾客" + phone.substring(Math.max(0, phone.length() - 4));
             customer.status = 1;
+            customer.registrationCompleted = 0;
             customerMapper.insertCustomer(customer);
+            return registrationRequired(store, customer);
         }
         if (customer.status == null || customer.status != 1) {
             throw new BusinessException(ErrorCode.FORBIDDEN, "账号已停用");
         }
         customerMapper.touchLogin(customer.id);
         bindPlayerWithContext(store, customer);
+        if ((customer.registrationCompleted != null && customer.registrationCompleted == 0)
+                || !playerService.hasPlayerForCustomer(store.tenantId, store.id, customer.id)) {
+            return registrationRequired(store, customer);
+        }
+        return new LoginResult(issueSession(store, customer), null,
+                new CustomerVO(customer.id, customer.phone, customer.nickname, customer.avatarUrl));
+    }
+
+    private LoginResult registrationRequired(StoreEntity store, CustomerEntity customer) {
+        String registrationToken = jwtService.issue(customer.id.toString(), store.tenantId, store.id,
+                "customer_register", Set.of("customer:register"), null, 900);
+        return new LoginResult(null, registrationToken,
+                new CustomerVO(customer.id, customer.phone, customer.nickname, customer.avatarUrl));
+    }
+
+    public RegistrationIdentity registrationIdentity(String token) {
+        TenantInfo previous = null;
+        try {
+            JwtUser user = jwtService.parse(token);
+            if (!"customer_register".equals(user.audience())) throw new BusinessException(ErrorCode.UNAUTHORIZED, "注册凭证无效");
+            previous = TenantContext.get();
+            TenantContext.set(new TenantInfo(user.tenantId(), user.storeId(), Long.parseLong(user.userId()), "customer", null));
+            CustomerEntity customer = customerMapper.selectById(Long.parseLong(user.userId()));
+            if (customer == null || customer.status == null || customer.status != 1 || !customer.tenantId.equals(user.tenantId()))
+                throw new BusinessException(ErrorCode.UNAUTHORIZED, "注册凭证已过期，请重新登录");
+            requireStore(user.storeId());
+            return new RegistrationIdentity(user.tenantId(), user.storeId(), customer.id, customer);
+        } catch (BusinessException e) { throw e; }
+        catch (Exception e) { throw new BusinessException(ErrorCode.UNAUTHORIZED, "注册凭证已过期，请重新登录"); }
+        finally { if (previous == null) TenantContext.clear(); else TenantContext.set(previous); }
+    }
+
+    public SessionResult register(String token, String nickname, String avatarUrl, boolean agreedToTerms) {
+        if (!agreedToTerms) throw new BusinessException(ErrorCode.BAD_REQUEST, "请先阅读并同意用户协议");
+        if (nickname == null || nickname.isBlank()) throw new BusinessException(ErrorCode.BAD_REQUEST, "请设置昵称");
+        if (avatarUrl == null || avatarUrl.isBlank()) throw new BusinessException(ErrorCode.BAD_REQUEST, "请选择头像");
+        RegistrationIdentity identity = registrationIdentity(token);
+        CustomerEntity customer = identity.customer();
+        String nick = nickname.trim();
+        StoreEntity store = requireStore(identity.storeId());
+        TenantInfo previous = TenantContext.get();
+        TenantContext.set(new TenantInfo(identity.tenantId(), identity.storeId(), customer.id, "customer", null));
+        try {
+            customerMapper.updateProfile(customer.id, nick, avatarUrl.trim());
+            customer.registrationCompleted = 1;
+            playerService.ensureRegisteredPlayer(identity.tenantId(), identity.storeId(), customer.id, customer.phone, nick, avatarUrl.trim());
+            customer.nickname = nick; customer.avatarUrl = avatarUrl.trim();
+            return issueSession(store, customer);
+        } finally {
+            if (previous == null) TenantContext.clear(); else TenantContext.set(previous);
+        }
+    }
+
+    private SessionResult issueSession(StoreEntity store, CustomerEntity customer) {
         String access = jwtService.issue(customer.id.toString(), store.tenantId, store.id, "customer", Set.of("customer:self"), null, 1800);
         String refresh = refreshTokenService.issue(customer.id.toString(), store.tenantId, store.id, "customer", Duration.ofDays(30));
-        return new SessionResult(access, 1800, refresh, new CustomerVO(customer.id, customer.phone, customer.nickname));
+        return new SessionResult(access, 1800, refresh, new CustomerVO(customer.id, customer.phone, customer.nickname, customer.avatarUrl));
     }
 
     private void bindPlayerWithContext(StoreEntity store, CustomerEntity customer) {
@@ -118,7 +176,7 @@ public class CustomerAuthService {
                 "customer", Set.of("customer:self"), null, 1800);
         String refresh = refreshTokenService.issue(customer.id.toString(), store.tenantId, store.id,
                 "customer", Duration.ofDays(30));
-        return new SessionResult(access, 1800, refresh, new CustomerVO(customer.id, customer.phone, customer.nickname));
+        return new SessionResult(access, 1800, refresh, new CustomerVO(customer.id, customer.phone, customer.nickname, customer.avatarUrl));
     }
 
     public SessionResult refresh(String token) {
@@ -141,7 +199,7 @@ public class CustomerAuthService {
         String nextRefresh = refreshTokenService.issue(customer.id.toString(), store.tenantId, store.id,
                 "customer", Duration.ofDays(30));
         return new SessionResult(access, 1800, nextRefresh,
-                new CustomerVO(customer.id, customer.phone, customer.nickname));
+                new CustomerVO(customer.id, customer.phone, customer.nickname, customer.avatarUrl));
     }
 
     public Map<String, Object> me(JwtUser principal) {

@@ -122,10 +122,26 @@ export async function customerSms(storeId: number, phone: string) {
 }
 
 export async function customerLogin(storeId: number, phone: string, code: string) {
-  const res = await http.post<ApiResult<{ accessToken: string; expiresIn: number; customer: unknown }>>('/v1/customer/auth/login', { storeId, phone, code })
+  const res = await http.post<ApiResult<{ accessToken?: string; expiresIn?: number; customer?: unknown; registrationRequired?: boolean; registrationToken?: string }>>('/v1/customer/auth/login', { storeId, phone, code })
+  if (res.code !== 0) throw new Error(res.message)
+  if (res.data.accessToken) {
+    sessionStorage.setItem('somtop.accessToken', res.data.accessToken)
+    sessionStorage.setItem('somtop.storeId', String(storeId))
+  }
+  return res.data
+}
+
+export async function customerRegister(registrationToken: string, nickname: string, avatarUrl: string, agreedToTerms: boolean) {
+  const res = await http.post<ApiResult<{ accessToken: string; expiresIn: number; customer: unknown }>>('/v1/customer/auth/register', { registrationToken, nickname, avatarUrl, agreedToTerms })
   if (res.code !== 0) throw new Error(res.message)
   sessionStorage.setItem('somtop.accessToken', res.data.accessToken)
-  sessionStorage.setItem('somtop.storeId', String(storeId))
+  return res.data
+}
+
+export async function customerAvatarUpload(file: File, registrationToken: string) {
+  const form = new FormData(); form.append('file', file)
+  const res = await http.post<ApiResult<{ url: string; filename: string }>>('/v1/customer/auth/avatar', form, { headers: { 'X-Registration-Token': registrationToken } })
+  if (res.code !== 0) throw new Error(res.message)
   return res.data
 }
 

@@ -12,9 +12,12 @@ public interface CustomerMapper extends BaseMapper<CustomerEntity> {
     CustomerEntity findByPhone(@Param("tenantId") Long tenantId, @Param("phone") String phone);
 
     @InterceptorIgnore(tenantLine = "true")
-    @Insert("INSERT INTO id_customer(tenant_id,phone,nickname,status) VALUES(#{tenantId},#{phone},#{nickname},1)")
+    @Insert("INSERT INTO id_customer(tenant_id,phone,nickname,status,registration_completed) VALUES(#{tenantId},#{phone},#{nickname},1,0)")
     @Options(useGeneratedKeys = true, keyProperty = "id")
     int insertCustomer(CustomerEntity customer);
+
+    @Update("UPDATE id_customer SET nickname=#{nickname},avatar_url=#{avatarUrl},registration_completed=1,updated_at=NOW(3) WHERE id=#{id} AND deleted_at IS NULL")
+    int updateProfile(@Param("id") Long id, @Param("nickname") String nickname, @Param("avatarUrl") String avatarUrl);
 
     @InterceptorIgnore(tenantLine = "true")
     @Update("UPDATE id_customer SET last_login_at=NOW(3) WHERE id=#{id}")

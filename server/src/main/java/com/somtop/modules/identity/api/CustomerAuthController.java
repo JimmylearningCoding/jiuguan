@@ -7,11 +7,13 @@ import com.somtop.common.security.TokenBlacklistService;
 import com.somtop.common.web.AuthCookies;
 import com.somtop.modules.identity.api.dto.AuthDtos.*;
 import com.somtop.modules.identity.application.CustomerAuthService;
+import com.somtop.modules.file.application.FileStorageService;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpHeaders;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.time.Duration;
 import java.util.List;
@@ -24,13 +26,16 @@ public class CustomerAuthController {
     private final AuthCookies cookies;
     private final RefreshTokenService refreshTokenService;
     private final TokenBlacklistService blacklist;
+    private final FileStorageService files;
 
     public CustomerAuthController(CustomerAuthService customerAuthService, AuthCookies cookies,
-                                  RefreshTokenService refreshTokenService, TokenBlacklistService blacklist) {
+                                  RefreshTokenService refreshTokenService, TokenBlacklistService blacklist,
+                                  FileStorageService files) {
         this.customerAuthService = customerAuthService;
         this.cookies = cookies;
         this.refreshTokenService = refreshTokenService;
         this.blacklist = blacklist;
+        this.files = files;
     }
 
     @PostMapping("/auth/sms")
@@ -42,10 +47,32 @@ public class CustomerAuthController {
     @PostMapping("/auth/login")
     public ApiResult<Map<String, Object>> login(@Valid @RequestBody CustomerLoginRequest request,
                                                 HttpServletResponse response) {
-        CustomerAuthService.SessionResult result = customerAuthService.login(request.storeId(), request.phone(), request.code());
+        CustomerAuthService.LoginResult result = customerAuthService.login(request.storeId(), request.phone(), request.code());
+        if (result.registrationToken() != null) {
+            return ApiResult.ok(Map.of("registrationRequired", true,
+                    "registrationToken", result.registrationToken(), "customer", result.customer()));
+        }
+        CustomerAuthService.SessionResult session = result.session();
+        response.addHeader(HttpHeaders.SET_COOKIE, cookies.customerRefresh(session.refreshToken(), Duration.ofDays(30)).toString());
+        return ApiResult.ok(Map.of("accessToken", session.accessToken(), "expiresIn", session.expiresIn(),
+                "customer", session.customer()));
+    }
+
+    @PostMapping("/auth/register")
+    public ApiResult<Map<String, Object>> register(@Valid @RequestBody CustomerRegisterRequest request,
+                                                   HttpServletResponse response) {
+        CustomerAuthService.SessionResult result = customerAuthService.register(request.registrationToken(),
+                request.nickname(), request.avatarUrl(), Boolean.TRUE.equals(request.agreedToTerms()));
         response.addHeader(HttpHeaders.SET_COOKIE, cookies.customerRefresh(result.refreshToken(), Duration.ofDays(30)).toString());
         return ApiResult.ok(Map.of("accessToken", result.accessToken(), "expiresIn", result.expiresIn(),
                 "customer", result.customer()));
+    }
+
+    @PostMapping("/auth/avatar")
+    public ApiResult<Map<String, Object>> avatar(@RequestPart("file") MultipartFile file,
+                                                 @RequestHeader("X-Registration-Token") String token) {
+        customerAuthService.registrationIdentity(token);
+        return ApiResult.ok(files.store(file));
     }
 
     @GetMapping("/stores")
