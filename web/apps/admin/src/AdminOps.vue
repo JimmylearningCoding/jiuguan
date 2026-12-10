@@ -57,6 +57,7 @@ async function createNotice(){ try { const r=await http.post<ApiResult<any>>('/v
 async function deleteNotice(id:number){ if(!window.confirm('确认删除该公告？')) return; try { const r=await http.delete<ApiResult<any>>('/v1/notices/'+id); if(r.code!==0) throw new Error(r.message); msg.value='公告已删除'; await load() } catch(e){ err.value=e instanceof Error?e.message:'删除失败' } }
 function money(c:number|undefined){return '¥'+((c||0)/100).toFixed(2)}
 function bstatus(s:number){return ({0:'未开始',1:'开放落座',2:'进行中',3:'已结算',4:'已作废'} as any)[s]||'—'}
+function pstatus(s:number){return ({0:'待确认',1:'已确认',2:'已作废',3:'已退款'} as any)[s]||'—'}
 watch(()=>props.mode, load); onMounted(load)
 </script>
 
@@ -71,7 +72,7 @@ watch(()=>props.mode, load); onMounted(load)
 
     <template v-if="mode==='battle-settings'"><div class="st-panel"><div class="st-panel-head"><h2>比赛配置模板</h2></div><table class="st-table"><thead><tr><th>ID</th><th>模板</th><th>类型</th><th>状态</th></tr></thead><tbody><tr v-for="t in templates" :key="t.id"><td>{{ t.id }}</td><td>{{ t.name }}</td><td>{{ t.battleType || t.type || '—' }}</td><td><span class="st-tag green">启用</span></td></tr></tbody></table></div></template>
 
-    <template v-if="mode==='payment-ledger'"><div class="st-panel"><div class="st-panel-head"><h2>收款记录</h2></div><table class="st-table"><thead><tr><th>ID</th><th>方式</th><th>金额</th><th>状态</th><th>时间</th></tr></thead><tbody><tr v-for="l in ledger" :key="l.id"><td>{{ l.id }}</td><td>{{ l.method }}</td><td>{{ money(l.amountCent) }}</td><td>{{ l.status }}</td><td>{{ l.paidAt || l.createdAt }}</td></tr></tbody></table></div></template>
+    <template v-if="mode==='payment-ledger'"><div class="st-panel"><div class="st-panel-head"><h2>收款记录</h2></div><table class="st-table"><thead><tr><th>ID</th><th>方式</th><th>金额</th><th>状态</th><th>时间</th></tr></thead><tbody><tr v-for="l in ledger" :key="l.id"><td>{{ l.id }}</td><td>{{ l.method }}</td><td>{{ money(l.amountCent) }}</td><td><span class="st-tag" :class="Number(l.status)===1?'green':Number(l.status)===3?'gray':'gold'">{{ pstatus(l.status) }}</span></td><td>{{ l.paidAt || l.createdAt }}</td></tr></tbody></table></div></template>
 
     <template v-if="mode==='payment-settings'"><div class="st-grid-3"><div class="st-panel"><h3>线下收款</h3><p class="st-tiny">CASH / POS_CARD / POS_QR / TRANSFER / BALANCE / TICKET / DEBT / COMP</p><span class="st-tag green">已启用</span></div><div class="st-panel"><h3>在线支付</h3><p class="st-tiny">本期不接支付网关，不保留回调/原路退。</p><span class="st-tag gray">未上线</span></div><div class="st-panel"><h3>充值档位</h3><p class="st-tiny">门店可配置充值本金/赠金/有效期。</p><button class="st-btn ghost sm">配置</button></div></div></template>
 

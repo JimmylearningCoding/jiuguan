@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { http, type ApiResult } from '@somtop/api-client'
+const props = defineProps<{permissions?: string[]}>()
 const roles = ref<any[]>([]); const permissions = ref<any[]>([])
+const canUpdate=computed(()=>(props.permissions||[]).includes('*:*:*')||(props.permissions||[]).includes('role:update'))
 const tab = ref<'ADMIN'|'DEALER'>('ADMIN')
 const msg = ref(''); const err = ref('')
 const modal = ref(false); const editing = ref<any>(null); const saving = ref(false)
@@ -34,10 +36,10 @@ onMounted(load)
 <template>
   <div class="system-page">
     <p v-if="msg" class="st-notice green" style="margin-bottom:10px">{{ msg }}</p><p v-if="err" class="st-notice red" style="margin-bottom:10px">{{ err }}</p>
-    <div class="system-head"><div><h1>角色列表</h1><p>当前门店独立角色；同一角色分别配置管理后台和荷官端权限</p></div><button class="st-btn primary" @click="openNew">+ 新增角色</button></div>
+    <div class="system-head"><div><h1>角色列表</h1><p>当前门店独立角色；同一角色分别配置管理后台和荷官端权限</p></div><button v-if="canUpdate" class="st-btn primary" @click="openNew">+ 新增角色</button></div>
     <div class="role-tabs"><button :class="{on:tab==='ADMIN'}" @click="tab='ADMIN'">管理后台</button><button :class="{on:tab==='DEALER'}" @click="tab='DEALER'">荷官端</button></div>
     <div class="system-card"><div class="table-scroll"><table class="sys-table role-table"><thead><tr><th>角色名称</th><th>终端</th><th>权限数量</th><th>状态</th><th style="width:210px">操作</th></tr></thead><tbody>
-      <tr v-for="r in visibleRoles" :key="r.id"><td><b class="role-name">{{ r.roleName }}</b></td><td>{{ tab==='ADMIN'?'管理后台':'荷官端' }}</td><td class="count">{{ permCount(r) }}</td><td><span class="status-pill" :class="{off:Number(r.status)!==1}">{{ Number(r.status)===1?'启用':'停用' }}</span></td><td><div class="row-actions"><button class="row-action" @click="openEdit(r)"><span class="aicon">✎</span>编辑</button><button v-if="Number(r.isBuiltin)!==1" class="row-action" @click="remove(r)"><span class="aicon">⌫</span>删除</button></div></td></tr>
+      <tr v-for="r in visibleRoles" :key="r.id"><td><b class="role-name">{{ r.roleName }}</b></td><td>{{ tab==='ADMIN'?'管理后台':'荷官端' }}</td><td class="count">{{ permCount(r) }}</td><td><span class="status-pill" :class="{off:Number(r.status)!==1}">{{ Number(r.status)===1?'启用':'停用' }}</span></td><td><div class="row-actions"><button v-if="canUpdate" class="row-action" @click="openEdit(r)"><span class="aicon">✎</span>编辑</button><button v-if="canUpdate && Number(r.isBuiltin)!==1" class="row-action" @click="remove(r)"><span class="aicon">⌫</span>删除</button></div></td></tr>
     </tbody></table><div v-if="!visibleRoles.length" class="empty-state">暂无角色</div></div></div>
 
     <div v-if="modal" class="st-modal-bg" @click.self="modal=false"><div class="sys-modal"><div class="modal-head"><div><h2>{{ editing?'编辑角色':'新增角色' }}</h2><p>{{ form.terminal==='ADMIN'?'管理后台权限':'荷官端权限' }}</p></div><button class="modal-close" @click="modal=false">×</button></div><div class="form-row"><label>角色名称</label><input v-model="form.roleName" class="sys-input" :disabled="isOwner" placeholder="请输入角色名称"/></div><div class="form-row"><label>状态</label><div class="status-options"><label><input v-model.number="form.status" type="radio" :value="1" :disabled="isOwner"/> 启用</label><label><input v-model.number="form.status" type="radio" :value="0" :disabled="isOwner"/> 停用</label></div></div><div class="perm-title">权限配置 <span>已选 {{ form.permissions.length }} 项</span></div><div class="perm-groups"><div v-for="(items,label) in groups" :key="label" class="perm-group"><div class="group-head"><b>{{ label }}</b><label class="group-all"><input type="checkbox" :checked="groupAll(items)" :disabled="isOwner" @change="toggleGroup(items)"/>全选</label></div><label v-for="p in items" :key="p.permissionKey" class="perm"><input type="checkbox" :checked="has(p.permissionKey)" :disabled="isOwner" @change="togglePerm(p.permissionKey)"/><span>{{ p.permissionName }}</span></label></div></div><div class="modal-foot"><button class="st-btn ghost" @click="modal=false">取消</button><button class="st-btn primary" :disabled="isOwner||saving" @click="save">{{ saving?'保存中…':'保存' }}</button></div></div></div>

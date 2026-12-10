@@ -72,6 +72,7 @@ async function doLogin() {
 }
 async function doLogout() { await customerLogout(); token.value = ''; me.value = null; battleDetail.value = null }
 
+function unauthorized(e: unknown) { const anyE:any=e; return anyE?.response?.status===401 || String(anyE?.message||'').includes('401') }
 async function boot() {
   loading.value = true; error.value = ''
   try {
@@ -80,7 +81,10 @@ async function boot() {
     const roomId = Number(initialParams.get('roomId') || 0)
     const seatNo = Number(initialParams.get('seatNo') || 0)
     if (roomId && seatNo) await querySeat(roomId, seatNo)
-  } catch (e) { fail(e) } finally { loading.value = false }
+  } catch (e) {
+    if (unauthorized(e)) { token.value=''; sessionStorage.removeItem('somtop.accessToken'); me.value=null; return }
+    fail(e)
+  } finally { loading.value = false }
 }
 async function loadHome() { home.value = await get<any>('/v1/customer/home') }
 async function loadRankings() { rankings.value = await get<any[]>(`/v1/customer/rankings?type=${rankingType.value}&period=${rankingPeriod.value}`) }

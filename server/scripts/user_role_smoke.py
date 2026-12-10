@@ -28,6 +28,9 @@ def main():
  owner=next((r for r in x['data'] if r.get('roleKey')=='OWNER'),{})
  check('owner has both terminals',any(k.startswith('dealer:') for k in owner.get('permissions',[])) and any(not k.startswith('dealer:') for k in owner.get('permissions',[])),str(owner.get('permissions'))[:300])
  check('dealer terminal perms',any(k=='dealer:worklog' for r in x['data'] for k in r.get('permissions',[])),'')
+ s,px=call(a,'PATCH','/api/v1/roles/105',{'roleName':'篡改平台角色','terminal':'ADMIN','status':0,'permissions':[]},t); check('protected super role',s!=200,str(px)[:200])
+ s,px=call(a,'PATCH','/api/v1/users/4/status',{'status':0},t); check('protected platform user',s!=200,str(px)[:200])
+ s,px=call(a,'DELETE','/api/v1/users/4/membership',t=t); check('protected platform membership',s!=200,str(px)[:200])
  manager=next((r for r in x['data'] if r['terminal']=='ADMIN' and r['roleKey'] not in ('OWNER','SUPER_ADMIN')),x['data'][0])
  s,x=call(a,'POST','/api/v1/users',{'username':'smoke_'+str(suffix),'password':'Test1234!','nickname':'用户冒烟','phone':'13900000001','roleId':manager['id']},t); check('create user',s==200,str(x)[:300]); uid=x['data']['id']
  s,x=call(a,'GET','/api/v1/users',t=t); row=next((r for r in x['data'] if r['id']==uid),None); check('new user visible',row is not None and row.get('roleId')==manager['id'],str(row)[:300])

@@ -68,6 +68,7 @@ async function doLogin() {
 }
 async function doLogout() { await logout(); token.value = ''; profile.value = null; selected.value = null; assets.value = null }
 
+function unauthorized(e: unknown) { const anyE:any=e; return anyE?.response?.status===401 || String(anyE?.message||'').includes('401') }
 async function boot() {
   loading.value = true; error.value = ''
   try {
@@ -77,7 +78,10 @@ async function boot() {
     if (!form.value.templateId && t[0]) form.value.templateId = t[0].id
     if (!form.value.roomId && r[0]) form.value.roomId = r[0].id
     await Promise.all([loadMatches(), loadOrders(), loadPlayers(), loadOverview()])
-  } catch (e) { fail(e) } finally { loading.value = false }
+  } catch (e) {
+    if (unauthorized(e)) { token.value=''; sessionStorage.removeItem('somtop.accessToken'); profile.value=null; return }
+    fail(e)
+  } finally { loading.value = false }
 }
 
 async function loadMatches() {

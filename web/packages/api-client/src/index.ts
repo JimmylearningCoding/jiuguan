@@ -32,7 +32,15 @@ http.interceptors.request.use((config) => {
 
 http.interceptors.response.use(
   (response) => response.data,
-  (error) => Promise.reject(error)
+  (error) => {
+    const data = error?.response?.data
+    const message = data?.message || (error?.response?.status === 401 ? '登录已失效，请重新登录' : error?.message) || '请求失败'
+    const normalized: any = new Error(message)
+    normalized.response = error?.response
+    normalized.status = error?.response?.status
+    normalized.code = data?.code
+    return Promise.reject(normalized)
+  }
 )
 
 export async function login(username: string, password: string, platform = false, tenantCode = 'somtop', terminal = 'admin') {

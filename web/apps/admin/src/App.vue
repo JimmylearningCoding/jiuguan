@@ -103,8 +103,8 @@ onUnmounted(()=>{ window.removeEventListener('somtop:open-battle-template', open
         <AdminBusinessData v-else-if="view==='business-data'" />
         <AdminReportExports v-else-if="view==='exports'" />
         <AdminWorklogs v-else-if="view==='worklogs'" />
-        <AdminUsers v-else-if="view==='users'" />
-        <AdminRoles v-else-if="view==='roles'" />
+        <AdminUsers v-else-if="view==='users'" :permissions="user?.permissions || []" />
+        <AdminRoles v-else-if="view==='roles'" :permissions="user?.permissions || []" />
         <div v-else-if="view==='groupbuy-settings' || view==='groupbuy-ledger'" class="st-panel" style="text-align:center;padding:70px 20px"><div class="st-kicker">GROUP BUY</div><h2>功能未上线</h2><p class="st-muted">本期不接美团/抖音，不建核销台账，不做退款。</p><span class="st-tag gray">PLACEHOLDER</span></div>
       </div>
     </main>

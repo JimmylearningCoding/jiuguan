@@ -62,7 +62,7 @@ public class RoleService {
     @Transactional
     public void update(Long roleId, String roleName, Integer status, List<String> permissionKeys) {
         RoleEntity role = requireRole(roleId);
-        if ("OWNER".equals(role.roleKey)) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "OWNER 角色不可修改");
+        if ("OWNER".equals(role.roleKey) || "SUPER_ADMIN".equals(role.roleKey)) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "受保护角色不可修改");
         if (roleName != null && !roleName.isBlank()) { role.roleName = roleName.trim(); roleMapper.updateById(role); }
         if (status != null) roleMapper.updateStatus(roleId, role.tenantId, role.storeId, status == 0 ? 0 : 1);
         if (permissionKeys != null) replacePermissions(roleId, permissionKeys);
@@ -72,7 +72,7 @@ public class RoleService {
     @Transactional
     public void updateStatus(Long roleId, Integer status) {
         RoleEntity role = requireRole(roleId);
-        if ("OWNER".equals(role.roleKey)) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "OWNER 角色不可停用");
+        if ("OWNER".equals(role.roleKey) || "SUPER_ADMIN".equals(role.roleKey)) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "受保护角色不可停用");
         roleMapper.updateStatus(roleId, role.tenantId, role.storeId, status == null || status == 0 ? 0 : 1);
         auditService.record("ROLE_STATUS", "ROLE", roleId, 2, Map.of("status", status == null ? 0 : status));
     }
@@ -81,7 +81,7 @@ public class RoleService {
     public void delete(Long roleId) {
         RoleEntity role = requireRole(roleId);
         if (role.isBuiltin != null && role.isBuiltin == 1) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "内置角色不可删除");
-        if ("OWNER".equals(role.roleKey)) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "OWNER 角色不可删除");
+        if ("OWNER".equals(role.roleKey) || "SUPER_ADMIN".equals(role.roleKey)) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "受保护角色不可删除");
         if (membershipMapper.countByRole(TenantContext.tenantId(), TenantContext.storeId(), roleId) > 0) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "该角色下还有用户，不能删除");
         roleMapper.clearPermissions(roleId);
         roleMapper.softDelete(roleId, role.tenantId, role.storeId);
@@ -104,8 +104,8 @@ public class RoleService {
                 || !role.storeId.equals(TenantContext.storeId())) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "角色不存在");
         }
-        if ("OWNER".equals(role.roleKey)) {
-            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "OWNER 角色权限不可修改");
+        if ("OWNER".equals(role.roleKey) || "SUPER_ADMIN".equals(role.roleKey)) {
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "受保护角色的权限不可修改");
         }
         Set<String> valid = permissionMapper.listAll().stream().map(p -> p.permissionKey).collect(Collectors.toSet());
         for (String key : permissionKeys) {

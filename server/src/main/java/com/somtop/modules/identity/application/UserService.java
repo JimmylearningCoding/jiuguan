@@ -76,6 +76,7 @@ public class UserService {
     @Transactional
     public void update(Long userId, String nickname, String phone, Long roleId) {
         UserEntity user = requireUser(userId);
+        if (isPlatformSuper(userId)) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "平台超级管理员不能由门店修改");
         if (nickname != null) user.nickname = nickname;
         if (phone != null) user.phone = phone;
         userMapper.updateById(user);
@@ -88,6 +89,7 @@ public class UserService {
 
     public void updateStatus(Long userId, int status) {
         if (status != 0 && status != 1) throw new BusinessException(ErrorCode.BAD_REQUEST, "非法状态");
+        if (isPlatformSuper(userId)) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "平台超级管理员不能由门店停用");
         UserEntity user = requireUser(userId);
         user.status = status;
         userMapper.updateById(user);
@@ -112,6 +114,10 @@ public class UserService {
         return user;
     }
 
+    private boolean isPlatformSuper(Long userId) {
+        return membershipMapper.listByUser(TenantContext.tenantId(), userId).stream().anyMatch(m -> "SUPER_ADMIN".equals(m.roleKey));
+    }
+
     private RoleEntity requireRole(Long tenantId, Long storeId, Long roleId) {
         RoleEntity role = roleMapper.findByIdIgnoreTenant(roleId);
         if (role == null || !role.tenantId.equals(tenantId) || !role.storeId.equals(storeId) || role.status != 1) {
@@ -129,6 +135,7 @@ public class UserService {
     @Transactional
     public void removeFromStore(Long userId) {
         if (TenantContext.userId().equals(userId)) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "不能移出当前登录账号");
+        if (isPlatformSuper(userId)) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "平台超级管理员不能移出门店");
         UserEntity user = requireUser(userId);
         int n = membershipMapper.removeMembership(TenantContext.tenantId(), TenantContext.storeId(), userId);
         if (n == 0) throw new BusinessException(ErrorCode.NOT_FOUND, "员工不在当前门店");
