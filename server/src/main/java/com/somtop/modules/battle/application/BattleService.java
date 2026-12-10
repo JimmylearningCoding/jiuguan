@@ -96,7 +96,7 @@ public class BattleService {
         JsonNode config = snapshot.path("config");
         List<BattlePlayerView> playerRows = playerMapper.listByBattle(TenantContext.tenantId(), TenantContext.storeId(), id);
         Map<Long, Long> balances = gameCardBalances(playerRows, config.path("gameCard").path("itemId").asLong(0));
-        List<PlayerVO> players = playerRows.stream().map(p -> new PlayerVO(p.id, p.playerId, p.sid, p.name, p.phone,
+        List<PlayerVO> players = playerRows.stream().map(p -> new PlayerVO(p.id, p.playerId, p.sid, p.name, p.phone, p.avatarUrl,
                 p.tableId, p.seatNo, p.status, p.rebuyCount, p.rankNo, p.score, p.ticketStatus,
                 p.chips == null ? 0 : p.chips, p.addOnCount == null ? 0 : p.addOnCount,
                 balances.getOrDefault(p.playerId, 0L))).toList();

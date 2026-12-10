@@ -8,6 +8,7 @@ public class BattlePlayerView {
     public String sid;
     public String name;
     public String phone;
+    public String avatarUrl;
     public Long tableId;
     public Integer seatNo;
     public Integer status;

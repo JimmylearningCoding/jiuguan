@@ -286,6 +286,31 @@ function statusText(s: number) { return ({ 0: '未开始', 1: '开放落座', 2:
 function playerStatus(s: number) { return ({ 0: '已报名', 1: '已落座', 2: '已掉落', 3: '已退赛', 4: '已移除' } as any)[s] || '—' }
 function orderStatus(s: number) { return ({ 0: '待处理', 1: '配送中', 2: '已完成', 3: '已关闭', 4: '已退款' } as any)[s] || '—' }
 function seatOf(tableId: number, seat: number) { return (selected.value?.players || []).find((p: any) => p.tableId === tableId && p.seatNo === seat) }
+const dealerSeats9 = [
+  { left: '68%', top: '10%' }, { left: '86%', top: '32%' }, { left: '86%', top: '58%' },
+  { left: '72%', top: '84%' }, { left: '50%', top: '84%' }, { left: '28%', top: '84%' },
+  { left: '14%', top: '58%' }, { left: '14%', top: '32%' }, { left: '32%', top: '10%' }
+]
+const dealerSeats10 = [
+  { left: '68%', top: '10%' }, { left: '86%', top: '32%' }, { left: '86%', top: '58%' },
+  { left: '78%', top: '84%' }, { left: '60%', top: '84%' }, { left: '40%', top: '84%' },
+  { left: '22%', top: '84%' }, { left: '14%', top: '58%' }, { left: '14%', top: '32%' },
+  { left: '32%', top: '10%' }
+]
+const dealerSeats6 = [
+  { left: '68%', top: '12%' }, { left: '86%', top: '40%' }, { left: '68%', top: '80%' },
+  { left: '32%', top: '80%' }, { left: '14%', top: '40%' }, { left: '32%', top: '12%' }
+]
+function dealerSeatStyle(table: any, n: number) {
+  const count = Number(table?.seatCount) || 9
+  const list = count === 10 ? dealerSeats10 : count === 6 ? dealerSeats6 : dealerSeats9
+  return list[(n - 1) % list.length]
+}
+function dealerSeatClick(table: any, n: number) {
+  const p = seatOf(table.id, n)
+  if (p) openPlayerActions(p)
+  else chooseSeat(table, n)
+}
 
 function activeAssignment(tableId: number) {
   return (assignmentBoard.value.assignments || []).find((a: any) => a.tableId === tableId && a.active)
@@ -684,7 +709,21 @@ onBeforeUnmount(() => {
         </div>
         <div v-if="selected.battle.status===2" class="st-h5-card live-rules"><b>现场事件按本场快照执行</b><p class="muted">Rebuy：{{ liveRule('rebuy').qty }} 张游戏卡 / {{ liveRule('rebuy').chips }} 码 · 每人 {{ liveRule('rebuy').limit || '不限' }} 次 · {{ liveCutoffText('rebuy') }}</p><p class="muted">Add-on：{{ liveRule('addon').qty }} 张游戏卡 / {{ liveRule('addon').chips }} 码 · 每人 {{ liveRule('addon').limit || '不限' }} 次 · {{ liveCutoffText('addon') }}</p><p class="muted">筹码归零先询问；拒绝后才掉落。两类事件均不另收现金。</p></div>
         <h3 class="sub">桌位视图</h3>
-        <div class="tables"><div class="table-card" v-for="t in selected.tables" :key="t.id"><div class="table-title">{{ t.tableName }}</div><div class="table-oval"><button type="button" class="seat" v-for="n in t.seatCount" :key="n" :class="{busy: seatOf(t.id,n)}" :disabled="selected.battle.status!==1||!!seatOf(t.id,n)" @click="chooseSeat(t,n)"><small>{{ n }}</small><span>{{ seatOf(t.id,n)?.name || '空座' }}</span></button></div><div class="dealer-seat">裁判员位</div></div></div>
+        <div class="dealer-tables">
+          <div class="dealer-table-card" v-for="t in selected.tables" :key="t.id">
+            <div class="dealer-table-head"><b>{{ t.tableName }}</b><span>{{ t.seatCount }} 人桌</span></div>
+            <div class="dealer-table-stage" :class="{ten:Number(t.seatCount)===10,six:Number(t.seatCount)===6}">
+              <div class="dealer-oval"><span>ST</span></div>
+              <div class="dealer-pos">DEALER</div>
+              <button type="button" v-for="n in t.seatCount" :key="n" class="dealer-table-seat" :class="{busy:seatOf(t.id,n)}" :style="dealerSeatStyle(t,n)" :disabled="!seatOf(t.id,n) && selected.battle.status!==1" :title="seatOf(t.id,n) ? `${seatOf(t.id,n).name} · ${playerStatus(seatOf(t.id,n).status)}` : `${t.tableName} ${n}号座`" @click="dealerSeatClick(t,n)">
+                <span class="dealer-seat-no">{{ n }}</span>
+                <span class="dealer-seat-avatar"><img v-if="seatOf(t.id,n)?.avatarUrl" :src="seatOf(t.id,n).avatarUrl" alt="" /><span v-else>{{ seatOf(t.id,n) ? String(seatOf(t.id,n).name || '?').slice(0,1) : '○' }}</span></span>
+                <b>{{ seatOf(t.id,n)?.name || '空座' }}</b>
+                <small v-if="seatOf(t.id,n)">筹码 {{ seatOf(t.id,n).chips || 0 }}</small>
+              </button>
+            </div>
+          </div>
+        </div>
         <div v-if="selected.battle.status===1" class="st-h5-card"><p class="muted">点击空座可代落座；顾客也可扫描该座位码自行确认。开赛前请核对各桌人数。</p></div>
         <div class="st-h5-card"><div class="st-h5-row"><h3>玩家 {{ selected.players.length }}</h3><span class="muted">点击玩家办理现场动作</span></div><div class="player-row clickable" v-for="p in selected.players" :key="p.id" @click="openPlayerActions(p)"><div><b>{{ p.name }}</b><small>{{ p.sid }} · {{ p.tableId ? playerTableName(p)+' / '+p.seatNo+' 号座' : '未落座' }}</small><small>筹码 {{ p.chips || 0 }} · 游戏卡 {{ p.gameCardBalance ?? 0 }} 张 · Rebuy {{ p.rebuyCount || 0 }} · Add-on {{ p.addOnCount || 0 }}</small></div><span class="pill">{{ playerStatus(p.status) }}</span></div></div>
       </template>
@@ -815,6 +854,9 @@ h1{font-size:32px;margin:8px 0 4px}.login p{color:var(--st-muted);font-size:12px
 .offline-banner{margin:0 0 10px;padding:10px 12px;border:1px solid #8a6a2f;border-radius:8px;background:#2a241b;color:#e8d3ad;font-size:11px;line-height:1.6}
 .h5-btn,.h5-btn.sm,.event-btn{min-height:48px}.head-btn{min-width:48px}.head-btn,.back,.quick-actions button,.seg button,.search button,.search input,.modal .primary,.modal-actions button,.modal-head .ghost,.mini{min-height:48px}.seat{min-height:48px;font-size:9px}.seat small{font-size:8px}
 .bottom{padding-bottom:calc(13px + env(safe-area-inset-bottom,0px))}.bottom button{min-height:48px}.h5>.modal-bg{position:fixed}.modal{box-sizing:border-box;max-height:82dvh;padding-bottom:calc(16px + env(safe-area-inset-bottom,0px));scroll-padding-block:16px calc(96px + env(safe-area-inset-bottom,0px));overscroll-behavior:contain}.modal-actions{position:sticky;bottom:0;z-index:2;background:#141416;padding:12px 0 4px}.modal select,.modal input,.modal textarea{box-sizing:border-box;min-height:48px}.action-field{margin-bottom:8px}.action-field label{display:block;color:#9c9489;font-size:11px;margin-bottom:5px}.action-field textarea{height:76px;padding:10px;resize:vertical;background:#0b0b0c;border:1px solid #343438;color:#f4ede1;border-radius:6px;font-size:12px}.room-choice label{min-height:48px}
+
+/* dealer battle table view */
+.dealer-tables{display:grid;gap:12px}.dealer-table-card{background:#12100f;border:1px solid #3f2d25;border-radius:12px;padding:12px}.dealer-table-head{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #33251f;padding-bottom:8px;margin-bottom:8px}.dealer-table-head b{font-size:14px;color:#f1cf78}.dealer-table-head span{font-size:10px;color:#9d9184}.dealer-table-stage{position:relative;height:min(540px,142vw);min-height:480px;border-radius:16px;background:radial-gradient(ellipse at 50% 48%,#4b2020 0%,#241313 32%,#100909 64%,#070707 100%);border:1px solid #3b211c;box-shadow:inset 0 0 45px #000;overflow:hidden}.dealer-oval{position:absolute;left:50%;top:54%;width:66%;height:30%;transform:translate(-50%,-50%);border-radius:50%;background:radial-gradient(ellipse at center,#321414,#1b1111 55%,#0b0808);border:8px solid #8d5d37;box-shadow:0 0 0 4px #2c1712,0 0 0 9px #704a31,0 16px 34px #000,inset 0 0 30px #000;display:grid;place-items:center}.dealer-oval span{font-family:Georgia,serif;font-weight:900;font-size:58px;color:#b22a2c;text-shadow:0 0 18px #e03a3e88;transform:skewY(-4deg);letter-spacing:-6px;opacity:.9}.dealer-pos{position:absolute;left:50%;top:35%;transform:translate(-50%,-50%);border:1px solid #8f6a40;background:#0c0b0a;color:#e9c882;border-radius:6px;padding:8px 11px;font-size:9px;letter-spacing:1px;z-index:3;box-shadow:0 4px 16px #000}.dealer-table-seat{position:absolute;transform:translate(-50%,-50%);width:64px;min-height:80px;border:1px solid #4d3322;border-radius:9px;background:linear-gradient(180deg,#1b1411,#0b0908);color:#b9aa98;padding:7px 3px 5px;display:flex;flex-direction:column;align-items:center;gap:2px;z-index:2;box-shadow:0 4px 12px #0008}.dealer-table-seat.busy{border-color:#9d7442;background:linear-gradient(180deg,#2b1c13,#100c09);color:#f2d79f}.dealer-table-seat:disabled{opacity:.7}.dealer-seat-no{position:absolute;left:-4px;top:-3px;width:20px;height:20px;border-radius:50%;background:#d5ad74;color:#1b130b;font-size:10px;font-weight:800;display:grid;place-items:center;border:2px solid #0b0908}.dealer-seat-avatar{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;background:#2b2018;color:#d5ad74;overflow:hidden;font-size:12px;margin-top:1px}.dealer-seat-avatar img{width:100%;height:100%;object-fit:cover}.dealer-table-seat b{font-size:9px;line-height:1.15;max-width:100%;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-all;text-align:center}.dealer-table-seat small{font-size:7px;line-height:1.15;color:#b9a17c;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}.dealer-table-stage.ten .dealer-table-seat{width:56px;min-height:76px;padding:7px 2px 4px}.dealer-table-stage.ten .dealer-seat-avatar{width:25px;height:25px}.dealer-table-stage.ten .dealer-table-seat b{font-size:8px}.dealer-table-stage.ten .dealer-table-seat small{font-size:7px}.dealer-table-stage.ten .dealer-seat-no{width:18px;height:18px;font-size:9px}
 @media(max-width:380px){.h5{padding-left:12px;padding-right:12px}.bottom button{font-size:8px}.table-oval{padding:12px;gap:6px}.settle-row{grid-template-columns:minmax(0,1fr) 64px 72px}}
 @media(max-height:600px){.modal{max-height:calc(100dvh - 12px);border-radius:12px 12px 0 0}.modal-actions{position:static}}
 </style>

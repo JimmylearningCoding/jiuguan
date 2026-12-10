@@ -34,7 +34,7 @@ public final class BattleDtos {
                            LocalDateTime endTime, String createdByName, Integer pendingCount,
                            Integer confirmedCount, String remark) {}
     public record BattleTableVO(Long id, Long roomId, String tableName, Integer seatCount) {}
-    public record PlayerVO(Long id, Long playerId, String sid, String name, String phone,
+    public record PlayerVO(Long id, Long playerId, String sid, String name, String phone, String avatarUrl,
                            Long tableId, Integer seatNo, Integer status, Integer rebuyCount,
                            Integer rankNo, Integer score, String ticketStatus,
                            Long chips, Integer addOnCount, Long gameCardBalance) {}
