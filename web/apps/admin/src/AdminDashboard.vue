@@ -60,7 +60,7 @@ onMounted(async () => { await load(); await loadQr() })
     <p v-if="msg" class="st-notice green" style="margin-bottom:10px">{{ msg }}</p>
     <p v-if="err" class="st-notice red" style="margin-bottom:10px">{{ err }}</p>
     <div class="st-metrics">
-      <button type="button" class="st-metric metric-link" @click="emit('navigate','orders')"><div class="k">今日实收</div><div class="v">{{ money(d.revenueCent) }}</div><div class="s">查看全部订单 →</div></button>
+      <button type="button" class="st-metric metric-link" @click="emit('navigate','orders')"><div class="k">本营业日实收</div><div class="v">{{ money(d.revenueCent) }}</div><div class="s">06:00 至次日 06:00 · 查看全部订单 →</div></button>
       <button type="button" class="st-metric metric-link" @click="emit('navigate','battles',2)"><div class="k">进行中比赛</div><div class="v">{{ d.activeBattles || 0 }} <small>场</small></div><div class="s">查看比赛记录 →</div></button>
       <button type="button" class="st-metric metric-link" @click="emit('navigate','orders',0)"><div class="k">待处理订单</div><div class="v">{{ d.pendingOrders || 0 }} <small>单</small></div><div class="s">查看待处理订单 →</div></button>
       <div class="st-metric"><div class="k">未结欠费</div><div class="v">{{ money(d.debtCent) }}</div><div class="s">{{ d.totalPlayers || 0 }} 位玩家</div></div>

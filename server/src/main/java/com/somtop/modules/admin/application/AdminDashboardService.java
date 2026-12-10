@@ -13,6 +13,7 @@ import org.springframework.stereotype.Service;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.time.LocalDateTime;
 
 @Service
 public class AdminDashboardService {
@@ -35,7 +36,12 @@ public class AdminDashboardService {
 
     public Map<String, Object> dashboard() {
         Long tenantId = TenantContext.tenantId(), storeId = TenantContext.storeId();
-        long revenue = query("SELECT COALESCE(SUM(amount_cent),0) FROM pm_payment WHERE tenant_id=? AND store_id=? AND status IN (1,3) AND deleted_at IS NULL AND DATE(paid_at)=CURDATE()", tenantId, storeId);
+        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime businessDayStart = now.toLocalDate().atTime(6, 0);
+        if (now.isBefore(businessDayStart)) businessDayStart = businessDayStart.minusDays(1);
+        LocalDateTime businessDayEnd = businessDayStart.plusDays(1);
+        long revenue = query("SELECT COALESCE(SUM(amount_cent),0) FROM pm_payment WHERE tenant_id=? AND store_id=? AND status IN (1,3) AND deleted_at IS NULL AND paid_at>=? AND paid_at<?",
+                tenantId, storeId, businessDayStart, businessDayEnd);
         long activeBattles = query("SELECT COUNT(1) FROM bt_battle WHERE tenant_id=? AND store_id=? AND status=2 AND deleted_at IS NULL", tenantId, storeId);
         long pendingOrders = query("SELECT COUNT(1) FROM od_order WHERE tenant_id=? AND store_id=? AND status IN (0,1) AND deleted_at IS NULL", tenantId, storeId);
         long newPlayers = query("SELECT COUNT(1) FROM as_player WHERE tenant_id=? AND store_id=? AND deleted_at IS NULL AND DATE(created_at)=CURDATE()", tenantId, storeId);
@@ -48,6 +54,8 @@ public class AdminDashboardService {
         settings.putIfAbsent("rebuyLimit", 0);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("revenueCent", revenue);
+        result.put("businessDayStart", businessDayStart.toString());
+        result.put("businessDayEnd", businessDayEnd.toString());
         result.put("activeBattles", activeBattles);
         result.put("pendingOrders", pendingOrders);
         result.put("newPlayers", newPlayers);
