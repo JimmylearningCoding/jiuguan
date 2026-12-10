@@ -3,6 +3,10 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 RUN="$ROOT/.run"
 mkdir -p "$RUN"
+if [ -z "${DB_NAME:-}" ] && [ -f "$RUN/db-name" ]; then
+  DB_NAME="$(cat "$RUN/db-name")"
+fi
+DB_NAME="${DB_NAME:-somtop}"
 MYSQL_NAME="${MYSQL_NAME:-somtop-mysql-local}"
 REDIS_NAME="${REDIS_NAME:-somtop-redis-local}"
 MYSQL_PORT="${MYSQL_PORT:-3307}"
@@ -49,14 +53,14 @@ echo " OK"
 
 echo "== 2/4 构建后端 =="
 cd "$ROOT/server"
-if [ ! -f target/somtop-server-0.1.0-SNAPSHOT.jar ] || [ pom.xml -nt target/somtop-server-0.1.0-SNAPSHOT.jar ]; then
+if [ ! -f target/somtop-server-0.1.0-SNAPSHOT.jar ] || [ pom.xml -nt target/somtop-server-0.1.0-SNAPSHOT.jar ] || find src -type f -newer target/somtop-server-0.1.0-SNAPSHOT.jar -print -quit | grep -q .; then
   JAVA_HOME="${JAVA_HOME:-$(/usr/libexec/java_home -v 17 2>/dev/null || true)}" mvn -q -DskipTests package
 fi
 
 echo "== 3/4 启动后端 :8080 =="
 if ! curl -fsS --max-time 2 http://127.0.0.1:8080/actuator/health >/dev/null 2>&1; then
   SERVER_PORT=8080 SPRING_PROFILES_ACTIVE=local \
-  DB_HOST=127.0.0.1 DB_PORT="$MYSQL_PORT" DB_NAME=somtop DB_USER=root DB_PASSWORD="$DB_PASSWORD" \
+  DB_HOST=127.0.0.1 DB_PORT="$MYSQL_PORT" DB_NAME="$DB_NAME" DB_USER=root DB_PASSWORD="$DB_PASSWORD" \
   REDIS_HOST=127.0.0.1 REDIS_PORT="$REDIS_PORT" \
   JWT_SECRET="${JWT_SECRET:-local-dev-secret-change-me-32-bytes-minimum}" \
   nohup java -Duser.timezone=Asia/Shanghai -jar target/somtop-server-0.1.0-SNAPSHOT.jar \
@@ -95,6 +99,7 @@ SOMTOP 本地环境已启动
 荷官 H5    http://localhost:5275/
 顾客 H5    http://localhost:5276/
 后端健康   http://localhost:8080/actuator/health
+本地数据库 $DB_NAME
 
 管理后台   somtop / hzmm / 34341234  （超级管理员）
             somtop / admin / admin123 （老板）
