@@ -82,4 +82,23 @@ class BattleClockServiceTest {
         verify(jdbc).update(startsWith("UPDATE bt_battle_clock"), eq(0), intThat(v -> v >= 1138 && v <= 1140),
                 isNull(), eq(1), eq(88L), eq(1L), eq(11L));
     }
+
+    @Test void resumesPausedClockWhenJdbcReturnsBooleanWithoutRunningAnchor() {
+        battle(1);
+        MembershipView manager = new MembershipView(); manager.storeId = 11L; manager.roleKey = "MANAGER";
+        when(memberships.listByUser(1L, 7L)).thenReturn(List.of(manager));
+        Map<String, Object> clock = new HashMap<>();
+        clock.put("stage_index", 0); clock.put("remaining_seconds", 905);
+        clock.put("paused", true); clock.put("running_since", null);
+        when(jdbc.queryForList(startsWith("SELECT * FROM bt_battle_clock"), eq(88L), eq(1L), eq(11L)))
+                .thenReturn(List.of(clock));
+        BattleClockService.State paused = service.state(88L);
+        assertEquals("PAUSED", paused.phase());
+        assertEquals(905, paused.remainingSeconds());
+        BattleClockService.State resumed = service.control(88L, "RESUME", null);
+        assertEquals("RUNNING", resumed.phase());
+        assertEquals(905, resumed.remainingSeconds());
+        verify(jdbc).update(startsWith("UPDATE bt_battle_clock"), eq(0), eq(905),
+                any(Timestamp.class), eq(0), eq(88L), eq(1L), eq(11L));
+    }
 }

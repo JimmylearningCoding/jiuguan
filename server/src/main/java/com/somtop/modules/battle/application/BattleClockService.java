@@ -133,7 +133,8 @@ public class BattleClockService {
     private Position position(Map<String, Object> row, List<Stage> stages, LocalDateTime started, LocalDateTime now) {
         int index = row == null ? 0 : number(row.get("stage_index"));
         int remaining = row == null ? stages.get(0).durationSeconds() : number(row.get("remaining_seconds"));
-        boolean paused = row != null && number(row.get("paused")) != 0;
+        Object pausedValue = row == null ? null : row.get("paused");
+        boolean paused = Boolean.TRUE.equals(pausedValue) || number(pausedValue) != 0;
         if (paused || index >= stages.size()) return new Position(index, remaining, paused);
         LocalDateTime anchor = row == null ? started : time(row.get("running_since"));
         long elapsed = Math.max(0, Duration.between(anchor, now).toSeconds());
