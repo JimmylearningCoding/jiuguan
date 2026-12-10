@@ -47,6 +47,8 @@ public final class BattleDtos {
     public record WithdrawRequest(Long tableId, String reason) {}
     public record RankInput(@NotBlank String sid, @NotNull Integer rank, Integer score) {}
     public record SettlementRequest(@NotEmpty List<RankInput> players) {}
+    public record SettlementRankVO(String sid, String name, Integer rank, Integer score) {}
+    public record SingleTableSettlementPreview(Long battleId, List<SettlementRankVO> players) {}
     public record TransferAssignmentRequest(@NotNull Long dealerId, String reason) {}
     public record RevokeAssignmentRequest(String reason) {}
     public record TableAssignmentVO(Long id, Long battleId, Long tableId, String tableName, Long dealerId,

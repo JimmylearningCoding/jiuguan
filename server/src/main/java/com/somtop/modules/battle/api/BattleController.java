@@ -160,6 +160,19 @@ public class BattleController {
         return ApiResult.ok(service.settle(id, request, idemKey));
     }
 
+    @GetMapping("/{id}/settlement/preview")
+    @PreAuthorize("@perm.has('battle:settle')")
+    public ApiResult<SingleTableSettlementPreview> settlementPreview(@PathVariable Long id) {
+        return ApiResult.ok(service.previewSingleTableSettlement(id));
+    }
+
+    @PostMapping("/{id}/settlement/auto")
+    @PreAuthorize("@perm.has('battle:settle')")
+    public ApiResult<BattleDetailVO> settleSingleTable(@PathVariable Long id,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idemKey) {
+        return ApiResult.ok(service.settleSingleTable(id, idemKey));
+    }
+
     @PostMapping("/{id}/void")
     @PreAuthorize("@perm.has('battle:void')")
     public ApiResult<BattleDetailVO> voidBattle(@PathVariable Long id, @Valid @RequestBody VoidRequest request,

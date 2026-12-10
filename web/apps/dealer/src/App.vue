@@ -62,6 +62,9 @@ const settleOpen = ref(false)
 const settleSubmitting = ref(false)
 const settleRows = ref<any[]>([])
 const settleKey = ref('')
+const settlePrompt = ref(false)
+const promptedSettlements = new Set<number>()
+const singleTableSettlement = computed(() => selected.value?.tables?.length === 1)
 
 const createOpen = ref(false)
 const createOptionsLoading = ref(false)
@@ -342,12 +345,24 @@ async function openBattle(b: any) {
       staffDealers.value = users.filter((u: any) => u.roleKey === 'DEALER' && u.status === 1)
     }
     error.value = ''
+    offerSingleTableSettlement()
   } catch (e) { fail(e) }
 }
 async function reloadBattle() {
   if (!selected.value) return
   applyBattleDetail(await apiGet<any>(`/v1/battles/${selected.value.battle.id}`))
   await loadAssignmentBoard()
+  offerSingleTableSettlement()
+}
+function offerSingleTableSettlement() {
+  const battle = selected.value?.battle
+  if (!battle || !singleTableSettlement.value || battle.status !== 2 || !permitted('battle:settle')
+      || promptedSettlements.has(battle.id) || settlePrompt.value || settleOpen.value || playerAction.value) return
+  const players = selected.value.players || []
+  if (players.length < 2 || players.filter((p:any) => p.status === 1).length !== 1
+      || players.filter((p:any) => p.status === 2).length !== players.length - 1) return
+  promptedSettlements.add(battle.id)
+  settlePrompt.value = true
 }
 async function claimTable(t: any) {
   if (assignmentSubmitting.value || !window.confirm(`确认认领「${t.tableName}」并成为当前主荷官？`)) return
@@ -496,7 +511,7 @@ async function dropPlayer() {
   eventSubmitting.value = true
   try {
     const detail = await apiPost(`/v1/battles/${selected.value.battle.id}/players/${encodeURIComponent(p.sid)}/drop`, { tableId:p.tableId, reason:refused ? '玩家明确拒绝 Rebuy' : '荷官现场掉落' }, actionKey('drop'))
-    applyBattleDetail(detail); playerAction.value = null; ok('已掉落并释放原座')
+    applyBattleDetail(detail); playerAction.value = null; ok('已掉落并释放原座'); offerSingleTableSettlement()
   } catch (e) { fail(e) } finally { eventSubmitting.value = false }
 }
 async function withdrawPlayer() {
@@ -508,12 +523,29 @@ async function withdrawPlayer() {
     applyBattleDetail(detail); playerAction.value = null; ok('已退赛'); await loadAssignmentBoard()
   } catch (e) { fail(e); await reloadBattle() } finally { eventSubmitting.value = false }
 }
-function openSettlement() {
-  settleRows.value = selected.value.players.filter((p:any) => ![3,4].includes(p.status)).map((p:any) => ({ sid:p.sid, name:p.name, rank:null, score:0 }))
+async function openSettlement() {
+  settlePrompt.value = false
+  if (singleTableSettlement.value) {
+    try {
+      const preview = await apiGet<any>(`/v1/battles/${selected.value.battle.id}/settlement/preview`)
+      settleRows.value = preview.players
+    } catch (e) { fail(e); return }
+  } else {
+    settleRows.value = selected.value.players.filter((p:any) => ![3,4].includes(p.status)).map((p:any) => ({ sid:p.sid, name:p.name, rank:null, score:0 }))
+  }
   settleKey.value = newUuid(); settleOpen.value = true
 }
 async function submitSettlement() {
   if (settleSubmitting.value) return
+  if (singleTableSettlement.value) {
+    if (!window.confirm(`确认按掉落顺序结算 ${settleRows.value.length} 名玩家？名次积分与奖品按本场比赛模板发放。`)) return
+    settleSubmitting.value = true
+    try {
+      const detail = await apiPost(`/v1/battles/${selected.value.battle.id}/settlement/auto`, {}, settleKey.value)
+      applyBattleDetail(detail); settleOpen.value = false; ok('比赛已按掉落顺序结算')
+    } catch (e) { fail(e); await reloadBattle().catch(() => {}) } finally { settleSubmitting.value = false }
+    return
+  }
   const rows = settleRows.value.filter(r => Number(r.rank) > 0).map(r => ({ sid:r.sid, rank:Number(r.rank), score:Number(r.score) || 0 }))
   if (!rows.length) { error.value = '请至少为一名玩家填写名次'; return }
   if (rows.some(r => !Number.isInteger(r.rank) || r.rank < 1 || !Number.isInteger(r.score) || r.score < 0)) { error.value = '名次须为正整数，得分须为非负整数'; return }
@@ -687,7 +719,7 @@ function startLiveRefresh() {
   if (liveRefreshTimer) return
   liveRefreshTimer = setInterval(() => {
     if (!token.value || !online.value || document.hidden || tab.value !== 'matches' || !selected.value) return
-    if (playerAction.value || actionDialog.value || settleOpen.value || createOpen.value || seatTarget.value) return
+    if (playerAction.value || actionDialog.value || settleOpen.value || settlePrompt.value || createOpen.value || seatTarget.value) return
     reloadBattle().catch(() => { /* next poll retries */ })
   }, 8000)
 }
@@ -866,10 +898,15 @@ onBeforeUnmount(() => {
       <select id="player-package-pos-method" v-model="playerPackageMethod" :disabled="playerPackageSubmitting"><option value="POS_QR">POS 扫码</option><option value="POS_CARD">POS 刷卡</option></select>
       <div class="modal-actions"><button :disabled="playerPackageSubmitting" @click="playerPackageConfirm=null">取消</button><button class="primary" :disabled="playerPackageSubmitting" @click="confirmPlayerPackage">{{ playerPackageSubmitting ? '入账中…' : '确认已收款并发卡' }}</button></div>
     </div></div>
+    <div v-if="settlePrompt" class="modal-bg"><div class="modal">
+      <div class="modal-head"><b>本桌仅剩一名玩家</b></div>
+      <p class="muted">其他玩家已掉落，是否现在结算？排名将按掉落顺序自动计算。</p>
+      <div class="modal-actions"><button @click="settlePrompt=false">稍后结算</button><button class="primary" @click="openSettlement">现在结算</button></div>
+    </div></div>
     <div v-if="settleOpen" class="modal-bg" @click.self="!settleSubmitting && (settleOpen=false)"><div class="modal">
-      <div class="modal-head"><b>按最新玩家名单结算</b><button class="ghost" :disabled="settleSubmitting" @click="settleOpen=false">关闭</button></div>
-      <p class="muted">填写需要记录的名次和得分；留空名次的玩家不参与本次排名，名次不可重复。</p>
-      <div class="settle-row" v-for="r in settleRows" :key="r.sid"><b>{{ r.name }}</b><input v-model.number="r.rank" type="number" min="1" step="1" placeholder="名次" /><input v-model.number="r.score" type="number" min="0" step="1" placeholder="得分" /></div>
+      <div class="modal-head"><b>{{ singleTableSettlement ? '单桌自动排名预览' : '按最新玩家名单结算' }}</b><button class="ghost" :disabled="settleSubmitting" @click="settleOpen=false">关闭</button></div>
+      <p class="muted">{{ singleTableSettlement ? '名次由服务端按掉落记录计算；积分和奖品来自本场模板。确认时服务端会重新核对。' : '填写需要记录的名次和得分；留空名次的玩家不参与本次排名，名次不可重复。' }}</p>
+      <div class="settle-row" v-for="r in settleRows" :key="r.sid"><b>{{ r.name }}</b><template v-if="singleTableSettlement"><span>第 {{ r.rank }} 名</span><span>{{ r.score }} 积分</span></template><template v-else><input v-model.number="r.rank" type="number" min="1" step="1" placeholder="名次" /><input v-model.number="r.score" type="number" min="0" step="1" placeholder="得分" /></template></div>
       <button class="primary" :disabled="settleSubmitting" @click="submitSettlement">{{ settleSubmitting ? '结算中…' : '确认结算，结算后只读' }}</button>
     </div></div>
 

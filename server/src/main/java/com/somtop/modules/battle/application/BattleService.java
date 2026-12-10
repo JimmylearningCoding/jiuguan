@@ -582,6 +582,69 @@ public class BattleService {
         return detail(id);
     }
 
+    public SingleTableSettlementPreview previewSingleTableSettlement(Long id) {
+        BattleEntity battle = battleMapper.findOne(id, TenantContext.tenantId(), TenantContext.storeId());
+        if (battle == null) throw new BusinessException(ErrorCode.NOT_FOUND, "比赛不存在");
+        return singleTableSettlement(battle);
+    }
+
+    @Transactional
+    public BattleDetailVO settleSingleTable(Long id, String idemKey) {
+        requireIdemKey(idemKey);
+        BattleActionEntity previous = actionMapper.findByIdem(idemKey);
+        if (previous != null) {
+            if (!Objects.equals(previous.tenantId, TenantContext.tenantId())
+                    || !Objects.equals(previous.storeId, TenantContext.storeId())
+                    || !Objects.equals(previous.battleId, id) || !"SETTLE".equals(previous.actionType)
+                    || !parse(previous.payloadJson).path("auto").asBoolean(false))
+                throw new BusinessException(ErrorCode.IDEMPOTENT_CONFLICT, "幂等键已被其他操作使用");
+            return detail(id);
+        }
+        BattleEntity battle = lock(id);
+        SingleTableSettlementPreview preview = singleTableSettlement(battle);
+        SettlementRequest req = new SettlementRequest(preview.players().stream()
+                .map(row -> new RankInput(row.sid(), row.rank(), row.score())).toList());
+        return settleValidated(id, battle, req, idemKey, true);
+    }
+
+    private SingleTableSettlementPreview singleTableSettlement(BattleEntity battle) {
+        requireStatus(battle, 2, "只有进行中的比赛可结算");
+        if (tableMapper.listByBattle(TenantContext.tenantId(), TenantContext.storeId(), battle.id).size() != 1)
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "自动排名仅支持单桌比赛");
+        List<BattlePlayerView> players = playerMapper.listByBattle(TenantContext.tenantId(), TenantContext.storeId(), battle.id);
+        List<BattlePlayerView> live = players.stream().filter(p -> Objects.equals(p.status, 1)).toList();
+        List<BattlePlayerView> dropped = players.stream().filter(p -> Objects.equals(p.status, 2)).toList();
+        if (live.size() != 1 || dropped.isEmpty() || live.size() + dropped.size() != players.size())
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "自动结算须恰好剩余一名在场玩家，且其余玩家均已掉落");
+        List<Map<String, Object>> actions = jdbc.queryForList("SELECT id,player_id,action_type FROM bt_battle_action " +
+                "WHERE tenant_id=? AND store_id=? AND battle_id=? AND action_type IN ('DROP','JOIN') " +
+                "AND deleted_at IS NULL ORDER BY id DESC", TenantContext.tenantId(), TenantContext.storeId(), battle.id);
+        List<Long> dropIds = new ArrayList<>();
+        long firstDropId = Long.MAX_VALUE;
+        for (Map<String, Object> row : actions) if ("DROP".equals(row.get("action_type"))) {
+            dropIds.add(((Number) row.get("player_id")).longValue());
+            firstDropId = Math.min(firstDropId, ((Number) row.get("id")).longValue());
+        }
+        for (Map<String, Object> row : actions) if ("JOIN".equals(row.get("action_type"))
+                && ((Number) row.get("id")).longValue() > firstDropId)
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "掉落后有新玩家加入，请先人工核对结算");
+        Set<Long> droppedPlayers = dropped.stream().map(p -> p.playerId).collect(Collectors.toSet());
+        if (dropIds.size() != dropped.size() || !droppedPlayers.equals(new HashSet<>(dropIds)))
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "掉落记录与参赛名单不一致，无法自动排名");
+        Map<Long, BattlePlayerView> byId = players.stream().collect(Collectors.toMap(p -> p.playerId, p -> p));
+        List<BattlePlayerView> order = new ArrayList<>(live);
+        dropIds.forEach(playerId -> order.add(byId.get(playerId)));
+        JsonNode rewards = parse(battle.snapshotJson).path("config").path("rewardsByRank");
+        List<SettlementRankVO> ranking = new ArrayList<>();
+        for (int i = 0; i < order.size(); i++) {
+            int rank = i + 1, score = 0;
+            for (JsonNode row : rewards) if (row.path("rank").asInt() == rank) score = row.path("score").asInt(0);
+            if (score < 0) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "比赛模板名次积分不能为负数");
+            ranking.add(new SettlementRankVO(order.get(i).sid, order.get(i).name, rank, score));
+        }
+        return new SingleTableSettlementPreview(battle.id, ranking);
+    }
+
     @Transactional
     public BattleDetailVO settle(Long id, SettlementRequest req, String idemKey) {
         requireIdemKey(idemKey);
@@ -589,6 +652,13 @@ public class BattleService {
         BattleActionEntity previous = actionMapper.findByIdem(idemKey);
         if (previous != null) return priorSettlement(previous, id, fingerprint);
         BattleEntity battle = lock(id);
+        if (tableMapper.listByBattle(TenantContext.tenantId(), TenantContext.storeId(), id).size() == 1)
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "单桌比赛请按掉落顺序自动结算");
+        return settleValidated(id, battle, req, idemKey, false);
+    }
+
+    private BattleDetailVO settleValidated(Long id, BattleEntity battle, SettlementRequest req, String idemKey, boolean auto) {
+        String fingerprint = settlementFingerprint(req);
         requireStatus(battle, 2, "只有进行中的比赛可结算");
 
         // 先完整校验名单，再更新任何名次或发放任何资产。
@@ -625,13 +695,35 @@ public class BattleService {
                         rewardKey, "比赛第 " + in.rank() + " 名奖励", reward.expireDays());
             }
         }
+        if (auto) creditSettlementPoints(id, req, rankedPlayers);
         rankRewardService.grantForSids(req.players().stream().map(RankInput::sid).toList());
         battle.status = 3; battle.endTime = LocalDateTime.now(); battle.settledAt = LocalDateTime.now();
         battleMapper.updateById(battle);
         workLog(battle);
-        action(id, null, "SETTLE", Map.of("players", req.players().size(), "fingerprint", fingerprint), idemKey);
+        action(id, null, "SETTLE", Map.of("players", req.players().size(), "fingerprint", fingerprint, "auto", auto), idemKey);
         auditService.record("BATTLE_SETTLE", "BATTLE", id, 2, Map.of("playerCount", req.players().size()));
         return detail(id);
+    }
+
+    private void creditSettlementPoints(Long battleId, SettlementRequest req, List<BattlePlayerEntity> players) {
+        if (req.players().stream().noneMatch(p -> p.score() != null && p.score() > 0)) return;
+        List<Long> seasons = jdbc.queryForList("SELECT id FROM rk_season WHERE tenant_id=? AND store_id=? " +
+                "AND status=1 AND deleted_at IS NULL ORDER BY id DESC LIMIT 1", Long.class,
+                TenantContext.tenantId(), TenantContext.storeId());
+        if (seasons.isEmpty()) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "当前门店没有启用赛季，无法发放名次积分");
+        Long seasonId = seasons.get(0);
+        for (int i = 0; i < req.players().size(); i++) {
+            int score = req.players().get(i).score() == null ? 0 : req.players().get(i).score();
+            if (score == 0) continue;
+            Long playerId = players.get(i).playerId;
+            jdbc.update("INSERT INTO as_points_account(tenant_id,store_id,player_id,season_id,score) VALUES(?,?,?,?,?) " +
+                    "ON DUPLICATE KEY UPDATE score=score+VALUES(score)", TenantContext.tenantId(), TenantContext.storeId(), playerId, seasonId, score);
+            for (String table : List.of("as_points_log", "rk_score_log")) {
+                jdbc.update("INSERT INTO " + table + "(tenant_id,store_id,player_id,season_id,source,score,biz_id) " +
+                        "VALUES(?,?,?,?,?,?,?)", TenantContext.tenantId(), TenantContext.storeId(), playerId,
+                        seasonId, "RANK", score, "BATTLE-" + battleId);
+            }
+        }
     }
 
     private List<BattleConfig.RankReward> rankRewards(BattleEntity battle) {
