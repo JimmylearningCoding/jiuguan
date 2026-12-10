@@ -473,7 +473,7 @@ async function markChipsZero() {
   try {
     const detail = await apiPost(`/v1/battles/${selected.value.battle.id}/players/${encodeURIComponent(p.sid)}/chips-zero`, { tableId:p.tableId }, actionKey('zero'))
     applyBattleDetail(detail); ok('已记录筹码归零，原座保留；请询问玩家是否 Rebuy')
-  } catch (e) { fail(e) } finally { eventSubmitting.value = false }
+  } catch (e) { fail(e); await reloadBattle().catch(() => {}) } finally { eventSubmitting.value = false }
 }
 async function runLiveEvent(type: 'rebuy'|'addon') {
   const p = playerAction.value
@@ -837,6 +837,7 @@ onBeforeUnmount(() => {
       <p class="confirm">SID {{ playerAction.sid }} · {{ playerTableName(playerAction) }} {{ playerAction.seatNo || '—' }} 号座 · {{ playerStatus(playerAction.status) }}</p>
       <div class="event-stats"><div><small>Rebuy 次数</small><b>{{ playerAction.rebuyCount || 0 }} 次</b></div><div><small>Add-on 次数</small><b>{{ playerAction.addOnCount || 0 }} 次</b></div></div>
       <p class="muted">可用游戏卡 {{ playerAction.gameCardBalance ?? 0 }} 张。操作由服务端复核原座、次数、截止和余额。</p>
+      <p v-if="error" class="error" role="alert">{{ error }}</p>
       <div v-if="playerAction.status===5 && permitted('order:create') && permitted('payment:create')" class="player-package-section">
         <h3>套餐菜单</h3>
         <p class="muted">请先核对玩家向你报的套餐，并在 POS 实际收款后选择；确认入账会发游戏卡与酒卡。</p>
@@ -854,7 +855,7 @@ onBeforeUnmount(() => {
         <p v-if="liveRule('addon').qty>0" class="muted">Add-on {{ liveCutoffText('addon') }} · 每人 {{ liveRule('addon').limit || '不限' }} 次 · 不改变人数</p>
         <div class="modal-actions"><button class="danger" :disabled="eventSubmitting" @click="dropPlayer">{{ Number(playerAction.chips)===0 ? '拒绝 Rebuy 并掉落' : '掉落并释放座位' }}</button><button :disabled="eventSubmitting" @click="withdrawPlayer">退赛</button></div>
       </template>
-      <p v-else-if="playerAction.status!==5" class="muted">当前比赛、玩家状态或牌桌认领关系为只读；仅玩家原桌的当前主荷官可操作，店长不代办。</p>
+      <p v-else-if="playerAction.status!==5" class="muted">当前账号不能操作这位玩家。本桌主荷官：{{ activeAssignment(playerAction.tableId)?.dealerName || '尚未认领' }}。请用已认领的荷官账号登录；店长只能监控或交接。</p>
       <p v-else-if="!permitted('order:create') || !permitted('payment:create')" class="muted">当前账号没有套餐 POS 收款权限，请联系有权限的荷官。</p>
     </div></div>
     <div v-if="playerPackageConfirm" class="modal-bg package-confirm-bg" @click.self="!playerPackageSubmitting && (playerPackageConfirm=null)"><div class="modal">
