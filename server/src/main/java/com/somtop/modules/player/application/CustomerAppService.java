@@ -55,7 +55,8 @@ public class CustomerAppService {
                 "SELECT b.id,b.name,b.status,b.room_name AS roomName,b.open_time AS openTime,b.start_time AS startTime," +
                         "(SELECT COUNT(1) FROM bt_battle_player p WHERE p.battle_id=b.id AND p.deleted_at IS NULL) AS playerCount," +
                         "(SELECT COUNT(1) FROM bt_battle_table t WHERE t.battle_id=b.id AND t.deleted_at IS NULL) AS tableCount " +
-                        "FROM bt_battle b WHERE b.tenant_id=? AND b.store_id=? AND b.status IN (0,1,2) AND b.deleted_at IS NULL ORDER BY b.id DESC",
+                        "FROM bt_battle b WHERE b.tenant_id=? AND b.store_id=? AND b.status IN (0,1,2) AND b.deleted_at IS NULL " +
+                        "AND JSON_EXTRACT(b.snapshot_json,'$.config.gameCard.itemId') IS NOT NULL ORDER BY b.id DESC",
                 tenantId, id);
         return Map.of("store", store, "notices", notices, "battles", battles, "assets", Map.of(),
                 "topRanking", List.of(), "public", true);
@@ -80,7 +81,8 @@ public class CustomerAppService {
         return jdbc.queryForList("SELECT b.id,b.name,b.status,b.room_name AS roomName,b.open_time AS openTime,b.start_time AS startTime," +
                 "(SELECT COUNT(1) FROM bt_battle_player p WHERE p.battle_id=b.id AND p.deleted_at IS NULL) AS playerCount," +
                 "(SELECT COUNT(1) FROM bt_battle_table t WHERE t.battle_id=b.id AND t.deleted_at IS NULL) AS tableCount " +
-                "FROM bt_battle b WHERE b.tenant_id=? AND b.store_id=? AND b.status IN (0,1,2) AND b.deleted_at IS NULL ORDER BY b.id DESC", TenantContext.tenantId(), TenantContext.storeId());
+                "FROM bt_battle b WHERE b.tenant_id=? AND b.store_id=? AND b.status IN (0,1,2) AND b.deleted_at IS NULL " +
+                "AND JSON_EXTRACT(b.snapshot_json,'$.config.gameCard.itemId') IS NOT NULL ORDER BY b.id DESC", TenantContext.tenantId(), TenantContext.storeId());
     }
 
     public Map<String, Object> battle(Long id) {

@@ -211,7 +211,14 @@ cd web/apps/admin && npx vite --host 0.0.0.0 --port 5273 --strictPort
 
 四个前端的 `vite.config.ts` 已把 `/api` 代理到 `http://127.0.0.1:8080`。
 
-## 六、运行 smoke 测试
+## 六、H5 公开首页与默认演示
+
+- 顾客 H5 未登录可浏览门店首页、活动和比赛；`GET /api/v1/customer/public/home?storeId=11`。
+- V28 默认生成游戏卡、198 元体验套餐（5 张游戏卡 + 2 张酒卡）和 `H5 体验赛` SNG 模板。
+- 已有游戏卡允许直接报名，不强制重复购买套餐。
+- POS 退款/补单、饮品取消返卡继续安全拒绝，由店长人工处理。
+
+## 七、运行 smoke 测试
 
 后端启动后：
 
@@ -235,37 +242,21 @@ BASE_URL=http://127.0.0.1:8080 python3 scripts/worklog_smoke.py
 BASE_URL=http://127.0.0.1:8080 python3 scripts/user_role_smoke.py
 ```
 
-预期：
+H5 分支合并后：
 
 ```text
-M1 46
-M2 29
-M3 36
-M4 32
-M5 26
-M6 13
-M7 20
-M8 22
-M9 14
-UI 配套 14
-超级管理员 10
-商品配置 12
-二维码/座位码 8
-公告管理 13
-比赛模板 7
-比赛记录/座位管理 10
-礼包/段位系统 14
-酒卡与酒水套餐 11
-经营数据汇总 9
-报表导出 11
-工时明细 8
-用户/角色 17
-合计 382 PASS
+后端单元测试（H5 分支新增）：49 PASS
+四端构建：通过
+V28 默认 H5 数据：已生成
+公开顾客首页：未登录可访问
 ```
+
+旧 M1–M9/商品/酒卡 smoke 用例基于旧套餐、旧 Rebuy 和旧 overview 契约，
+与 H5 新规则冲突，正在改造；不要把这些旧计数当作 H5 验收结果。
 
 > smoke 会写入演示数据；不要拿它跑生产库。
 
-## 七、构建前端
+## 八、构建前端
 
 ```bash
 cd web
@@ -285,7 +276,7 @@ web/apps/dealer/dist
 web/apps/customer/dist
 ```
 
-## 八、Docker + Nginx 生产式部署（先看注意事项）
+## 九、Docker + Nginx 生产式部署（先看注意事项）
 
 生产部署前必须准备：
 
@@ -354,13 +345,13 @@ docker compose --env-file .env logs -f app
 
 > 没有域名/证书时，不要直接起这套 Nginx；用「快速启动」的 Vite 模式即可。
 
-## 九、目录结构
+## 十、目录结构
 
 ```text
 jiuguan/
 ├── server/                 # Spring Boot 后端
 │   ├── src/main/java/com/somtop/
-│   ├── src/main/resources/db/migration/  # Flyway V1–V24
+│   ├── src/main/resources/db/migration/  # Flyway V1–V28
 │   ├── scripts/            # smoke 脚本
 │   └── Dockerfile
 ├── web/                    # npm workspaces
@@ -376,7 +367,7 @@ jiuguan/
     scripts/dev-down.sh
 ```
 
-## 十、常见问题
+## 十一、常见问题
 
 ### 1. `Connection refused` / 后端启动失败
 
@@ -448,7 +439,7 @@ docker rm -f somtop-mysql-local somtop-redis-local
 
 图片默认保存在 `server/uploads`，通过 `/uploads/**` 访问。确认后端工作目录是 `server/`，并且 `somtop.upload.dir` 未被改到不存在的位置。
 
-## 十一、安全提醒
+## 十二、安全提醒
 
 - 本仓库的账号、密码、MFA、debugCode 都是**演示数据**。
 - 不要将 `.env`、真实密钥、生产数据库备份提交到 GitHub。
@@ -456,7 +447,7 @@ docker rm -f somtop-mysql-local somtop-redis-local
 - 生产需补：COS/OSS、短信服务商、限流、权限缓存、备份恢复、监控告警、CI/CD。
 - 详细上线方案见 [docs/M10_PLAN.md](docs/M10_PLAN.md)。
 
-## 十二、相关文档
+## 十三、相关文档
 
 - [本地部署与账号](docs/LOCAL_DEPLOY.md)
 - [四端 UI 重构记录](docs/UI_REDESIGN.md)
