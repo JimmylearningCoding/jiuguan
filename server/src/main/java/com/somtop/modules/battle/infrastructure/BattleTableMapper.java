@@ -18,4 +18,8 @@ public interface BattleTableMapper extends BaseMapper<BattleTableEntity> {
     @InterceptorIgnore(tenantLine = "true")
     @Select("SELECT * FROM bt_battle_table WHERE id=#{id} AND tenant_id=#{tenantId} AND store_id=#{storeId} AND battle_id=#{battleId} AND deleted_at IS NULL")
     BattleTableEntity findOne(@Param("id") Long id, @Param("tenantId") Long tenantId, @Param("storeId") Long storeId, @Param("battleId") Long battleId);
+
+    @InterceptorIgnore(tenantLine = "true")
+    @Select("SELECT * FROM bt_battle_table WHERE id=#{id} AND tenant_id=#{tenantId} AND store_id=#{storeId} AND battle_id=#{battleId} AND deleted_at IS NULL FOR UPDATE")
+    BattleTableEntity lockOne(@Param("id") Long id, @Param("tenantId") Long tenantId, @Param("storeId") Long storeId, @Param("battleId") Long battleId);
 }

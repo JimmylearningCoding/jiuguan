@@ -6,13 +6,17 @@ import com.somtop.common.security.JwtService;
 import com.somtop.common.security.JwtUser;
 import com.somtop.common.security.RefreshTokenService;
 import com.somtop.modules.identity.api.dto.AuthDtos.CustomerVO;
+import com.somtop.modules.identity.api.dto.AuthDtos.StoreVO;
 import com.somtop.modules.identity.domain.CustomerEntity;
 import com.somtop.modules.identity.infrastructure.CustomerMapper;
 import com.somtop.modules.tenant.domain.StoreEntity;
+import com.somtop.modules.tenant.domain.TenantEntity;
 import com.somtop.modules.tenant.infrastructure.StoreMapper;
+import com.somtop.modules.tenant.infrastructure.TenantMapper;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -21,14 +25,17 @@ public class CustomerAuthService {
     public record SessionResult(String accessToken, long expiresIn, String refreshToken, CustomerVO customer) {}
 
     private final StoreMapper storeMapper;
+    private final TenantMapper tenantMapper;
     private final CustomerMapper customerMapper;
     private final SmsCodeService smsCodeService;
     private final JwtService jwtService;
     private final RefreshTokenService refreshTokenService;
 
-    public CustomerAuthService(StoreMapper storeMapper, CustomerMapper customerMapper, SmsCodeService smsCodeService,
-                               JwtService jwtService, RefreshTokenService refreshTokenService) {
+    public CustomerAuthService(StoreMapper storeMapper, TenantMapper tenantMapper, CustomerMapper customerMapper,
+                               SmsCodeService smsCodeService, JwtService jwtService,
+                               RefreshTokenService refreshTokenService) {
         this.storeMapper = storeMapper;
+        this.tenantMapper = tenantMapper;
         this.customerMapper = customerMapper;
         this.smsCodeService = smsCodeService;
         this.jwtService = jwtService;
@@ -63,9 +70,71 @@ public class CustomerAuthService {
         return new SessionResult(access, 1800, refresh, new CustomerVO(customer.id, customer.phone, customer.nickname));
     }
 
-    public Map<String, Object> me(JwtUser principal) {
+    public List<StoreVO> stores(JwtUser principal, Long sourceStoreId) {
+        Long tenantId;
+        if (principal != null && "customer".equals(principal.audience())) {
+            tenantId = principal.tenantId();
+        } else if (sourceStoreId != null) {
+            tenantId = requireStore(sourceStoreId).tenantId;
+        } else {
+            TenantEntity tenant = tenantMapper.findByCode("somtop");
+            if (tenant == null || tenant.status == null || tenant.status != 1) {
+                throw new BusinessException(ErrorCode.NOT_FOUND, "暂无可用门店");
+            }
+            tenantId = tenant.id;
+        }
+        return storeMapper.listByTenant(tenantId).stream()
+                .filter(s -> s.status != null && s.status != 0)
+                .map(s -> new StoreVO(s.id, s.name, s.address, s.status)).toList();
+    }
+
+    public SessionResult switchStore(JwtUser principal, Long storeId) {
+        if (principal == null || !"customer".equals(principal.audience())) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "当前会话不能切换顾客门店");
+        }
         CustomerEntity customer = customerMapper.selectById(Long.parseLong(principal.userId()));
         if (customer == null || customer.status == null || customer.status != 1) {
+            throw new BusinessException(ErrorCode.UNAUTHORIZED, "账号不存在或已停用");
+        }
+        StoreEntity store = requireStore(storeId);
+        if (!store.tenantId.equals(customer.tenantId) || !store.tenantId.equals(principal.tenantId())) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "不能切换到其他租户门店");
+        }
+        String access = jwtService.issue(customer.id.toString(), store.tenantId, store.id,
+                "customer", Set.of("customer:self"), null, 1800);
+        String refresh = refreshTokenService.issue(customer.id.toString(), store.tenantId, store.id,
+                "customer", Duration.ofDays(30));
+        return new SessionResult(access, 1800, refresh, new CustomerVO(customer.id, customer.phone, customer.nickname));
+    }
+
+    public SessionResult refresh(String token) {
+        RefreshTokenService.Session session = refreshTokenService.consume(token);
+        if (session == null || !"customer".equals(session.audience())) {
+            throw new BusinessException(ErrorCode.UNAUTHORIZED, "顾客刷新令牌无效或已过期");
+        }
+        CustomerEntity customer = customerMapper.selectById(Long.parseLong(session.subject()));
+        if (customer == null || customer.status == null || customer.status != 1
+                || !customer.tenantId.equals(session.tenantId())) {
+            throw new BusinessException(ErrorCode.UNAUTHORIZED, "顾客账号不存在或已停用");
+        }
+        StoreEntity store = requireStore(session.storeId());
+        if (!store.tenantId.equals(customer.tenantId)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "门店不属于当前顾客租户");
+        }
+        String access = jwtService.issue(customer.id.toString(), store.tenantId, store.id,
+                "customer", Set.of("customer:self"), null, 1800);
+        String nextRefresh = refreshTokenService.issue(customer.id.toString(), store.tenantId, store.id,
+                "customer", Duration.ofDays(30));
+        return new SessionResult(access, 1800, nextRefresh,
+                new CustomerVO(customer.id, customer.phone, customer.nickname));
+    }
+
+    public Map<String, Object> me(JwtUser principal) {
+        if (principal == null || !"customer".equals(principal.audience())) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "当前会话不是顾客会话");
+        }
+        CustomerEntity customer = customerMapper.selectById(Long.parseLong(principal.userId()));
+        if (customer == null || !customer.tenantId.equals(principal.tenantId()) || customer.status == null || customer.status != 1) {
             throw new BusinessException(ErrorCode.UNAUTHORIZED, "账号不存在或已停用");
         }
         return Map.of("id", customer.id, "phone", customer.phone, "nickname", customer.nickname,

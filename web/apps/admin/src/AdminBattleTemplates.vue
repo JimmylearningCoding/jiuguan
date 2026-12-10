@@ -17,16 +17,20 @@ const form = ref<any>({})
 const cfg = computed(() => form.value.config || {})
 
 const typeOptions = [
+  { value:'SNG', label:'SNG（单桌）', api:3 },
+  { value:'MTT', label:'MTT（多桌）', api:1 },
   { value:'LEAGUE', label:'联赛', api:1 },
   { value:'ENTERTAINMENT', label:'娱乐赛', api:3 },
   { value:'HIGH_STAKES', label:'高阶赛', api:4 },
 ]
 const rows = computed(() => templates.value.filter(t => Number(t.status) === (tab.value === 'active' ? 1 : 0)))
 const ticketOptions = computed(() => items.value.filter(i => ['TICKET','DRINK_CARD','PRODUCT','PACKAGE'].includes(i.itemType)))
+const gameCardOptions = computed(() => items.value.filter(i => i.itemType === 'TICKET'))
 const packageOptions = computed(() => items.value.filter(i => i.itemType === 'PACKAGE'))
 const drinkCardOptions = computed(() => items.value.filter(i => i.itemType === 'DRINK_CARD'))
 const currentType = computed(() => typeOptions.find(t => t.value === form.value.battleType) || typeOptions[0])
-const isLeague = computed(() => form.value.battleType === 'LEAGUE')
+const canMulti = computed(() => ['LEAGUE','MTT'].includes(form.value.battleType))
+const isNewFormat = computed(() => ['SNG','MTT'].includes(form.value.battleType))
 const ranks = computed(() => {
   const n = Math.max(0, Math.min(50, Number(cfg.value.rewardRanks) || 0))
   return Array.from({ length:n }, (_,i)=>i+1)
@@ -57,8 +61,10 @@ function blankConfig(){
     battleType:1,tableMode:'single',enabled:true,settlementMode:'auto',rewardRanks:0,
     modularEnabled:true,
     entryTicket:{displayItemId:first,displayCount:1,deductOrder:first?[{itemId:first,count:1}]:[]},
+    gameCard:{itemId:gameCardOptions.value[0]?.id || 0,entryQty:1,rebuyQty:0,addOnQty:0},
+    liveEventRules:{rebuyLimit:0,addOnLimit:0,rebuyCutoffMinutes:0,addOnCutoffMinutes:0},
     rebuyOptions:[],rewardsByRank:[],
-    chipConfig:{name:'标准筹码',initial:20000,rebuyTiers:[],rebuyTip:''},
+    chipConfig:{name:'标准筹码',initial:20000,rebuyChips:20000,addOnChips:20000,rebuyTiers:[],rebuyTip:''},
     blind:[],
     ticketItemId:first,ticketQty:1,rebuyItemId:null,rebuyQty:1,rebuyLimit:3,rebuyIntervalMinutes:0,allowDebt:false,startingChips:20000,rankRewards:[],
   }
@@ -69,6 +75,8 @@ function normalize(t:any){
   const first = ticketOptions.value[0]?.id || 0
   c.entryTicket = c.entryTicket || { displayItemId:c.ticketItemId || first, displayCount:c.ticketQty || 1, deductOrder:c.ticketItemId ? [{itemId:c.ticketItemId,count:c.ticketQty || 1}] : [] }
   c.entryTicket.deductOrder = c.entryTicket.deductOrder || []
+  c.gameCard = c.gameCard || {itemId:c.entryTicket.displayItemId || gameCardOptions.value[0]?.id || 0,entryQty:c.entryTicket.displayCount || 1,rebuyQty:0,addOnQty:0}
+  c.liveEventRules = { rebuyLimit:0, addOnLimit:0, rebuyCutoffMinutes:0, addOnCutoffMinutes:0, ...(c.liveEventRules || {}) }
   c.rebuyOptions = c.rebuyOptions || []
   c.rewardsByRank = c.rewardsByRank || []
   if (!c.rewardsByRank.length && Array.isArray(c.rankRewards)) {
@@ -78,12 +86,14 @@ function normalize(t:any){
   }
   if (!c.rewardRanks && Array.isArray(c.rankRewards) && c.rankRewards.length) c.rewardRanks=Math.max(...c.rankRewards.map((r:any)=>Number(r.rank)||1))
   c.chipConfig = c.chipConfig || { name:'标准筹码', initial:c.startingChips || 20000, rebuyTiers:[], rebuyTip:'' }
+  c.chipConfig.rebuyChips ??= c.chipConfig.initial
+  c.chipConfig.addOnChips ??= c.chipConfig.initial
   c.rewardRanks = Number(c.rewardRanks || 0)
   return { ...c, enabled: Number(t.status)===1 }
 }
 function openNew(){
   editId.value=null; step.value='basic'
-  form.value = { name:'', battleType:'LEAGUE', tableMode:'SINGLE', status:1, modelId:null, code:'', config:blankConfig() }
+  form.value = { name:'', battleType:'SNG', tableMode:'SINGLE', status:1, modelId:null, code:'', config:blankConfig() }
   editor.value=true
 }
 function openEdit(t:any, startStep:'basic'|'admission'|'rewards'='basic'){
@@ -93,7 +103,7 @@ function openEdit(t:any, startStep:'basic'|'admission'|'rewards'='basic'){
 }
 function setType(v:string){
   form.value.battleType=v
-  if (v!=='LEAGUE') form.value.tableMode='SINGLE'
+  if (!['LEAGUE','MTT'].includes(v)) form.value.tableMode='SINGLE'
   if (cfg.value) cfg.value.battleType = typeOptions.find(x=>x.value===v)?.api || 3
 }
 function addDeduct(){ const id=ticketOptions.value[0]?.id||0; cfg.value.entryTicket.deductOrder.push({itemId:id,count:1}) }
@@ -111,6 +121,14 @@ function removeRank(rank:number){ cfg.value.rewardRanks=Math.max(0,(Number(cfg.v
 function removeRankItem(r:any,i:number){ r.items.splice(i,1) }
 async function save(){
   if(!form.value.name.trim()){ err.value='请填写模板名称'; return }
+  if (isNewFormat.value && (!gameCardOptions.value.some(i => i.id === Number(cfg.value.gameCard?.itemId))
+    || !Number.isInteger(Number(cfg.value.gameCard?.entryQty)) || Number(cfg.value.gameCard?.entryQty) < 1
+    || !Number.isInteger(Number(cfg.value.gameCard?.rebuyQty)) || Number(cfg.value.gameCard?.rebuyQty) < 0
+    || !Number.isInteger(Number(cfg.value.gameCard?.addOnQty)) || Number(cfg.value.gameCard?.addOnQty) < 0
+    || !['initial','rebuyChips','addOnChips'].every(k => Number.isInteger(Number(cfg.value.chipConfig?.[k])) && Number(cfg.value.chipConfig[k]) > 0)
+    || !['rebuyLimit','addOnLimit','rebuyCutoffMinutes','addOnCutoffMinutes'].every(k => Number.isInteger(Number(cfg.value.liveEventRules?.[k])) && Number(cfg.value.liveEventRules[k]) >= 0))) {
+    err.value='请完整配置游戏卡、筹码、现场事件次数和开局后截止分钟数'; return
+  }
   const c = cfg.value
   c.battleType = typeOptions.find(x=>x.value===form.value.battleType)?.api || 3
   c.tableMode = form.value.tableMode === 'MULTI' ? 'multi' : 'single'
@@ -170,11 +188,21 @@ onMounted(async()=>{ await load(); openRequest() })
       <div v-if="step==='basic'" class="editor-body">
         <div class="form-grid"><div class="form-row"><label>模板状态</label><div class="st-inline"><button class="switch" :class="{on:form.status===1}" @click="form.status=form.status===1?0:1"><i></i></button><span class="st-tiny">{{ form.status===1?'已启用':'已关闭' }}</span></div></div><div class="form-row"><label>模板编号</label><input class="st-input readonly" :value="form.modelId || '保存后自动生成'" readonly /></div></div>
         <div class="form-row"><label>模板名称</label><input v-model="form.name" class="st-input" maxlength="80" placeholder="例如：听雨赛" /></div>
-        <div class="form-grid"><div class="form-row"><label>赛制分类</label><select class="st-select" :value="form.battleType" @change="setType(($event.target as HTMLSelectElement).value)"><option v-for="t in typeOptions" :key="t.value" :value="t.value">{{ t.label }}</option></select></div><div class="form-row"><label>桌台模式</label><select v-model="form.tableMode" class="st-select" :disabled="!isLeague"><option value="SINGLE">单桌</option><option value="MULTI" :disabled="!isLeague">多桌</option></select></div></div>
+        <div class="form-grid"><div class="form-row"><label>赛制分类</label><select class="st-select" :value="form.battleType" @change="setType(($event.target as HTMLSelectElement).value)"><option v-for="t in typeOptions" :key="t.value" :value="t.value">{{ t.label }}</option></select></div><div class="form-row"><label>桌台模式</label><select v-model="form.tableMode" class="st-select" :disabled="!canMulti"><option value="SINGLE">单桌</option><option value="MULTI" :disabled="!canMulti">多桌</option></select></div></div>
         <div class="form-grid"><div class="form-row"><label>结算方式</label><select v-model="cfg.settlementMode" class="st-select"><option value="auto">自动发奖</option><option value="rank">人工按名次</option></select></div><div class="form-row"><label>奖励名次</label><input v-model.number="cfg.rewardRanks" type="number" min="0" max="50" class="st-input" /></div></div>
-        <div class="hint">非联赛赛制固定单桌；奖励名次为 0 表示不发名次奖励。同一分类可以配置多个模板。</div>
+        <div class="hint">SNG 固定单桌，MTT 可选多桌；旧模板保持原桌台规则。奖励名次为 0 表示不发名次奖励。</div>
       </div>
       <div v-if="step==='admission'" class="editor-body">
+        <template v-if="isNewFormat"><div class="section-title">游戏卡消耗（商家配置）</div>
+          <div class="form-row"><label>游戏卡道具</label><select v-model.number="cfg.gameCard.itemId" class="st-select"><option v-for="i in gameCardOptions" :key="i.id" :value="i.id">{{ i.name }}（#{{ i.id }}）</option></select></div>
+          <div class="form-grid"><div class="form-row"><label>报名（张）</label><input v-model.number="cfg.gameCard.entryQty" type="number" min="1" step="1" class="st-input" /></div><div class="form-row"><label>每次 Rebuy（张，0 为关闭）</label><input v-model.number="cfg.gameCard.rebuyQty" type="number" min="0" step="1" class="st-input" /></div><div class="form-row"><label>每次 Add-on（张，0 为关闭）</label><input v-model.number="cfg.gameCard.addOnQty" type="number" min="0" step="1" class="st-input" /></div></div>
+          <div class="form-grid"><div class="form-row"><label>Rebuy 筹码</label><input v-model.number="cfg.chipConfig.rebuyChips" type="number" min="1" step="1" class="st-input" /></div><div class="form-row"><label>Add-on 筹码</label><input v-model.number="cfg.chipConfig.addOnChips" type="number" min="1" step="1" class="st-input" /></div></div>
+          <div class="section-title">现场事件次数与截止（按本场快照执行）</div>
+          <div class="form-grid"><div class="form-row"><label>每人 Rebuy 次数（0 不限）</label><input v-model.number="cfg.liveEventRules.rebuyLimit" type="number" min="0" step="1" class="st-input" /></div><div class="form-row"><label>每人 Add-on 次数（0 不限）</label><input v-model.number="cfg.liveEventRules.addOnLimit" type="number" min="0" step="1" class="st-input" /></div></div>
+          <div class="form-grid"><div class="form-row"><label>Rebuy 截止（实际开局后分钟，0 不限）</label><input v-model.number="cfg.liveEventRules.rebuyCutoffMinutes" type="number" min="0" step="1" class="st-input" /></div><div class="form-row"><label>Add-on 截止（实际开局后分钟，0 不限）</label><input v-model.number="cfg.liveEventRules.addOnCutoffMinutes" type="number" min="0" step="1" class="st-input" /></div></div>
+          <div class="hint">卡数、发码、次数和截止均在建赛时冻结。游戏卡张数为 0 表示关闭对应事件；Rebuy 须先记录筹码归零，Add-on 不改变在场人数。两者均不单独收 POS 现金。</div>
+        </template>
+        <template v-else>
         <div class="section-title">入场券</div>
         <div class="form-grid"><div class="form-row"><label>创建页展示</label><select v-model.number="cfg.entryTicket.displayItemId" class="st-select"><option v-for="i in itemOptions()" :key="i.id" :value="i.id">{{ i.name }}（#{{ i.id }}）</option></select></div><div class="form-row"><label>展示数量</label><input v-model.number="cfg.entryTicket.displayCount" type="number" min="1" class="st-input" /></div></div>
         <div class="form-row"><label>扣减顺序</label><div v-for="(d,i) in cfg.entryTicket.deductOrder" :key="i" class="row-line"><span class="idx">{{ i+1 }}</span><select v-model.number="d.itemId" class="st-select"><option v-for="x in itemOptions()" :key="x.id" :value="x.id">{{ x.name }}</option></select><input v-model.number="d.count" type="number" min="1" class="st-input tiny" /><button class="st-btn link danger-text" @click="removeDeduct(i)">删除</button></div><button class="st-btn ghost sm" @click="addDeduct">+ 增加入场票项</button></div>
@@ -182,6 +210,7 @@ onMounted(async()=>{ await load(); openRequest() })
         <div class="form-grid"><div class="form-row"><label>Rebuy 次数上限</label><input v-model.number="cfg.rebuyLimit" type="number" min="0" class="st-input" /></div><div class="form-row"><label>允许欠费</label><label class="st-tiny"><input v-model="cfg.allowDebt" type="checkbox"/> 支持欠费报名/Rebuy</label></div></div>
         <div v-for="(r,i) in cfg.rebuyOptions" :key="i" class="row-line"><input v-model="r.label" class="st-input" placeholder="裁判端显示名称"/><select v-model.number="r.itemId" class="st-select"><option v-for="x in itemOptions()" :key="x.id" :value="x.id">{{ x.name }}</option></select><input v-model.number="r.count" type="number" min="1" class="st-input tiny"/><button class="st-btn link danger-text" @click="removeRebuy(i)">删除</button></div>
         <button class="st-btn ghost sm" @click="addRebuy">+ 增加 Rebuy 选项</button>
+        </template>
         <div class="form-grid" style="margin-top:10px"><div class="form-row"><label>筹码名称</label><input v-model="cfg.chipConfig.name" class="st-input"/></div><div class="form-row"><label>起始筹码</label><input v-model.number="cfg.chipConfig.initial" type="number" class="st-input"/></div></div>
         <div class="form-row"><label>Rebuy 提示</label><input v-model="cfg.chipConfig.rebuyTip" class="st-input"/></div>
       </div>

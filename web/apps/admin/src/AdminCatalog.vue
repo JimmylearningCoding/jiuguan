@@ -10,7 +10,8 @@ const msg = ref(''); const err = ref(''); const loading = ref(false)
 const catModal = ref(false); const itemModal = ref(false)
 const editingCat = ref<any>(null); const editingItem = ref<any>(null)
 const catForm = ref({ name:'', iconUrl:'', sort:0, status:1 })
-const itemForm = ref<any>({ categoryId:null, itemType:'PRODUCT', name:'', description:'', iconUrl:'', cashYuan:'', unitsPrice:'', sellStatus:1, sort:0, components:[] })
+const itemForm = ref<any>({ categoryId:null, itemType:'PRODUCT', name:'', description:'', iconUrl:'', skuCode:'', specsJson:'', cashYuan:'', unitsPrice:'', drinkCardItemId:null, sellStatus:1, sort:0, components:[] })
+const productSkus = ref<any[]>([])
 const uploadTarget = ref<'cat'|'item'>('item')
 const uploadInput = ref<HTMLInputElement | null>(null)
 
@@ -18,10 +19,11 @@ const visibleCategories = computed(() => categories.value.filter(c => c.status =
 const productItems = computed(() => items.value.filter(i => i.itemType !== 'DRINK_CARD'))
 const filtered = computed(() => productItems.value.filter(i => activeCat.value === null || Number(i.categoryId) === activeCat.value).sort((a,b)=>(a.sort||0)-(b.sort||0)||a.id-b.id))
 const drinkCard = computed(() => items.value.find(i => i.itemType === 'DRINK_CARD'))
+const drinkCards = computed(() => items.value.filter(i => i.itemType === 'DRINK_CARD' && i.sellStatus === 1))
 const currencyItems = computed(() => items.value.filter(i => ['TICKET','DRINK_CARD','PRODUCT','PACKAGE'].includes(i.itemType)))
 const itemName = (id:number) => items.value.find(i=>i.id===id)?.name || String(id)
 function money(c:any){ return c === null || c === undefined || c === '' ? '—' : '¥' + (Number(c)/100).toFixed(2) }
-function units(u:any){ return u === null || u === undefined || u === '' ? '—' : (Number(u)/1000).toFixed(2).replace(/\.00$/,'') + ' 酒卡' }
+function units(u:any){ return u === null || u === undefined || u === '' ? '—' : Number((Number(u)/1000).toFixed(3)) + ' 酒卡' }
 function sellText(i:any){ return i.sellStatus === 1 ? '售卖中' : '已下架' }
 function count(cat:number|null){ return cat === null ? items.value.length : items.value.filter(i=>Number(i.categoryId)===cat).length }
 
@@ -46,13 +48,22 @@ async function saveCat() {
 function openItem(i?: any) {
   editingItem.value = i || null
   const sku = i?.skus?.[0]
-  itemForm.value = i ? { categoryId:i.categoryId ?? null, itemType:i.itemType, name:i.name, description:i.description || '', iconUrl:i.iconUrl || '', cashYuan: sku?.cashPriceCent != null ? (sku.cashPriceCent/100).toFixed(2) : '', unitsPrice: sku?.unitsPrice ?? '', sellStatus:i.sellStatus ?? 1, sort:i.sort ?? 0, components:(i.components||[]).map((c:any)=>({...c})), optionGroups:(i.optionGroups||[]).map((g:any)=>({...g, values:(g.values||[]).join('\n')})) } : { categoryId:activeCat.value, itemType:'PRODUCT', name:'', description:'', iconUrl:'', cashYuan:'', unitsPrice:'', sellStatus:1, sort:(items.value.length+1)*10, components:[], optionGroups:[] }
+  productSkus.value = i?.itemType === 'PRODUCT' && i?.skus?.length
+    ? i.skus.map((s:any) => ({ skuCode:s.skuCode || '', specsJson:s.specsJson || '', unitsPrice:s.unitsPrice ?? '', drinkCardItemId:s.drinkCardItemId ?? null }))
+    : [{ skuCode:'', specsJson:'', unitsPrice:'', drinkCardItemId:drinkCards.value[0]?.id ?? null }]
+  itemForm.value = i ? { categoryId:i.categoryId ?? null, itemType:i.itemType, name:i.name, description:i.description || '', iconUrl:i.iconUrl || '', skuCode:sku?.skuCode || '', specsJson:sku?.specsJson || '', cashYuan: sku?.cashPriceCent != null ? (sku.cashPriceCent/100).toFixed(2) : '', unitsPrice: sku?.unitsPrice ?? '', drinkCardItemId:sku?.drinkCardItemId ?? drinkCards.value[0]?.id ?? null, sellStatus:i.sellStatus ?? 1, sort:i.sort ?? 0, components:(i.components||[]).map((c:any)=>({...c})), optionGroups:(i.optionGroups||[]).map((g:any)=>({...g, values:(g.values||[]).join('\n')})) } : { categoryId:activeCat.value, itemType:'PRODUCT', name:'', description:'', iconUrl:'', skuCode:'', specsJson:'', cashYuan:'', unitsPrice:'', drinkCardItemId:drinkCards.value[0]?.id ?? null, sellStatus:1, sort:(items.value.length+1)*10, components:[], optionGroups:[] }
   itemModal.value = true
 }
 async function saveItem() {
   if (!itemForm.value.name.trim()) { err.value='请输入商品名称'; return }
   try {
-    const skus = (itemForm.value.itemType === 'PACKAGE' || itemForm.value.cashYuan !== '' || itemForm.value.unitsPrice !== '') ? [{ skuCode:'SKU-'+(editingItem.value?.id || 'NEW'), specsJson:null, cashPriceCent: itemForm.value.cashYuan === '' ? null : Math.round(Number(itemForm.value.cashYuan)*100), unitsPrice: itemForm.value.unitsPrice === '' ? null : Number(itemForm.value.unitsPrice) }] : []
+    if (itemForm.value.itemType === 'PRODUCT' && (!productSkus.value.length || productSkus.value.some(s => !Number.isSafeInteger(Number(s.unitsPrice)) || Number(s.unitsPrice) <= 0 || !s.drinkCardItemId))) {
+      err.value='饮品每个规格都须配置正整数 Units 卡价和结算酒卡'; return
+    }
+    const hasSku = itemForm.value.itemType === 'PACKAGE' || itemForm.value.cashYuan !== '' || itemForm.value.unitsPrice !== ''
+    const skus = itemForm.value.itemType === 'PRODUCT'
+      ? productSkus.value.map((s,idx) => ({ skuCode:s.skuCode.trim() || `SKU-${editingItem.value?.id || 'NEW'}-${idx+1}`, specsJson:s.specsJson || null, cashPriceCent:null, unitsPrice:Number(s.unitsPrice), drinkCardItemId:Number(s.drinkCardItemId) }))
+      : hasSku ? [{ skuCode:itemForm.value.skuCode || 'SKU-'+(editingItem.value?.id || 'NEW'), specsJson:itemForm.value.specsJson || null, cashPriceCent: itemForm.value.cashYuan === '' ? null : Math.round(Number(itemForm.value.cashYuan)*100), unitsPrice: itemForm.value.unitsPrice === '' ? null : Number(itemForm.value.unitsPrice), drinkCardItemId:null }] : []
     const body:any = { categoryId:itemForm.value.categoryId || null, itemType:itemForm.value.itemType, name:itemForm.value.name, description:itemForm.value.description, iconUrl:itemForm.value.iconUrl, sellStatus:Number(itemForm.value.sellStatus), sort:Number(itemForm.value.sort)||0, skus, components:itemForm.value.itemType==='PACKAGE' ? itemForm.value.components : [] }
     body.optionGroups = (itemForm.value.optionGroups||[]).map((g:any)=>({name:g.name,selectionType:Number(g.selectionType)||1,sort:Number(g.sort)||0,values:String(g.values||'').split('\n').map((v:string)=>v.trim()).filter(Boolean)}))
     const r = editingItem.value ? await http.patch<ApiResult<any>>(`/v1/catalog/items/${editingItem.value.id}`, body) : await http.post<ApiResult<any>>('/v1/catalog/items', body)
@@ -67,6 +78,8 @@ async function move(i:any, delta:number) {
 }
 function addSpec(){ itemForm.value.optionGroups.push({name:'',selectionType:1,values:'',sort:(itemForm.value.optionGroups.length+1)*10}) }
 function removeSpec(i:number){ itemForm.value.optionGroups.splice(i,1) }
+function addProductSku(){ productSkus.value.push({skuCode:'',specsJson:'',unitsPrice:'',drinkCardItemId:drinkCards.value[0]?.id ?? null}) }
+function removeProductSku(i:number){ productSkus.value.splice(i,1) }
 function addComponent() { itemForm.value.components.push({ compItemId:currencyItems.value[0]?.id || null, compType:currencyItems.value[0]?.itemType || 'TICKET', quantity:1, expireDays:30 }) }
 function removeComponent(i:number){ itemForm.value.components.splice(i,1) }
 function chooseUpload(target:'cat'|'item'){ uploadTarget.value=target; uploadInput.value?.click() }
@@ -95,7 +108,7 @@ onMounted(load)
         <section class="items-side">
           <div class="st-panel-head"><div><h2>{{ activeCat===null ? '全部商品' : visibleCategories.find(c=>c.id===activeCat)?.name }} <span class="st-tiny">{{ filtered.length }} 项</span></h2></div><div class="st-inline"><input class="st-input" placeholder="搜索商品" style="width:160px" /><button class="st-btn primary sm" @click="openItem()">+ 新增商品</button></div></div>
           <div class="st-table-wrap"><table class="st-table"><thead><tr><th>顺序</th><th>图标</th><th>商品名称</th><th>简介</th><th>现金价</th><th>酒卡价</th><th>售卖</th><th>操作</th></tr></thead><tbody>
-            <tr v-for="(i,idx) in filtered" :key="i.id"><td><button class="sortbtn" :disabled="idx===0" @click="move(i,-1)">▲</button><button class="sortbtn" :disabled="idx===filtered.length-1" @click="move(i,1)">▼</button></td><td><div class="icon-box"><img v-if="i.iconUrl" :src="i.iconUrl" alt="" /><span v-else>♠</span></div></td><td><b>{{ i.name }}</b><div class="st-tiny">{{ i.itemType }}</div></td><td class="desc">{{ i.description || '—' }}</td><td>{{ money(i.skus?.[0]?.cashPriceCent) }}</td><td>{{ units(i.skus?.[0]?.unitsPrice) }}</td><td><span class="st-tag" :class="i.sellStatus===1?'green':'gray'">{{ sellText(i) }}</span></td><td><button class="st-btn link" @click="openItem(i)">编辑</button><button class="st-btn link" @click="openItem(i); chooseUpload('item')">上传图片</button><button class="st-btn link danger-text" @click="disable(i)">删除</button></td></tr>
+            <tr v-for="(i,idx) in filtered" :key="i.id"><td><button class="sortbtn" :disabled="idx===0" @click="move(i,-1)">▲</button><button class="sortbtn" :disabled="idx===filtered.length-1" @click="move(i,1)">▼</button></td><td><div class="icon-box"><img v-if="i.iconUrl" :src="i.iconUrl" alt="" /><span v-else>♠</span></div></td><td><b>{{ i.name }}</b><div class="st-tiny">{{ i.itemType }}</div></td><td class="desc">{{ i.description || '—' }}</td><td>{{ i.itemType==='PRODUCT' && (i.skus?.length || 0)>1 ? `${i.skus.length} 个规格` : units(i.skus?.[0]?.unitsPrice) }}</td><td><span class="st-tag" :class="i.sellStatus===1?'green':'gray'">{{ sellText(i) }}</span></td><td><button class="st-btn link" @click="openItem(i)">编辑</button><button class="st-btn link" @click="openItem(i); chooseUpload('item')">上传图片</button><button class="st-btn link danger-text" @click="disable(i)">删除</button></td></tr>
           </tbody></table><div v-if="!filtered.length" class="st-empty" style="margin:12px">该品类暂无商品，点击「新增商品」开始配置。</div></div>
         </section>
       </div>
@@ -112,7 +125,8 @@ onMounted(load)
       <div class="form-grid"><div class="form-row"><label>所属品类</label><select v-model.number="itemForm.categoryId" class="st-select"><option :value="null">未分类</option><option v-for="c in visibleCategories" :key="c.id" :value="c.id">{{ c.name }}</option></select></div><div class="form-row"><label>商品类型</label><select v-model="itemForm.itemType" class="st-select"><option value="PRODUCT">普通商品</option><option value="TICKET">券</option><option value="DRINK_CARD">酒卡</option><option value="PACKAGE">套餐</option></select></div></div>
       <div class="form-row"><label>商品名称</label><input v-model="itemForm.name" class="st-input" maxlength="40" placeholder="商品名称"/></div>
       <div class="form-row"><label>商品简介</label><textarea v-model="itemForm.description" class="st-input" maxlength="120" placeholder="商品简介" style="height:60px;width:100%;padding:8px"/></div>
-      <div class="form-grid"><div class="form-row"><label>现金售价（元）</label><input v-model="itemForm.cashYuan" class="st-input" type="number" placeholder="留空则不支持现金购买"/></div><div class="form-row"><label>酒卡价（Units，1000=1 张）</label><input v-model="itemForm.unitsPrice" class="st-input" type="number" placeholder="例如 5000 = 5 张"/></div></div>
+      <div v-if="itemForm.itemType==='PRODUCT'" class="st-panel inner"><div class="st-panel-head"><b>饮品规格与酒卡价</b><button class="st-btn ghost sm" @click="addProductSku">+ 新增规格</button></div><div class="st-tiny">1000 Units = 1 张酒卡；每个规格单独设价。编辑时会保留此处列出的全部规格。</div><div v-for="(s,idx) in productSkus" :key="idx" class="product-sku"><div class="st-panel-head"><b>规格 {{ idx+1 }}</b><button class="st-btn link danger-text" @click="removeProductSku(idx)">删除规格</button></div><div class="form-grid"><div class="form-row"><label>规格编码</label><input v-model="s.skuCode" class="st-input" maxlength="40" placeholder="例如 WATER-500ML"/></div><div class="form-row"><label>规格说明（JSON，可选）</label><input v-model="s.specsJson" class="st-input" placeholder='例如 {"杯型":"大杯"}'/></div><div class="form-row"><label>每件酒卡价（Units）</label><input v-model="s.unitsPrice" class="st-input" type="number" min="1" step="1" placeholder="250=0.25 张"/></div><div class="form-row"><label>结算酒卡</label><select v-model.number="s.drinkCardItemId" class="st-select"><option :value="null">请选择酒卡</option><option v-for="card in drinkCards" :key="card.id" :value="card.id">{{ card.name }} · ID {{ card.id }}</option></select></div></div></div></div>
+      <div v-if="itemForm.itemType!=='PRODUCT'" class="form-grid"><div class="form-row"><label>现金售价（元）</label><input v-model="itemForm.cashYuan" class="st-input" type="number" placeholder="套餐使用；饮品禁止现金价"/></div><div class="form-row"><label>每件酒卡价（Units）</label><input v-model="itemForm.unitsPrice" class="st-input" type="number" min="1" step="1" placeholder="1000=1 张"/></div></div>
       <div class="form-grid"><div class="form-row"><label>商品图片</label><div class="st-inline"><input v-model="itemForm.iconUrl" class="st-input" placeholder="图片 URL 或上传"/><button class="st-btn ghost sm" @click="chooseUpload('item')">上传</button></div></div><div class="form-row"><label>排序</label><input v-model.number="itemForm.sort" class="st-input" type="number"/></div></div>
       <div class="st-inline" style="margin:8px 0"><label class="st-tiny"><input v-model="itemForm.sellStatus" type="checkbox" :true-value="1" :false-value="0"/> 是否售卖</label></div>
       <div v-if="itemForm.itemType!=='PACKAGE'" class="st-panel inner"><div class="st-panel-head"><b>商品规格</b><button class="st-btn ghost sm" @click="addSpec">+ 新增规格组</button></div><div v-for="(g,idx) in itemForm.optionGroups" :key="idx" class="spec-row"><input v-model="g.name" class="st-input" placeholder="规格名，如：杯型"/><select v-model.number="g.selectionType" class="st-select"><option :value="1">单选</option><option :value="2">多选</option></select><textarea v-model="g.values" class="st-input" placeholder="规格值，每行一项&#10;例如：&#10;小杯&#10;大杯" style="height:58px;flex:1;min-width:150px;padding:7px"></textarea><button class="st-btn link" @click="removeSpec(idx)">删除</button></div><div v-if="!itemForm.optionGroups.length" class="st-tiny">当前商品无规格，可直接加入购物车。配置后客户端需先选规格再加入购物车。</div></div>
@@ -123,5 +137,6 @@ onMounted(load)
 </template>
 
 <style scoped>
+.product-sku{padding:10px 0;border-top:1px solid var(--st-border);margin-top:10px}
 .tabs{display:flex;gap:4px;border-bottom:1px solid var(--st-border);margin-bottom:14px;align-items:center}.tabs button{border:0;background:transparent;color:var(--st-muted);padding:8px 14px;border-bottom:2px solid transparent}.tabs button.on{color:var(--st-text);border-bottom-color:var(--st-accent)}.st-spacer{flex:1}.catalog-grid{display:grid;grid-template-columns:220px 1fr;gap:14px}.cat-side{border-right:1px solid var(--st-border);padding-right:12px}.cat-item{display:flex;align-items:center;gap:6px;width:100%;border:0;background:transparent;color:var(--st-muted);padding:8px 6px;border-radius:5px;text-align:left;font-size:12px}.cat-item span{flex:1}.cat-item b{font-size:10px;color:var(--st-muted-2);font-weight:400}.cat-item.on{background:var(--st-accent-soft);color:var(--st-text)}.cat-item i{font-style:normal;font-size:11px;color:var(--st-muted-2)}.items-side{min-width:0}.icon-box{width:36px;height:36px;border-radius:4px;border:1px solid var(--st-border);display:grid;place-items:center;overflow:hidden;background:#0b0b0b;color:#5a4a30}.icon-box img{width:100%;height:100%;object-fit:cover}.desc{max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.sortbtn{border:1px solid var(--st-border);background:#0b0b0b;color:var(--st-muted);border-radius:3px;padding:1px 4px;font-size:9px;margin-right:2px}.danger-text{color:#f08a8f!important}.card-info .st-panel.inner{padding:12px}.big{font-size:22px;display:block;margin-top:3px}.spec-row{display:flex;gap:6px;align-items:flex-start;margin:6px 0}.spec-row .st-input{width:140px}.form-row{margin-bottom:10px}.form-row label{display:block;font-size:10px;color:var(--st-muted);margin-bottom:4px}.form-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.st-modal-bg{position:fixed;inset:0;background:#000000d9;z-index:80;display:flex;align-items:center;justify-content:center;padding:20px}.st-modal{width:min(560px,100%);max-height:90vh;overflow:auto;background:#111;border:1px solid var(--st-border-2);border-radius:12px;padding:18px}.st-modal.wide{width:min(760px,100%)}textarea.st-input{resize:vertical}@media(max-width:900px){.catalog-grid{grid-template-columns:1fr}.cat-side{border-right:0;border-bottom:1px solid var(--st-border);padding-bottom:10px}.form-grid{grid-template-columns:1fr}}
 </style>

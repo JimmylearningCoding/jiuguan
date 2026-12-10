@@ -46,9 +46,19 @@ http.interceptors.response.use(
 export async function login(username: string, password: string, platform = false, tenantCode = 'somtop', terminal = 'admin') {
   const url = platform ? '/platform/v1/auth/login' : '/v1/auth/login'
   const body = platform ? { username, password, mfaCode: '123456' } : { username, password, tenantCode, terminal }
-  const res = await http.post<ApiResult<{ accessToken: string; expiresIn: number }>>(url, body)
+  const res = await http.post<ApiResult<{ accessToken: string; expiresIn: number; user?: { storeId?: number } }>>(url, body)
   if (res.code !== 0) throw new Error(res.message)
   sessionStorage.setItem('somtop.accessToken', res.data.accessToken)
+  if (res.data.user?.storeId) sessionStorage.setItem('somtop.storeId', String(res.data.user.storeId))
+  else sessionStorage.removeItem('somtop.storeId')
+  return res.data
+}
+
+export async function switchStore(storeId: number) {
+  const res = await http.post<ApiResult<{ accessToken: string; expiresIn: number; user?: { storeId?: number } }>>('/v1/auth/switch-store', { storeId })
+  if (res.code !== 0) throw new Error(res.message)
+  sessionStorage.setItem('somtop.accessToken', res.data.accessToken)
+  sessionStorage.setItem('somtop.storeId', String(storeId))
   return res.data
 }
 
@@ -78,6 +88,22 @@ export async function customerLogin(storeId: number, phone: string, code: string
   const res = await http.post<ApiResult<{ accessToken: string; expiresIn: number; customer: unknown }>>('/v1/customer/auth/login', { storeId, phone, code })
   if (res.code !== 0) throw new Error(res.message)
   sessionStorage.setItem('somtop.accessToken', res.data.accessToken)
+  sessionStorage.setItem('somtop.storeId', String(storeId))
+  return res.data
+}
+
+export async function customerStores(storeId?: number) {
+  const query = storeId ? `?storeId=${encodeURIComponent(storeId)}` : ''
+  const res = await http.get<ApiResult<Array<{ id: number; name: string; address?: string; status: number }>>>(`/v1/customer/stores${query}`)
+  if (res.code !== 0) throw new Error(res.message)
+  return res.data
+}
+
+export async function customerSwitchStore(storeId: number) {
+  const res = await http.post<ApiResult<{ accessToken: string; expiresIn: number; customer: unknown }>>('/v1/customer/auth/switch-store', { storeId })
+  if (res.code !== 0) throw new Error(res.message)
+  sessionStorage.setItem('somtop.accessToken', res.data.accessToken)
+  sessionStorage.setItem('somtop.storeId', String(storeId))
   return res.data
 }
 

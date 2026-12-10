@@ -116,6 +116,38 @@ public class GiftService {
         return jdbc.queryForList(sql + " ORDER BY v.id DESC", args.toArray());
     }
 
+    public Map<String, Object> lookupVoucher(String code) {
+        if (code == null || code.isBlank()) throw new BusinessException(ErrorCode.BAD_REQUEST, "请输入礼包码");
+        List<Map<String, Object>> rows = jdbc.queryForList("SELECT v.id,v.code,v.status,v.gift_id AS giftId,v.content_snapshot_json AS contentSnapshotJson,v.expire_at AS expireAt,g.name AS giftName,g.status AS giftStatus,p.sid AS playerSid,p.name AS playerName " +
+                "FROM mk_gift_voucher v JOIN mk_gift g ON g.id=v.gift_id AND g.tenant_id=v.tenant_id AND g.store_id=v.store_id " +
+                "JOIN as_player p ON p.id=v.player_id AND p.tenant_id=v.tenant_id AND p.store_id=v.store_id " +
+                "WHERE v.tenant_id=? AND v.store_id=? AND v.code=? AND v.deleted_at IS NULL LIMIT 1", tenantId(), storeId(), code.trim());
+        if (rows.isEmpty()) throw new BusinessException(ErrorCode.NOT_FOUND, "礼包码不存在");
+        Map<String, Object> voucher = new LinkedHashMap<>(rows.get(0));
+        Object expire = voucher.get("expireAt");
+        boolean expired = expire instanceof Timestamp timestamp ? timestamp.toLocalDateTime().isBefore(LocalDateTime.now()) :
+                expire instanceof LocalDateTime localTime && localTime.isBefore(LocalDateTime.now());
+        List<Map<String, Object>> rewards = parseContents(voucher.remove("contentSnapshotJson"));
+        if (rewards.isEmpty()) rewards = contents(((Number) voucher.get("giftId")).longValue());
+        boolean stockAvailable = true;
+        Map<Long, Integer> stockNeeded = new HashMap<>();
+        for (Map<String, Object> reward : rewards) {
+            if (!Set.of("PHYSICAL", "PRODUCT").contains(String.valueOf(reward.get("rewardType"))) || reward.get("rewardItemId") == null) continue;
+            long itemId = ((Number) reward.get("rewardItemId")).longValue();
+            int quantity = reward.get("quantity") == null ? 1 : ((Number) reward.get("quantity")).intValue();
+            stockNeeded.merge(itemId, quantity, Integer::sum);
+        }
+        for (Map.Entry<Long, Integer> need : stockNeeded.entrySet()) {
+            Integer stock = jdbc.queryForObject("SELECT COALESCE(MAX(stock),0) FROM mk_reward_product WHERE id=? AND tenant_id=? AND store_id=? AND deleted_at IS NULL", Integer.class,
+                    need.getKey(), tenantId(), storeId());
+            if (stock == null || stock < need.getValue()) { stockAvailable = false; break; }
+        }
+        voucher.put("stockAvailable", stockAvailable);
+        voucher.put("redeemable", ((Number) voucher.get("status")).intValue() == 0 && !expired && stockAvailable);
+        voucher.put("expired", expired);
+        return voucher;
+    }
+
     @Transactional
     public Map<String, Object> redeem(String idemKey, String code) {
         if (idemKey == null || idemKey.isBlank()) throw new BusinessException(ErrorCode.BAD_REQUEST, "缺少 Idempotency-Key");

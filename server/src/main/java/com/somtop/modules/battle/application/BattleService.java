@@ -41,13 +41,14 @@ public class BattleService {
     private final ObjectMapper objectMapper;
     private final AuditService auditService;
     private final RankRewardService rankRewardService;
+    private final BattleTableAssignmentService tableAssignments;
     private final JdbcTemplate jdbc;
 
     public BattleService(BattleMapper battleMapper, BattleTableMapper tableMapper, BattlePlayerMapper playerMapper,
                          BattleActionMapper actionMapper, WorkLogMapper workLogMapper, TemplateMapper templateMapper,
                          RoomMapper roomMapper, PlayerMapper appPlayerMapper, AssetService assetService,
                          MembershipMapper membershipMapper, ObjectMapper objectMapper, AuditService auditService,
-                         RankRewardService rankRewardService, JdbcTemplate jdbc) {
+                         RankRewardService rankRewardService, BattleTableAssignmentService tableAssignments, JdbcTemplate jdbc) {
         this.battleMapper = battleMapper;
         this.tableMapper = tableMapper;
         this.playerMapper = playerMapper;
@@ -61,6 +62,7 @@ public class BattleService {
         this.objectMapper = objectMapper;
         this.auditService = auditService;
         this.rankRewardService = rankRewardService;
+        this.tableAssignments = tableAssignments;
         this.jdbc = jdbc;
     }
 
@@ -90,26 +92,66 @@ public class BattleService {
         if (battle == null) throw new BusinessException(ErrorCode.NOT_FOUND, "比赛不存在");
         List<BattleTableVO> tables = tableMapper.listByBattle(TenantContext.tenantId(), TenantContext.storeId(), id)
                 .stream().map(t -> new BattleTableVO(t.id, t.roomId, t.tableName, t.seatCount)).toList();
-        List<PlayerVO> players = playerMapper.listByBattle(TenantContext.tenantId(), TenantContext.storeId(), id)
-                .stream().map(p -> new PlayerVO(p.id, p.playerId, p.sid, p.name, p.phone, p.tableId, p.seatNo,
-                        p.status, p.rebuyCount, p.rankNo, p.score, p.ticketStatus)).toList();
         JsonNode snapshot = parse(battle.snapshotJson);
         JsonNode config = snapshot.path("config");
+        List<BattlePlayerView> playerRows = playerMapper.listByBattle(TenantContext.tenantId(), TenantContext.storeId(), id);
+        Map<Long, Long> balances = gameCardBalances(playerRows, config.path("gameCard").path("itemId").asLong(0));
+        List<PlayerVO> players = playerRows.stream().map(p -> new PlayerVO(p.id, p.playerId, p.sid, p.name, p.phone,
+                p.tableId, p.seatNo, p.status, p.rebuyCount, p.rankNo, p.score, p.ticketStatus,
+                p.chips == null ? 0 : p.chips, p.addOnCount == null ? 0 : p.addOnCount,
+                balances.getOrDefault(p.playerId, 0L))).toList();
         List<Long> roomIds = new ArrayList<>();
         snapshot.path("roomIds").forEach(n -> roomIds.add(n.asLong()));
         return new BattleDetailVO(toVO(battle), tables, players, config, roomIds);
     }
 
+    private Map<Long, Long> gameCardBalances(List<BattlePlayerView> players, long itemId) {
+        if (itemId <= 0 || players.isEmpty()) return Map.of();
+        String placeholders = String.join(",", Collections.nCopies(players.size(), "?"));
+        List<Object> args = new ArrayList<>();
+        args.add(TenantContext.tenantId()); args.add(TenantContext.storeId()); args.add(itemId);
+        players.forEach(p -> args.add(p.playerId));
+        Map<Long, Long> result = new HashMap<>();
+        List<Map<String, Object>> rows = jdbc.queryForList("SELECT player_id,COALESCE(SUM(remaining),0) AS balance FROM as_item_batch " +
+                        "WHERE tenant_id=? AND store_id=? AND item_id=? AND remaining>0 AND deleted_at IS NULL " +
+                        "AND (expire_at IS NULL OR expire_at>NOW(3)) AND player_id IN (" + placeholders + ") GROUP BY player_id",
+                args.toArray());
+        for (Map<String, Object> row : rows) {
+            result.put(((Number) row.get("player_id")).longValue(), ((Number) row.get("balance")).longValue());
+        }
+        return result;
+    }
+
     @Transactional
-    public BattleDetailVO create(CreateBattleRequest req) {
+    public BattleDetailVO create(CreateBattleRequest req, String idemKey) {
+        if (idemKey != null && !idemKey.isBlank()) {
+            BattleActionEntity previous = actionMapper.findByIdem(idemKey);
+            if (previous != null) return priorCreate(previous);
+        }
         BattleTemplateEntity template = templateMapper.findOne(req.templateId(), TenantContext.tenantId(), TenantContext.storeId());
         if (template == null || template.status == null || template.status != 1) {
             throw new BusinessException(ErrorCode.BUSINESS_ERROR, "比赛模板不可用");
         }
+        if (req.roomIds() == null || req.roomIds().stream().anyMatch(Objects::isNull)
+                || req.roomIds().stream().distinct().count() != req.roomIds().size()) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "牌桌不能重复或为空");
+        }
+        if (("SINGLE".equalsIgnoreCase(template.tableMode) && req.roomIds().size() != 1)
+                || ("MULTI".equalsIgnoreCase(template.tableMode) && req.roomIds().size() < 2)) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "牌桌数量与比赛模板不符");
+        }
+        if (req.openTime() != null && req.startTime() != null && !req.startTime().isAfter(req.openTime())) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "开局时间必须晚于开放报名时间");
+        }
         List<RoomEntity> rooms = new ArrayList<>();
-        for (Long roomId : req.roomIds()) {
-            RoomEntity room = roomMapper.findOne(roomId, TenantContext.tenantId(), TenantContext.storeId());
+        // 按 ID 顺序锁牌桌，避免两次并发建赛各自通过占用检查。
+        for (Long roomId : req.roomIds().stream().sorted().toList()) {
+            RoomEntity room = roomMapper.lockOne(roomId, TenantContext.tenantId(), TenantContext.storeId());
             if (room == null || room.status == null || room.status != 1) throw new BusinessException(ErrorCode.BAD_REQUEST, "牌桌不存在");
+            if (idemKey != null && !idemKey.isBlank()) {
+                BattleActionEntity previous = actionMapper.findByIdem(idemKey);
+                if (previous != null) return priorCreate(previous);
+            }
             if (battleMapper.countActiveByRoom(TenantContext.tenantId(), TenantContext.storeId(), roomId) > 0) {
                 throw new BusinessException(ErrorCode.BUSINESS_ERROR, "牌桌已被进行中的比赛占用：" + room.name);
             }
@@ -135,9 +177,17 @@ public class BattleService {
             table.roomId = room.id; table.tableName = room.name; table.seatCount = room.seatCount;
             tableMapper.insert(table);
         }
-        action(battle.id, null, "CREATE", Map.of("templateId", template.id, "rooms", req.roomIds()), null);
+        action(battle.id, null, "CREATE", Map.of("templateId", template.id, "rooms", req.roomIds()), idemKey);
         auditService.record("BATTLE_CREATE", "BATTLE", battle.id, 1, Map.of("name", battle.name, "templateId", template.id));
         return detail(battle.id);
+    }
+
+    private BattleDetailVO priorCreate(BattleActionEntity previous) {
+        if (!"CREATE".equals(previous.actionType) || !Objects.equals(previous.tenantId, TenantContext.tenantId())
+                || !Objects.equals(previous.storeId, TenantContext.storeId())) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "幂等键已被其他操作使用");
+        }
+        return detail(previous.battleId);
     }
 
     @Transactional
@@ -167,12 +217,27 @@ public class BattleService {
 
     @Transactional
     public BattleDetailVO join(Long id, JoinRequest req) {
-        BattleEntity battle = lock(id);
-        if (battle.status != 0 && battle.status != 1) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "当前状态不可报名");
         PlayerEntity player = appPlayerMapper.findEntityBySid(TenantContext.tenantId(), TenantContext.storeId(), req.sid());
         if (player == null) throw new BusinessException(ErrorCode.NOT_FOUND, "玩家不存在");
+        return joinPlayer(id, player, false);
+    }
+
+    @Transactional
+    public void joinCustomer(Long id) {
+        PlayerEntity player = appPlayerMapper.findByCustomer(TenantContext.tenantId(), TenantContext.storeId(), TenantContext.userId());
+        if (player == null) throw new BusinessException(ErrorCode.NOT_FOUND, "玩家资产尚未开通");
+        joinPlayer(id, player, true);
+    }
+
+    private BattleDetailVO joinPlayer(Long id, PlayerEntity player, boolean selfService) {
+        BattleEntity battle = lock(id);
+        if (battle.status != 0 && battle.status != 1) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "当前状态不可报名");
         BattlePlayerEntity existing = playerMapper.find(TenantContext.tenantId(), TenantContext.storeId(), id, player.id);
         if (existing != null) return detail(id);
+        if (selfService && battle.openTime != null && LocalDateTime.now().isBefore(battle.openTime))
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "报名尚未开放");
+        if (selfService && battle.startTime != null && !LocalDateTime.now().isBefore(battle.startTime))
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "报名已截止");
 
         int capacity = tableMapper.listByBattle(TenantContext.tenantId(), TenantContext.storeId(), id).stream()
                 .mapToInt(t -> t.seatCount).sum();
@@ -182,7 +247,18 @@ public class BattleService {
 
         BattleConfig config = config(battle);
         String ticketStatus = "UNPAID";
-        if (config.ticketItemId() != null) {
+        JsonNode gameCard = parse(battle.snapshotJson).path("config").path("gameCard");
+        if (gameCard.isObject()) {
+            long itemId = gameCard.path("itemId").asLong(0);
+            int qty = gameCard.path("entryQty").asInt(0);
+            if (itemId <= 0 || qty <= 0) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "比赛游戏卡配置无效");
+            assetService.consumeItemForBiz(TenantContext.tenantId(), TenantContext.storeId(), player.id,
+                    itemId, qty, "BATTLE_JOIN", "BATTLE-" + id,
+                    "battle:" + id + ":join:" + player.id, "比赛报名扣游戏卡");
+            ticketStatus = "PAID";
+        } else if (selfService) {
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "该比赛尚未配置游戏卡报名");
+        } else if (config.ticketItemId() != null) {
             try {
                 assetService.consumeItemForBiz(TenantContext.tenantId(), TenantContext.storeId(), player.id,
                         config.ticketItemId(), config.ticketQtyOrDefault(), "BATTLE_JOIN", "BATTLE-" + id,
@@ -200,7 +276,8 @@ public class BattleService {
         }
         BattlePlayerEntity bp = new BattlePlayerEntity();
         bp.tenantId = battle.tenantId; bp.storeId = battle.storeId; bp.battleId = id;
-        bp.playerId = player.id; bp.status = 0; bp.rebuyCount = 0; bp.rankNo = null; bp.score = 0;
+        bp.playerId = player.id; bp.status = 0; bp.chips = initialChips(battle, config);
+        bp.rebuyCount = 0; bp.addOnCount = 0; bp.rankNo = null; bp.score = 0;
         bp.ticketStatus = ticketStatus; bp.joinedAt = LocalDateTime.now(); bp.version = 1;
         playerMapper.insert(bp);
         action(id, player.id, "JOIN", Map.of("sid", player.sid, "ticketStatus", ticketStatus), null);
@@ -210,22 +287,39 @@ public class BattleService {
 
     @Transactional
     public BattleDetailVO seat(Long id, String sid, SeatRequest req) {
-        BattleEntity battle = lock(id);
-        if (battle.status != 0 && battle.status != 1 && battle.status != 2) {
-            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "当前状态不可选座");
-        }
         PlayerEntity player = appPlayerMapper.findEntityBySid(TenantContext.tenantId(), TenantContext.storeId(), sid);
         if (player == null) throw new BusinessException(ErrorCode.NOT_FOUND, "玩家不存在");
+        return seatPlayer(id, player, req, false);
+    }
+
+    @Transactional
+    public void seatCustomer(Long id, SeatRequest req, Long roomId) {
+        PlayerEntity player = appPlayerMapper.findByCustomer(TenantContext.tenantId(), TenantContext.storeId(), TenantContext.userId());
+        if (player == null) throw new BusinessException(ErrorCode.NOT_FOUND, "玩家资产尚未开通");
+        seatPlayer(id, player, req, true, roomId);
+    }
+
+    private BattleDetailVO seatPlayer(Long id, PlayerEntity player, SeatRequest req, boolean selfService) {
+        return seatPlayer(id, player, req, selfService, null);
+    }
+
+    private BattleDetailVO seatPlayer(Long id, PlayerEntity player, SeatRequest req, boolean selfService, Long roomId) {
+        BattleEntity battle = lock(id);
+        if (battle.status != 1 && (selfService || battle.status != 2))
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "仅开放落座时可选座");
         BattlePlayerEntity bp = playerMapper.lock(TenantContext.tenantId(), TenantContext.storeId(), id, player.id);
         if (bp == null) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "玩家未报名");
         if (bp.status == 3 || bp.status == 4) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "玩家已退赛/移除");
-        if (battle.status == 2 && bp.tableId != null) {
-            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "进行中只能给未落座/掉落玩家补座");
-        }
         BattleTableEntity table = tableMapper.findOne(req.tableId(), TenantContext.tenantId(), TenantContext.storeId(), id);
-        if (table == null) throw new BusinessException(ErrorCode.NOT_FOUND, "牌桌不存在");
+        if (table == null || (selfService && !Objects.equals(table.roomId, roomId)))
+            throw new BusinessException(ErrorCode.NOT_FOUND, "二维码对应的牌桌不属于本场比赛");
         if (req.seatNo() < 1 || req.seatNo() > table.seatCount) throw new BusinessException(ErrorCode.BAD_REQUEST, "座位号越界");
-        if (playerMapper.seatOccupied(TenantContext.tenantId(), TenantContext.storeId(), id, table.id, req.seatNo()) > 0) {
+        if (bp.tableId != null) {
+            if (bp.status == 1 && Objects.equals(bp.tableId, table.id) && Objects.equals(bp.seatNo, req.seatNo())) return detail(id);
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "玩家已有座位，请联系店长处理换座");
+        }
+        if (selfService && bp.status != 0) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "当前参赛状态不可自行落座");
+        if (!playerMapper.lockOccupiedSeat(TenantContext.tenantId(), TenantContext.storeId(), id, table.id, req.seatNo()).isEmpty()) {
             throw new BusinessException(ErrorCode.BUSINESS_ERROR, "座位已占用");
         }
         bp.tableId = table.id; bp.seatNo = req.seatNo(); bp.status = 1; bp.seatedAt = LocalDateTime.now();
@@ -235,110 +329,297 @@ public class BattleService {
     }
 
     @Transactional
-    public BattleDetailVO rebuy(Long id, RebuyRequest req, String idemKey) {
-        BattleActionEntity idem = requireIdem(idemKey);
-        if (idem != null) return detail(id);
+    public BattleDetailVO zeroChips(Long id, String sid, Long tableId, String idemKey) {
+        return playerEvent(id, sid, tableId, "CHIPS_ZERO", idemKey);
+    }
+
+    @Transactional
+    public BattleDetailVO rebuy(Long id, String sid, Long tableId, String idemKey) {
+        return playerEvent(id, sid, tableId, "REBUY", idemKey);
+    }
+
+    @Transactional
+    public BattleDetailVO addOn(Long id, String sid, Long tableId, String idemKey) {
+        return playerEvent(id, sid, tableId, "ADD_ON", idemKey);
+    }
+
+    private BattleDetailVO playerEvent(Long id, String sid, Long tableId, String type, String idemKey) {
+        if (tableId == null) throw new BusinessException(ErrorCode.BAD_REQUEST, "请选择玩家原牌桌");
+        requireIdemKey(idemKey);
         BattleEntity battle = lock(id);
-        requireStatus(battle, 2, "只有进行中的比赛可 Rebuy");
-        PlayerEntity player = appPlayerMapper.findEntityBySid(TenantContext.tenantId(), TenantContext.storeId(), req.sid());
+        PlayerEntity player = appPlayerMapper.findEntityBySid(TenantContext.tenantId(), TenantContext.storeId(), sid);
         if (player == null) throw new BusinessException(ErrorCode.NOT_FOUND, "玩家不存在");
+        BattleActionEntity previous = actionMapper.findByIdem(idemKey);
+        if (previous != null) return replayPlayerEvent(previous, id, player.id, type);
+        requireStatus(battle, 2, "只有进行中的比赛可执行玩家现场操作");
         BattlePlayerEntity bp = playerMapper.lock(TenantContext.tenantId(), TenantContext.storeId(), id, player.id);
         if (bp == null) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "玩家未报名");
-        if (bp.status == 3 || bp.status == 4) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "玩家已退赛/移除");
-        BattleConfig config = config(battle);
-        int limit = config.rebuyLimitOrDefault();
-        int storeLimit = storeRebuyLimit();
-        if (storeLimit > 0 && (limit <= 0 || storeLimit < limit)) limit = storeLimit;
-        if (limit > 0 && bp.rebuyCount >= limit) {
-            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "Rebuy 次数已达上限");
-        }
-        if (config.rebuyItemId() != null) {
-            try {
-                assetService.consumeItemForBiz(TenantContext.tenantId(), TenantContext.storeId(), player.id,
-                        config.rebuyItemId(), config.rebuyQtyOrDefault(), "REBUY", "BATTLE-" + id,
-                        "battle:" + id + ":rebuy:" + player.id + ":" + (bp.rebuyCount + 1), "比赛 Rebuy 扣票");
-            } catch (BusinessException e) {
-                if (config.allowDebtOrDefault()) {
-                    assetService.createDebtForBiz(TenantContext.tenantId(), TenantContext.storeId(), player.id,
-                            config.rebuyQtyOrDefault() * 100L, "REBUY", "BATTLE-" + id, "比赛 Rebuy 欠费");
-                } else {
-                    throw e;
-                }
-            }
-        }
-        bp.rebuyCount = bp.rebuyCount + 1; bp.status = 1;
-        playerMapper.updateById(bp);
-        action(id, player.id, "REBUY", Map.of("rebuyCount", bp.rebuyCount), idemKey);
-        auditService.record("BATTLE_REBUY", "BATTLE", id, 1, Map.of("playerId", player.id, "rebuyCount", bp.rebuyCount));
-        return detail(id);
-    }
-
-    @Transactional
-    public BattleDetailVO drop(Long id, String sid) {
-        BattleEntity battle = lock(id); requireStatus(battle, 2, "只有进行中的比赛可掉落");
-        BattlePlayerEntity bp = requirePlayer(id, sid);
         requireSeated(bp);
+        long assignmentId = tableAssignments.requireLiveTableAccess(id, bp.tableId, bp.playerId, type);
+        requireOriginalSeat(bp, tableId);
+
+        if ("CHIPS_ZERO".equals(type)) {
+            if (chips(bp) == 0) return detail(id);
+            long before = chips(bp);
+            bp.chips = 0L;
+            playerMapper.updateById(bp);
+            action(id, player.id, type, Map.of("tableId", bp.tableId, "seatNo", bp.seatNo,
+                    "chipsBefore", before, "chipsAfter", 0, "assignmentId", assignmentId), idemKey);
+            auditService.record("BATTLE_CHIPS_ZERO", "BATTLE", id, 1,
+                    Map.of("playerId", player.id, "tableId", bp.tableId, "seatNo", bp.seatNo, "assignmentId", assignmentId));
+            return detail(id);
+        }
+
+        JsonNode config = parse(battle.snapshotJson).path("config");
+        JsonNode card = config.path("gameCard");
+        String qtyField = "REBUY".equals(type) ? "rebuyQty" : "addOnQty";
+        String chipsField = "REBUY".equals(type) ? "rebuyChips" : "addOnChips";
+        String limitField = "REBUY".equals(type) ? "rebuyLimit" : "addOnLimit";
+        String cutoffField = "REBUY".equals(type) ? "rebuyCutoffMinutes" : "addOnCutoffMinutes";
+        long itemId = card.path("itemId").asLong(0);
+        long qty = card.path(qtyField).asLong(0);
+        long issuedChips = config.path("chipConfig").path(chipsField).asLong(0);
+        if (!card.isObject() || itemId <= 0 || qty <= 0 || issuedChips <= 0) {
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "本场未启用该游戏卡现场事件或配置不完整");
+        }
+        if ("REBUY".equals(type) && chips(bp) != 0) {
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "请先现场核实并记录玩家筹码归零");
+        }
+        int count = "REBUY".equals(type) ? (bp.rebuyCount == null ? 0 : bp.rebuyCount) : (bp.addOnCount == null ? 0 : bp.addOnCount);
+        int limit = config.path("liveEventRules").path(limitField).asInt(0);
+        if (limit > 0 && count >= limit) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "该现场事件次数已达本场上限");
+        requireEventCutoff(battle, config.path("liveEventRules").path(cutoffField).asInt(0));
+
+        int nextCount = count + 1;
+        String bizType = "REBUY".equals(type) ? "BATTLE_REBUY" : "BATTLE_ADD_ON";
+        String eventKey = "battle:" + id + ":" + type.toLowerCase(Locale.ROOT) + ":" + player.id + ":" + nextCount;
+        assetService.consumeItemForBiz(TenantContext.tenantId(), TenantContext.storeId(), player.id,
+                itemId, qty, bizType, "BATTLE-" + id, eventKey,
+                "REBUY".equals(type) ? "比赛 Rebuy 扣游戏卡" : "比赛 Add-on 扣游戏卡");
+        long before = chips(bp);
+        long after;
+        try { after = "REBUY".equals(type) ? issuedChips : Math.addExact(before, issuedChips); }
+        catch (ArithmeticException e) { throw new BusinessException(ErrorCode.BUSINESS_ERROR, "筹码数量超出可记录范围"); }
+        bp.chips = after;
+        if ("REBUY".equals(type)) bp.rebuyCount = nextCount; else bp.addOnCount = nextCount;
+        playerMapper.updateById(bp);
+        action(id, player.id, type, Map.of("tableId", bp.tableId, "seatNo", bp.seatNo,
+                "cardItemId", itemId, "cardQty", qty, "chipsBefore", before,
+                "chipsAdded", issuedChips, "chipsAfter", after, "count", nextCount, "assignmentId", assignmentId), idemKey);
+        auditService.record(bizType, "BATTLE", id, 1, Map.of("playerId", player.id, "tableId", bp.tableId,
+                "cardItemId", itemId, "cardQty", qty, "chipsAfter", after, "count", nextCount, "assignmentId", assignmentId));
+        return detail(id);
+    }
+
+    private void requireOriginalSeat(BattlePlayerEntity bp, Long tableId) {
+        if (bp.tableId == null || bp.seatNo == null || !Objects.equals(bp.tableId, tableId)) {
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "玩家不在所操作牌桌，请刷新原座信息");
+        }
+    }
+
+    private void requireEventCutoff(BattleEntity battle, int cutoffMinutes) {
+        if (cutoffMinutes <= 0) return;
+        if (battle.startTime == null) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "本场缺少实际开局时间，无法校验截止");
+        if (LocalDateTime.now().isAfter(battle.startTime.plusMinutes(cutoffMinutes))) {
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "该现场事件已超过本场截止时间");
+        }
+    }
+
+    private BattleDetailVO priorPlayerEvent(BattleActionEntity previous, Long battleId, Long playerId, String type) {
+        if (!Objects.equals(previous.tenantId, TenantContext.tenantId()) || !Objects.equals(previous.storeId, TenantContext.storeId())
+                || !Objects.equals(previous.battleId, battleId) || !Objects.equals(previous.playerId, playerId)
+                || !Objects.equals(previous.actionType, type)) {
+            throw new BusinessException(ErrorCode.IDEMPOTENT_CONFLICT, "幂等键已被其他玩家或操作使用");
+        }
+        return detail(battleId);
+    }
+
+    /** 幂等重放只免除重复写入，不免除当前桌权；换班后旧荷官不能拿旧键获得成功结果。 */
+    private BattleDetailVO replayPlayerEvent(BattleActionEntity previous, Long battleId, Long playerId, String type) {
+        BattleDetailVO result = priorPlayerEvent(previous, battleId, playerId, type);
+        long originalTableId = parse(previous.payloadJson).path("tableId").asLong(0);
+        if (originalTableId > 0) {
+            tableAssignments.requireLiveTableAccess(battleId, originalTableId, playerId, type);
+        }
+        return result;
+    }
+
+    private long chips(BattlePlayerEntity bp) { return bp.chips == null ? 0 : bp.chips; }
+
+    private long initialChips(BattleEntity battle, BattleConfig legacy) {
+        JsonNode config = parse(battle.snapshotJson).path("config");
+        if (config.path("gameCard").isObject()) {
+            long initial = config.path("chipConfig").path("initial").asLong(0);
+            if (initial <= 0) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "比赛初始筹码配置无效");
+            return initial;
+        }
+        return legacy.startingChips() == null ? 0 : Math.max(0, legacy.startingChips());
+    }
+
+    @Transactional
+    public BattleDetailVO drop(Long id, String sid, Long tableId, String reason, String idemKey) {
+        if (tableId == null) throw new BusinessException(ErrorCode.BAD_REQUEST, "掉落必须确认玩家原牌桌");
+        BattleEntity battle = lock(id);
+        PlayerEntity player = appPlayerMapper.findEntityBySid(TenantContext.tenantId(), TenantContext.storeId(), sid);
+        if (player == null) throw new BusinessException(ErrorCode.NOT_FOUND, "玩家不存在");
+        if (idemKey != null && !idemKey.isBlank()) {
+            BattleActionEntity previous = actionMapper.findByIdem(idemKey);
+            if (previous != null) return replayPlayerEvent(previous, id, player.id, "DROP");
+        }
+        requireStatus(battle, 2, "只有进行中的比赛可掉落");
+        BattlePlayerEntity bp = playerMapper.lock(TenantContext.tenantId(), TenantContext.storeId(), id, player.id);
+        if (bp == null) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "玩家未报名");
+        requireSeated(bp);
+        long assignmentId = tableAssignments.requireLiveTableAccess(id, bp.tableId, bp.playerId, "DROP");
+        requireOriginalSeat(bp, tableId);
         playerMapper.clearSeat(TenantContext.tenantId(), TenantContext.storeId(), id, bp.playerId, 2);
-        action(id, bp.playerId, "DROP", Map.of(), null);
+        String actionReason = reason == null || reason.isBlank() ? "荷官现场掉落" : reason.trim();
+        action(id, bp.playerId, "DROP", Map.of("reason", actionReason, "tableId", bp.tableId,
+                "seatNo", bp.seatNo, "assignmentId", assignmentId), idemKey);
+        auditService.record("BATTLE_DROP", "BATTLE", id, 1, Map.of("playerId", bp.playerId, "tableId", bp.tableId,
+                "seatNo", bp.seatNo, "assignmentId", assignmentId, "reason", actionReason));
         return detail(id);
     }
 
     @Transactional
-    public BattleDetailVO withdraw(Long id, String sid) {
+    public BattleDetailVO withdraw(Long id, String sid, Long tableId, String reason, String idemKey) {
         BattleEntity battle = lock(id);
         if (battle.status != 1 && battle.status != 2) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "当前状态不可退赛");
-        BattlePlayerEntity bp = requirePlayer(id, sid);
+        PlayerEntity player = appPlayerMapper.findEntityBySid(TenantContext.tenantId(), TenantContext.storeId(), sid);
+        if (player == null) throw new BusinessException(ErrorCode.NOT_FOUND, "玩家不存在");
+        if (idemKey != null && !idemKey.isBlank()) {
+            BattleActionEntity previous = actionMapper.findByIdem(idemKey);
+            if (previous != null) return replayPlayerEvent(previous, id, player.id, "WITHDRAW");
+        }
+        BattlePlayerEntity bp = playerMapper.lock(TenantContext.tenantId(), TenantContext.storeId(), id, player.id);
+        if (bp == null) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "玩家未报名");
         if (bp.status == 3 || bp.status == 4) return detail(id);
-        playerMapper.clearSeat(TenantContext.tenantId(), TenantContext.storeId(), id, bp.playerId, 3);
-        action(id, bp.playerId, "WITHDRAW", Map.of(), null);
-        auditService.record("BATTLE_WITHDRAW", "BATTLE", id, 1, Map.of("playerId", bp.playerId));
-        return detail(id);
-    }
 
-    private int storeRebuyLimit() {
-        try {
-            String json = jdbc.queryForObject("SELECT settings_json FROM tn_store WHERE id=? AND tenant_id=? AND deleted_at IS NULL", String.class, TenantContext.storeId(), TenantContext.tenantId());
-            JsonNode node = objectMapper.readTree(json);
-            return node.path("rebuyLimit").asInt(0);
-        } catch (Exception e) { return 0; }
+        Map<String, Object> payload = new LinkedHashMap<>();
+        Map<String, Object> audit = new LinkedHashMap<>();
+        audit.put("playerId", bp.playerId);
+        if (bp.status != null && bp.status == 1) {
+            if (tableId == null) throw new BusinessException(ErrorCode.BAD_REQUEST, "已落座玩家退赛必须确认玩家原牌桌");
+            long assignmentId = tableAssignments.requireLiveTableAccess(id, bp.tableId, bp.playerId, "WITHDRAW");
+            requireOriginalSeat(bp, tableId);
+            payload.put("tableId", bp.tableId);
+            payload.put("seatNo", bp.seatNo);
+            payload.put("assignmentId", assignmentId);
+            audit.put("tableId", bp.tableId);
+            audit.put("seatNo", bp.seatNo);
+            audit.put("assignmentId", assignmentId);
+        }
+        String actionReason = reason == null || reason.isBlank() ? "荷官现场退赛" : reason.trim();
+        payload.put("reason", actionReason);
+        audit.put("reason", actionReason);
+        playerMapper.clearSeat(TenantContext.tenantId(), TenantContext.storeId(), id, bp.playerId, 3);
+        action(id, bp.playerId, "WITHDRAW", payload, idemKey);
+        auditService.record("BATTLE_WITHDRAW", "BATTLE", id, 1, audit);
+        return detail(id);
     }
 
     @Transactional
     public BattleDetailVO settle(Long id, SettlementRequest req, String idemKey) {
-        if (idemKey == null || idemKey.isBlank()) throw new BusinessException(ErrorCode.BAD_REQUEST, "缺少 Idempotency-Key");
-        if (actionMapper.findByIdem(idemKey) != null) return detail(id);
+        requireIdemKey(idemKey);
+        String fingerprint = settlementFingerprint(req);
+        BattleActionEntity previous = actionMapper.findByIdem(idemKey);
+        if (previous != null) return priorSettlement(previous, id, fingerprint);
         BattleEntity battle = lock(id);
         requireStatus(battle, 2, "只有进行中的比赛可结算");
+
+        // 先完整校验名单，再更新任何名次或发放任何资产。
         Set<Integer> ranks = new HashSet<>();
+        Set<String> sids = new HashSet<>();
+        List<BattlePlayerEntity> rankedPlayers = new ArrayList<>();
         for (RankInput in : req.players()) {
+            if (in.rank() == null || in.rank() < 1) throw new BusinessException(ErrorCode.BAD_REQUEST, "名次必须为正整数");
+            if (in.score() != null && in.score() < 0) throw new BusinessException(ErrorCode.BAD_REQUEST, "得分不能为负数");
+            if (!sids.add(in.sid())) throw new BusinessException(ErrorCode.BAD_REQUEST, "同一玩家不能重复排名");
             if (!ranks.add(in.rank())) throw new BusinessException(ErrorCode.BAD_REQUEST, "名次重复");
             BattlePlayerEntity bp = requirePlayer(id, in.sid());
             if (bp.status == 3 || bp.status == 4) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "退赛玩家不能参与排名");
+            rankedPlayers.add(bp);
+        }
+        for (int i = 0; i < req.players().size(); i++) {
+            RankInput in = req.players().get(i);
+            BattlePlayerEntity bp = rankedPlayers.get(i);
             bp.rankNo = in.rank(); bp.score = in.score() == null ? 0 : in.score();
             playerMapper.updateById(bp);
         }
-        BattleConfig config = config(battle);
-        if (config.rankRewards() != null) {
-            for (RankInput in : req.players()) {
-                config.rankRewards().stream().filter(r -> Objects.equals(r.rank(), in.rank())).findFirst().ifPresent(reward -> {
-                    if (reward.itemId() != null && reward.qty() != null && reward.qty() > 0) {
-                        PlayerEntity p = appPlayerMapper.findEntityBySid(TenantContext.tenantId(), TenantContext.storeId(), in.sid());
-                        if (p != null) {
-                            assetService.grantItemForBiz(TenantContext.tenantId(), TenantContext.storeId(), p.id,
-                                    reward.itemId(), reward.qty(), "BATTLE_REWARD", "BATTLE-" + id,
-                                    "battle:" + id + ":reward:" + p.id, "比赛名次奖励", reward.expireDays());
-                        }
-                    }
-                });
+
+        List<BattleConfig.RankReward> rewards = rankRewards(battle);
+        for (RankInput in : req.players()) {
+            PlayerEntity p = appPlayerMapper.findEntityBySid(TenantContext.tenantId(), TenantContext.storeId(), in.sid());
+            if (p == null) throw new BusinessException(ErrorCode.NOT_FOUND, "获奖玩家不存在");
+            for (int rewardIndex = 0; rewardIndex < rewards.size(); rewardIndex++) {
+                BattleConfig.RankReward reward = rewards.get(rewardIndex);
+                if (!Objects.equals(reward.rank(), in.rank()) || reward.itemId() == null
+                        || reward.qty() == null || reward.qty() <= 0) continue;
+                String rewardKey = "battle:" + id + ":reward:" + p.id + ":" + in.rank() + ":" + rewardIndex;
+                assetService.grantItemForBiz(TenantContext.tenantId(), TenantContext.storeId(), p.id,
+                        reward.itemId(), reward.qty(), "BATTLE_REWARD", "BATTLE-" + id,
+                        rewardKey, "比赛第 " + in.rank() + " 名奖励", reward.expireDays());
             }
         }
         rankRewardService.grantForSids(req.players().stream().map(RankInput::sid).toList());
         battle.status = 3; battle.endTime = LocalDateTime.now(); battle.settledAt = LocalDateTime.now();
         battleMapper.updateById(battle);
         workLog(battle);
-        action(id, null, "SETTLE", Map.of("players", req.players().size()), idemKey);
+        action(id, null, "SETTLE", Map.of("players", req.players().size(), "fingerprint", fingerprint), idemKey);
         auditService.record("BATTLE_SETTLE", "BATTLE", id, 2, Map.of("playerCount", req.players().size()));
         return detail(id);
+    }
+
+    private List<BattleConfig.RankReward> rankRewards(BattleEntity battle) {
+        List<BattleConfig.RankReward> result = new ArrayList<>();
+        JsonNode config = parse(battle.snapshotJson).path("config");
+        JsonNode legacy = config.path("rankRewards");
+        if (legacy.isArray() && legacy.size() > 0) {
+            for (JsonNode reward : legacy) {
+                result.add(new BattleConfig.RankReward(reward.path("rank").asInt(0), reward.path("itemId").asLong(0),
+                        reward.path("qty").asInt(0), reward.path("expireDays").asInt(0)));
+            }
+            return result;
+        }
+        JsonNode byRank = config.path("rewardsByRank");
+        for (JsonNode row : byRank.isArray() ? byRank : objectMapper.createArrayNode()) {
+            int rank = row.path("rank").asInt(0);
+            for (JsonNode item : row.path("items").isArray() ? row.path("items") : objectMapper.createArrayNode()) {
+                result.add(new BattleConfig.RankReward(rank, item.path("itemId").asLong(0),
+                        item.path("count").asInt(0), item.path("expireDays").asInt(0)));
+            }
+            if (row.path("packageItemId").isIntegralNumber()) {
+                result.add(new BattleConfig.RankReward(rank, row.path("packageItemId").asLong(), 1, 0));
+            }
+            // 新格式必须显式给出酒卡道具，不能猜测门店默认卡种。
+            if (row.path("drinkCardItemId").isIntegralNumber() && row.path("drinkCardQuantity").asLong() > 0) {
+                result.add(new BattleConfig.RankReward(rank, row.path("drinkCardItemId").asLong(),
+                        row.path("drinkCardQuantity").asInt(), row.path("expireDays").asInt(0)));
+            }
+        }
+        return result;
+    }
+
+    private String settlementFingerprint(SettlementRequest req) {
+        List<Map<String, Object>> rankings = req.players().stream()
+                .sorted(Comparator.comparing(RankInput::sid, Comparator.nullsFirst(String::compareTo))
+                        .thenComparing(RankInput::rank, Comparator.nullsFirst(Integer::compareTo)))
+                .map(in -> {
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    row.put("sid", in.sid()); row.put("rank", in.rank()); row.put("score", in.score() == null ? 0 : in.score());
+                    return row;
+                }).toList();
+        try { return objectMapper.writeValueAsString(rankings); }
+        catch (Exception e) { throw new BusinessException(ErrorCode.BAD_REQUEST, "结算名单格式不正确"); }
+    }
+
+    private BattleDetailVO priorSettlement(BattleActionEntity previous, Long battleId, String fingerprint) {
+        if (!Objects.equals(previous.tenantId, TenantContext.tenantId()) || !Objects.equals(previous.storeId, TenantContext.storeId())
+                || !Objects.equals(previous.battleId, battleId) || !"SETTLE".equals(previous.actionType)
+                || !fingerprint.equals(parse(previous.payloadJson).path("fingerprint").asText())) {
+            throw new BusinessException(ErrorCode.IDEMPOTENT_CONFLICT, "幂等键已被其他结算名单使用");
+        }
+        return detail(battleId);
     }
 
     @Transactional
@@ -423,9 +704,8 @@ public class BattleService {
         actionMapper.insert(a);
     }
 
-    private BattleActionEntity requireIdem(String key) {
+    private void requireIdemKey(String key) {
         if (key == null || key.isBlank()) throw new BusinessException(ErrorCode.BAD_REQUEST, "缺少 Idempotency-Key");
-        return actionMapper.findByIdem(key);
     }
 
     private void workLog(BattleEntity battle) {
@@ -444,7 +724,8 @@ public class BattleService {
 
     private boolean isManagerOrOwner() {
         List<MembershipView> roles = membershipMapper.listByUser(TenantContext.tenantId(), TenantContext.userId());
-        return roles.stream().anyMatch(r -> "MANAGER".equals(r.roleKey) || "OWNER".equals(r.roleKey));
+        return roles.stream().anyMatch(r -> Objects.equals(r.storeId, TenantContext.storeId())
+                && ("MANAGER".equals(r.roleKey) || "OWNER".equals(r.roleKey)));
     }
 
     private BattleVO toVO(BattleEntity b) {

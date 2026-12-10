@@ -14,6 +14,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 
 @RestController
@@ -42,7 +43,38 @@ public class CustomerAuthController {
     public ApiResult<Map<String, Object>> login(@Valid @RequestBody CustomerLoginRequest request,
                                                 HttpServletResponse response) {
         CustomerAuthService.SessionResult result = customerAuthService.login(request.storeId(), request.phone(), request.code());
-        response.addHeader(HttpHeaders.SET_COOKIE, cookies.refresh(result.refreshToken(), Duration.ofDays(30)).toString());
+        response.addHeader(HttpHeaders.SET_COOKIE, cookies.customerRefresh(result.refreshToken(), Duration.ofDays(30)).toString());
+        return ApiResult.ok(Map.of("accessToken", result.accessToken(), "expiresIn", result.expiresIn(),
+                "customer", result.customer()));
+    }
+
+    @GetMapping("/stores")
+    public ApiResult<List<StoreVO>> stores(@AuthenticationPrincipal JwtUser principal,
+                                           @RequestParam(required = false) Long storeId) {
+        return ApiResult.ok(customerAuthService.stores(principal, storeId));
+    }
+
+    @PostMapping("/auth/refresh")
+    public ApiResult<Map<String, Object>> refresh(
+            @CookieValue(value = "somtop_customer_refresh", required = false) String token,
+            HttpServletResponse response) {
+        CustomerAuthService.SessionResult result = customerAuthService.refresh(token);
+        response.addHeader(HttpHeaders.SET_COOKIE, cookies.customerRefresh(result.refreshToken(), Duration.ofDays(30)).toString());
+        return ApiResult.ok(Map.of("accessToken", result.accessToken(), "expiresIn", result.expiresIn(),
+                "customer", result.customer()));
+    }
+
+    @PostMapping("/auth/switch-store")
+    @org.springframework.security.access.prepost.PreAuthorize("@perm.has('customer:self')")
+    public ApiResult<Map<String, Object>> switchStore(@Valid @RequestBody SwitchStoreRequest request,
+                                                      @AuthenticationPrincipal JwtUser principal,
+                                                      @CookieValue(value = "somtop_customer_refresh", required = false) String refreshToken,
+                                                      @RequestHeader(value = "Authorization", required = false) String authorization,
+                                                      HttpServletResponse response) {
+        CustomerAuthService.SessionResult result = customerAuthService.switchStore(principal, request.storeId());
+        refreshTokenService.revoke(refreshToken);
+        if (authorization != null && authorization.startsWith("Bearer ")) blacklist.revoke(authorization.substring(7));
+        response.addHeader(HttpHeaders.SET_COOKIE, cookies.customerRefresh(result.refreshToken(), Duration.ofDays(30)).toString());
         return ApiResult.ok(Map.of("accessToken", result.accessToken(), "expiresIn", result.expiresIn(),
                 "customer", result.customer()));
     }
@@ -53,12 +85,12 @@ public class CustomerAuthController {
     }
 
     @PostMapping("/auth/logout")
-    public ApiResult<Void> logout(@CookieValue(value = "somtop_refresh", required = false) String token,
+    public ApiResult<Void> logout(@CookieValue(value = "somtop_customer_refresh", required = false) String token,
                                   @RequestHeader(value = "Authorization", required = false) String authorization,
                                   HttpServletResponse response) {
         refreshTokenService.revoke(token);
         if (authorization != null && authorization.startsWith("Bearer ")) blacklist.revoke(authorization.substring(7));
-        response.addHeader(org.springframework.http.HttpHeaders.SET_COOKIE, cookies.clear().toString());
+        response.addHeader(HttpHeaders.SET_COOKIE, cookies.clearCustomer().toString());
         return ApiResult.ok(null);
     }
 }

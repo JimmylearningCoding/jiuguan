@@ -4,6 +4,9 @@ import com.somtop.common.api.ApiResult;
 import com.somtop.modules.asset.domain.DebtEntity;
 import com.somtop.modules.player.application.CustomerAppService;
 import com.somtop.modules.player.application.CustomerAssetService;
+import com.somtop.modules.order.application.OrderService;
+import com.somtop.modules.battle.application.BattleService;
+import com.somtop.modules.battle.api.dto.BattleDtos.SeatRequest;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
@@ -15,21 +18,25 @@ import java.util.Map;
 public class CustomerAppController {
     private final CustomerAppService service;
     private final CustomerAssetService assetService;
+    private final OrderService orderService;
+    private final BattleService battleService;
 
-    public CustomerAppController(CustomerAppService service, CustomerAssetService assetService) {
+    public CustomerAppController(CustomerAppService service, CustomerAssetService assetService, OrderService orderService, BattleService battleService) {
         this.service = service;
         this.assetService = assetService;
+        this.orderService = orderService;
+        this.battleService = battleService;
     }
 
     public record ProfileRequest(String nickname, String avatarUrl) {}
 
+    @GetMapping("/packages")
+    @PreAuthorize("@perm.has('customer:self')")
+    public ApiResult<List<Map<String, Object>>> packages() { return ApiResult.ok(orderService.availablePackages()); }
+
     @GetMapping("/home")
     @PreAuthorize("@perm.has('customer:self')")
     public ApiResult<Map<String, Object>> home() { return ApiResult.ok(service.home()); }
-
-    @GetMapping("/stores")
-    @PreAuthorize("@perm.has('customer:self')")
-    public ApiResult<List<Map<String, Object>>> stores() { return ApiResult.ok(service.stores()); }
 
     @GetMapping("/battles")
     @PreAuthorize("@perm.has('customer:self')")
@@ -38,6 +45,24 @@ public class CustomerAppController {
     @GetMapping("/battles/{id}")
     @PreAuthorize("@perm.has('customer:self')")
     public ApiResult<Map<String, Object>> battle(@PathVariable Long id) { return ApiResult.ok(service.battle(id)); }
+
+    @PostMapping("/battles/{id}/join")
+    @PreAuthorize("@perm.has('customer:self')")
+    public ApiResult<Map<String, Object>> join(@PathVariable Long id) {
+        battleService.joinCustomer(id);
+        return ApiResult.ok(service.battle(id));
+    }
+
+    public record CustomerSeatRequest(Long roomId, Long tableId, Integer seatNo) {}
+
+    @PostMapping("/battles/{id}/seat")
+    @PreAuthorize("@perm.has('customer:self')")
+    public ApiResult<Map<String, Object>> confirmSeat(@PathVariable Long id, @RequestBody CustomerSeatRequest request) {
+        if (request.roomId() == null || request.tableId() == null || request.seatNo() == null)
+            throw new com.somtop.common.exception.BusinessException(com.somtop.common.api.ErrorCode.BAD_REQUEST, "请扫描有效的桌位码");
+        battleService.seatCustomer(id, new SeatRequest(request.tableId(), request.seatNo()), request.roomId());
+        return ApiResult.ok(service.battle(id));
+    }
 
     @GetMapping("/seat")
     @PreAuthorize("@perm.has('customer:self')")
@@ -74,6 +99,10 @@ public class CustomerAppController {
                                                @RequestParam(defaultValue = "20") int pageSize) {
         return ApiResult.ok(service.logs(type, page, pageSize));
     }
+
+    @GetMapping("/journey")
+    @PreAuthorize("@perm.has('customer:self')")
+    public ApiResult<List<Map<String, Object>>> journey() { return ApiResult.ok(service.journey()); }
 
     @GetMapping("/debts")
     @PreAuthorize("@perm.has('customer:self')")

@@ -17,11 +17,14 @@ public final class OrderDtos {
     public record CreateOrderRequest(String playerSid, @NotEmpty List<ItemInput> items,
                                      String deliveryType, String deliveryPosition, String remark) {}
     public record PayRequest(@NotBlank String method, Long ticketItemId, Integer ticketQty, String remark) {}
+    public record ConfirmPackageRequest(@NotBlank String playerSid, @NotNull Long packageId,
+                                        @NotBlank String posMethod, @NotNull Boolean posReceived) {}
     public record RefundRequest(Long amountCent, @NotBlank String reason, String method, Long ticketItemId) {}
     public record CancelRequest(String reason) {}
 
     public record OrderVO(Long id, Long playerId, String sid, String playerName, Integer status,
-                          Long totalCent, Long paidCent, Long refundedCent, String deliveryType,
+                          Long totalCent, Long drinkCardItemId, Long drinkCardUnits,
+                          Long paidCent, Long refundedCent, String deliveryType,
                           String deliveryPosition, String remark, Integer itemCount,
                           String createdAt, String completedAt) {}
     public record OrderItemVO(Long id, Long itemId, Long skuId, Integer quantity, Long unitPriceCent,

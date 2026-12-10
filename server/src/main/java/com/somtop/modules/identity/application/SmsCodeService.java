@@ -1,5 +1,7 @@
 package com.somtop.modules.identity.application;
 
+import com.somtop.common.api.ErrorCode;
+import com.somtop.common.exception.BusinessException;
 import com.somtop.common.sms.SmsSender;
 
 import org.springframework.beans.factory.annotation.Value;
@@ -28,11 +30,20 @@ public class SmsCodeService {
     }
 
     public String send(Long tenantId, String phone) {
+        Boolean allowed = redis.opsForValue().setIfAbsent(cooldownKey(tenantId, phone), "1", Duration.ofSeconds(60));
+        if (!Boolean.TRUE.equals(allowed)) {
+            throw new BusinessException(ErrorCode.RATE_LIMITED, "验证码已发送，请 60 秒后再试");
+        }
         String code = fixedCode == null || fixedCode.isBlank()
                 ? String.format("%06d", RANDOM.nextInt(1_000_000)) : fixedCode;
-        redis.opsForValue().set(key(tenantId, phone), code, Duration.ofMinutes(5));
-        smsSender.send(phone, code);
-        return exposeCode ? code : null;
+        try {
+            redis.opsForValue().set(key(tenantId, phone), code, Duration.ofMinutes(5));
+            smsSender.send(phone, code);
+            return exposeCode ? code : null;
+        } catch (RuntimeException e) {
+            redis.delete(cooldownKey(tenantId, phone));
+            throw e;
+        }
     }
 
     public boolean verify(Long tenantId, String phone, String code) {
@@ -44,4 +55,5 @@ public class SmsCodeService {
     }
 
     private String key(Long tenantId, String phone) { return "sms:" + tenantId + ":" + phone; }
+    private String cooldownKey(Long tenantId, String phone) { return "sms:cooldown:" + tenantId + ":" + phone; }
 }

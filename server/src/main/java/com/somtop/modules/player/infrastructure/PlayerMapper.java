@@ -41,6 +41,10 @@ public interface PlayerMapper extends BaseMapper<PlayerEntity> {
     PlayerEntity findByCustomer(@Param("tenantId") Long tenantId, @Param("storeId") Long storeId, @Param("customerId") Long customerId);
 
     @InterceptorIgnore(tenantLine = "true")
+    @Select("SELECT * FROM as_player WHERE tenant_id=#{tenantId} AND store_id=#{storeId} AND customer_id=#{customerId} AND deleted_at IS NULL LIMIT 1 FOR UPDATE")
+    PlayerEntity lockByCustomer(@Param("tenantId") Long tenantId, @Param("storeId") Long storeId, @Param("customerId") Long customerId);
+
+    @InterceptorIgnore(tenantLine = "true")
     @Select("SELECT COUNT(1) FROM as_player WHERE tenant_id=#{tenantId} AND store_id=#{storeId} AND sid=#{sid} AND deleted_at IS NULL")
     int countBySid(@Param("tenantId") Long tenantId, @Param("storeId") Long storeId, @Param("sid") String sid);
 }

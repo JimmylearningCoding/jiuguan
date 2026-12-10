@@ -70,17 +70,17 @@ public class AuthService {
 
         MembershipView selected = selectMembership(memberships, req.storeId());
         String audience = "dealer".equalsIgnoreCase(req.terminal()) ? "dealer" : "admin";
-        if ("dealer".equals(audience) && memberships.stream().noneMatch(m -> "DEALER".equals(m.roleKey))) {
-            throw new BusinessException(ErrorCode.FORBIDDEN, "该账号没有荷官角色");
+        List<String> permissions = membershipMapper.listPermissions(tenant.id, selected.storeId, user.id);
+        if ("dealer".equals(audience) && permissions.stream().noneMatch(p -> p.startsWith("dealer:"))) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "该账号在当前门店没有荷官端权限");
         }
-        List<String> permissions = membershipMapper.listPermissions(tenant.id, user.id);
         boolean signed = agreementService.isSigned(tenant.id, user.id);
         String access = jwtService.issue(user.id.toString(), tenant.id, selected.storeId, audience, new LinkedHashSet<>(permissions));
         String refresh = refreshTokenService.issue(user.id.toString(), tenant.id, selected.storeId, audience, Duration.ofDays(7));
 
         userMapper.touchLogin(user.id, http == null ? "" : http.getRemoteAddr());
         auditService.record(tenant.id, selected.storeId, user.id, "LOGIN", "USER", user.id, 0,
-                Map.of("username", user.username, "audience", "admin"), "SUCCESS");
+                Map.of("username", user.username, "audience", audience), "SUCCESS");
 
         return new SessionResult(access, jwtService.accessTtlSeconds(), refresh,
                 new LoginResponse(access, jwtService.accessTtlSeconds(),
@@ -89,6 +89,9 @@ public class AuthService {
     }
 
     public MeResponse me(JwtUser principal) {
+        if (principal == null || (!"admin".equals(principal.audience()) && !"dealer".equals(principal.audience()))) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "当前会话不是员工会话");
+        }
         if (principal.actorId() != null) {
             TenantEntity tenant = tenantMapper.findById(principal.tenantId());
             StoreEntity store = storeMapper.findByIdIgnoreTenant(principal.storeId());
@@ -100,15 +103,13 @@ public class AuthService {
         }
         Long userId = Long.parseLong(principal.userId());
         UserEntity user = userMapper.findByIdIgnoreTenant(userId);
-        if (user == null || user.status == null || user.status != 1) {
+        if (user == null || !user.tenantId.equals(principal.tenantId()) || user.status == null || user.status != 1) {
             throw new BusinessException(ErrorCode.UNAUTHORIZED, "账号不存在或已停用");
         }
         TenantEntity tenant = tenantMapper.findById(user.tenantId);
         List<MembershipView> memberships = membershipMapper.listByUser(user.tenantId, user.id);
-        MembershipView selected = memberships.stream()
-                .filter(m -> m.storeId.equals(principal.storeId())).findFirst()
-                .orElse(memberships.isEmpty() ? null : memberships.get(0));
-        List<String> permissions = membershipMapper.listPermissions(user.tenantId, user.id);
+        MembershipView selected = selectMembership(memberships, principal.storeId());
+        List<String> permissions = membershipMapper.listPermissions(user.tenantId, selected.storeId, user.id);
         return new MeResponse(userMap(user, selected, principal.audience()), tenant == null ? Map.of() : tenantMap(tenant),
                 storeVOs(user.tenantId, memberships), permissions,
                 agreementService.isSigned(user.tenantId, user.id), agreementService.vo(user.tenantId));
@@ -117,16 +118,21 @@ public class AuthService {
     public SessionResult refresh(String token) {
         RefreshTokenService.Session session = refreshTokenService.consume(token);
         if (session == null) throw new BusinessException(ErrorCode.UNAUTHORIZED, "刷新令牌无效或已过期");
+        if (!"admin".equals(session.audience()) && !"dealer".equals(session.audience())) {
+            throw new BusinessException(ErrorCode.UNAUTHORIZED, "员工刷新令牌类型不正确");
+        }
         Long userId = Long.parseLong(session.subject());
         UserEntity user = userMapper.findByIdIgnoreTenant(userId);
-        if (user == null || user.status == null || user.status != 1) {
+        if (user == null || !user.tenantId.equals(session.tenantId()) || user.status == null || user.status != 1) {
             throw new BusinessException(ErrorCode.UNAUTHORIZED, "账号不存在或已停用");
         }
         List<MembershipView> memberships = membershipMapper.listByUser(user.tenantId, user.id);
         if (memberships.isEmpty()) throw new BusinessException(ErrorCode.FORBIDDEN, "账号未绑定任何门店");
-        MembershipView selected = memberships.stream()
-                .filter(m -> m.storeId.equals(session.storeId())).findFirst().orElse(memberships.get(0));
-        List<String> permissions = membershipMapper.listPermissions(user.tenantId, user.id);
+        MembershipView selected = selectMembership(memberships, session.storeId());
+        List<String> permissions = membershipMapper.listPermissions(user.tenantId, selected.storeId, user.id);
+        if ("dealer".equals(session.audience()) && permissions.stream().noneMatch(p -> p.startsWith("dealer:"))) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "该账号在当前门店没有荷官端权限");
+        }
         String access = jwtService.issue(user.id.toString(), user.tenantId, selected.storeId, session.audience(), new LinkedHashSet<>(permissions));
         String refresh = refreshTokenService.issue(user.id.toString(), user.tenantId, selected.storeId, session.audience(), Duration.ofDays(7));
         TenantEntity tenant = tenantMapper.findById(user.tenantId);
@@ -136,14 +142,48 @@ public class AuthService {
                         permissions, agreementService.isSigned(user.tenantId, user.id)));
     }
 
+    public SessionResult switchStore(JwtUser principal, Long storeId) {
+        if (principal == null || principal.actorId() != null
+                || (!"admin".equals(principal.audience()) && !"dealer".equals(principal.audience()))) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "当前会话不能切换门店");
+        }
+        Long userId = Long.parseLong(principal.userId());
+        UserEntity user = userMapper.findByIdIgnoreTenant(userId);
+        if (user == null || !user.tenantId.equals(principal.tenantId()) || user.status == null || user.status != 1) {
+            throw new BusinessException(ErrorCode.UNAUTHORIZED, "账号不存在或已停用");
+        }
+        List<MembershipView> memberships = membershipMapper.listByUser(user.tenantId, user.id);
+        MembershipView selected = selectMembership(memberships, storeId);
+        List<String> permissions = membershipMapper.listPermissions(user.tenantId, selected.storeId, user.id);
+        if ("dealer".equals(principal.audience()) && permissions.stream().noneMatch(p -> p.startsWith("dealer:"))) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "该账号在目标门店没有荷官端权限");
+        }
+        String access = jwtService.issue(user.id.toString(), user.tenantId, selected.storeId,
+                principal.audience(), new LinkedHashSet<>(permissions));
+        String refresh = refreshTokenService.issue(user.id.toString(), user.tenantId, selected.storeId,
+                principal.audience(), Duration.ofDays(7));
+        TenantEntity tenant = tenantMapper.findById(user.tenantId);
+        auditService.record(user.tenantId, selected.storeId, user.id, "STORE_SWITCH", "STORE", selected.storeId, 0,
+                Map.of("fromStoreId", principal.storeId(), "audience", principal.audience()), "SUCCESS");
+        return new SessionResult(access, jwtService.accessTtlSeconds(), refresh,
+                new LoginResponse(access, jwtService.accessTtlSeconds(), userMap(user, selected, principal.audience()),
+                        tenant == null ? Map.of() : tenantMap(tenant), storeVOs(user.tenantId, memberships),
+                        permissions, agreementService.isSigned(user.tenantId, user.id)));
+    }
+
     public void logout(String refreshToken) {
         refreshTokenService.revoke(refreshToken);
     }
 
     private MembershipView selectMembership(List<MembershipView> memberships, Long storeId) {
-        if (storeId == null) return memberships.get(0);
-        return memberships.stream().filter(m -> m.storeId.equals(storeId)).findFirst()
-                .orElseThrow(() -> new BusinessException(ErrorCode.FORBIDDEN, "无权访问该门店"));
+        MembershipView selected = storeId == null ? memberships.stream().findFirst().orElse(null) : memberships.stream()
+                .filter(m -> m.storeId.equals(storeId)).findFirst().orElse(null);
+        if (selected == null) throw new BusinessException(ErrorCode.FORBIDDEN, "无权访问该门店");
+        StoreEntity store = storeMapper.findByIdIgnoreTenant(selected.storeId);
+        if (store == null || store.status == null || store.status == 0) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "门店不存在或已停业");
+        }
+        return selected;
     }
 
     private List<StoreVO> storeVOs(Long tenantId, List<MembershipView> memberships) {
@@ -164,6 +204,7 @@ public class AuthService {
         map.put("nickname", user.nickname);
         map.put("phone", user.phone);
         map.put("displayName", selected == null ? user.nickname : selected.displayName);
+        map.put("storeId", selected == null ? null : selected.storeId);
         map.put("role", selected == null ? "" : selected.roleKey);
         map.put("audience", audience);
         return map;
