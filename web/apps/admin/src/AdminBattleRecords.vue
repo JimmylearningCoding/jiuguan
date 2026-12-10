@@ -11,7 +11,7 @@ const items = ref<any[]>([])
 const total = ref(0)
 const page = ref(1)
 const pageSize = 20
-const filters = ref<any>({ status:props.initialStatus ?? '', battleId:'', templateId:'', playerSid:'', createdFrom:'', createdTo:'' })
+const filters = ref<any>({ status:props.initialStatus ?? '', battleId:'', templateId:'', roomId:'', playerSid:'', createdFrom:'', createdTo:'' })
 const loading = ref(false); const err = ref(''); const msg = ref('')
 const detailOpen = ref(false); const detail = ref<any>(null); const detailLoading = ref(false)
 const createOpen = ref(false); const createForm = ref<any>({templateId:0,roomId:0,name:'',openTime:'',startTime:'',rebuyLimit:0})
@@ -46,13 +46,21 @@ async function load(){
   loading.value=true; err.value=''
   try {
     const p:any = { page:page.value, pageSize }
-    for(const k of ['status','battleId','templateId','playerSid','createdFrom','createdTo']) if(filters.value[k]!=='') p[k]=filters.value[k]
+    for(const k of ['status','battleId','templateId','roomId','playerSid','createdFrom','createdTo']) if(filters.value[k]!=='') p[k]=filters.value[k]
     const r=await http.get<ApiResult<any>>('/v1/battles',{params:p})
     if(r.code!==0) throw new Error(r.message)
     rows.value=r.data.rows||[]; total.value=r.data.total||0
   } catch(e){ err.value=e instanceof Error?e.message:'加载失败' } finally { loading.value=false }
 }
-function reset(){ filters.value={status:'',battleId:'',templateId:'',playerSid:'',createdFrom:'',createdTo:''}; page.value=1; load() }
+async function refresh(){
+  await load()
+  try {
+    const r=await http.get<ApiResult<any[]>>('/v1/rooms')
+    if(r.code!==0) throw new Error(r.message)
+    rooms.value=r.data||[]
+  } catch(e){ err.value=e instanceof Error?e.message:'牌桌列表刷新失败' }
+}
+function reset(){ filters.value={status:'',battleId:'',templateId:'',roomId:'',playerSid:'',createdFrom:'',createdTo:''}; page.value=1; load() }
 function prev(){ if(page.value>1){page.value--;load()} }
 function next(){ if(page.value*pageSize<total.value){page.value++;load()} }
 async function openDetail(r:any){
@@ -102,8 +110,8 @@ onMounted(async()=>{
   <div>
     <p v-if="msg" class="st-notice green" style="margin-bottom:10px">{{ msg }}</p><p v-if="err" class="st-notice red" style="margin-bottom:10px">{{ err }}</p>
     <div class="st-panel">
-      <div class="st-panel-head"><div><h2>比赛记录</h2><span class="st-tiny">建赛、报名、座位、结算与工时的统一入口</span></div><div class="st-inline"><button class="st-btn ghost sm" @click="load">刷新</button><button class="st-btn primary sm" @click="openCreate">+ 新增比赛</button></div></div>
-      <div class="filterbar"><select v-model="filters.status" class="st-select"><option value="">全部状态</option><option v-for="s in statusOptions" :key="s.value" :value="s.value">{{ s.label }}</option></select><select v-model="filters.templateId" class="st-select"><option value="">全部模板</option><option v-for="t in templates" :key="t.id" :value="t.id">{{ t.name }}</option></select><input v-model="filters.battleId" class="st-input small" placeholder="比赛 ID"/><input v-model="filters.playerSid" class="st-input small" placeholder="玩家 SID"/><div class="date-filter"><DateTimePicker v-model="filters.createdFrom" mode="date" placeholder="创建开始"/><span>—</span><DateTimePicker v-model="filters.createdTo" mode="date" placeholder="创建结束"/></div><button class="st-btn primary sm" @click="page=1;load()">查询</button><button class="st-btn ghost sm" @click="reset">重置</button></div>
+      <div class="st-panel-head"><div><h2>比赛记录</h2><span class="st-tiny">建赛、报名、座位、结算与工时的统一入口</span></div><div class="st-inline"><button class="st-btn ghost sm" @click="refresh">刷新</button><button class="st-btn primary sm" @click="openCreate">+ 新增比赛</button></div></div>
+      <div class="filterbar"><select v-model="filters.status" class="st-select"><option value="">全部状态</option><option v-for="s in statusOptions" :key="s.value" :value="s.value">{{ s.label }}</option></select><select v-model="filters.templateId" class="st-select"><option value="">全部模板</option><option v-for="t in templates" :key="t.id" :value="t.id">{{ t.name }}</option></select><select v-model="filters.roomId" class="st-select" aria-label="筛选牌桌"><option value="">全部牌桌</option><option v-for="room in rooms.filter(x=>Number(x.status)===1)" :key="room.id" :value="room.id">{{ room.name }}</option></select><input v-model="filters.battleId" class="st-input small" placeholder="比赛 ID"/><input v-model="filters.playerSid" class="st-input small" placeholder="玩家 SID"/><div class="date-filter"><DateTimePicker v-model="filters.createdFrom" mode="date" placeholder="创建开始"/><span>—</span><DateTimePicker v-model="filters.createdTo" mode="date" placeholder="创建结束"/></div><button class="st-btn primary sm" @click="page=1;load()">查询</button><button class="st-btn ghost sm" @click="reset">重置</button></div>
       <div class="st-table-wrap"><table class="st-table records"><thead><tr><th>比赛Id</th><th>模板名称</th><th>比赛类型</th><th>牌桌名</th><th>状态</th><th>牌桌</th><th>经手人</th><th>创建时间</th><th>报名时间</th><th>预计开局</th><th>实际开局</th><th>结算时间</th><th>实际结束</th><th>未确认</th><th>已确认</th><th>备注</th><th>操作</th></tr></thead><tbody>
         <tr v-for="r in rows" :key="r.id"><td class="st-mono">{{ r.id }}</td><td><b>{{ r.templateName || r.name }}</b></td><td>{{ typeText(r.battleType) }}</td><td>{{ r.roomName || r.tableNames || '—' }}</td><td><span class="st-tag" :class="statusTag(r.status)">{{ statusText(r.status) }}</span></td><td>{{ r.tableNames || r.roomName || '—' }}</td><td>{{ r.createdByName || '—' }}</td><td>{{ fmt(r.createdAt) }}</td><td>{{ fmt(r.openTime) }}</td><td>{{ fmt(r.expectedStartAt) }}</td><td>{{ fmt(r.startTime) }}</td><td>{{ fmt(r.settledAt) }}</td><td>{{ fmt(r.endTime) }}</td><td>{{ r.pendingCount ?? 0 }}</td><td>{{ r.confirmedCount ?? 0 }}</td><td>{{ r.remark || '—' }}</td><td><button class="st-btn link" @click="openDetail(r)">查看</button><button class="st-btn link" @click="openWork(r)">编辑工时</button></td></tr>
       </tbody></table><div v-if="!rows.length && !loading" class="st-empty" style="margin:12px">暂无比赛记录</div></div>

@@ -39,13 +39,14 @@ public interface BattleMapper extends BaseMapper<BattleEntity> {
             "AND (#{status} IS NULL OR b.status=#{status}) " +
             "AND (#{battleId} IS NULL OR b.id=#{battleId}) " +
             "AND (#{templateId} IS NULL OR b.template_id=#{templateId}) " +
+            "AND (#{roomId} IS NULL OR EXISTS (SELECT 1 FROM bt_battle_table bt WHERE bt.battle_id=b.id AND bt.tenant_id=b.tenant_id AND bt.store_id=b.store_id AND bt.room_id=#{roomId} AND bt.deleted_at IS NULL)) " +
             "AND (#{createdFrom} IS NULL OR b.created_at>=#{createdFrom}) " +
             "AND (#{createdTo} IS NULL OR b.created_at<#{createdTo}) " +
             "AND (#{playerSid} IS NULL OR EXISTS (SELECT 1 FROM bt_battle_player bp JOIN as_player ap ON ap.id=bp.player_id WHERE bp.battle_id=b.id AND bp.deleted_at IS NULL AND ap.sid=#{playerSid})) " +
             "ORDER BY b.id DESC LIMIT #{offset},#{limit}")
     List<BattleView> page(@Param("tenantId") Long tenantId, @Param("storeId") Long storeId,
                           @Param("status") Integer status, @Param("battleId") Long battleId,
-                          @Param("templateId") Long templateId, @Param("playerSid") String playerSid,
+                          @Param("templateId") Long templateId, @Param("roomId") Long roomId, @Param("playerSid") String playerSid,
                           @Param("createdFrom") LocalDateTime createdFrom, @Param("createdTo") LocalDateTime createdTo,
                           @Param("offset") int offset, @Param("limit") int limit);
 
@@ -53,10 +54,11 @@ public interface BattleMapper extends BaseMapper<BattleEntity> {
     @Select("SELECT COUNT(1) FROM bt_battle b WHERE b.tenant_id=#{tenantId} AND b.store_id=#{storeId} AND b.deleted_at IS NULL " +
             "AND (#{status} IS NULL OR b.status=#{status}) AND (#{battleId} IS NULL OR b.id=#{battleId}) " +
             "AND (#{templateId} IS NULL OR b.template_id=#{templateId}) " +
+            "AND (#{roomId} IS NULL OR EXISTS (SELECT 1 FROM bt_battle_table bt WHERE bt.battle_id=b.id AND bt.tenant_id=b.tenant_id AND bt.store_id=b.store_id AND bt.room_id=#{roomId} AND bt.deleted_at IS NULL)) " +
             "AND (#{createdFrom} IS NULL OR b.created_at>=#{createdFrom}) AND (#{createdTo} IS NULL OR b.created_at<#{createdTo}) " +
             "AND (#{playerSid} IS NULL OR EXISTS (SELECT 1 FROM bt_battle_player bp JOIN as_player ap ON ap.id=bp.player_id WHERE bp.battle_id=b.id AND bp.deleted_at IS NULL AND ap.sid=#{playerSid}))")
     long count(@Param("tenantId") Long tenantId, @Param("storeId") Long storeId, @Param("status") Integer status,
-               @Param("battleId") Long battleId, @Param("templateId") Long templateId, @Param("playerSid") String playerSid,
+               @Param("battleId") Long battleId, @Param("templateId") Long templateId, @Param("roomId") Long roomId, @Param("playerSid") String playerSid,
                @Param("createdFrom") LocalDateTime createdFrom, @Param("createdTo") LocalDateTime createdTo);
 
     @InterceptorIgnore(tenantLine = "true")
