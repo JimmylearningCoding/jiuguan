@@ -43,5 +43,5 @@ public final class AuthDtos {
                                        @NotBlank @Pattern(regexp = "^\\d{6}$", message = "验证码须为 6 位数字") String code) {}
     public record CustomerVO(Long id, String phone, String nickname, String avatarUrl) {}
     public record CustomerRegisterRequest(@NotBlank String registrationToken, @NotBlank String nickname,
-                                          @NotBlank String avatarUrl, @NotNull Boolean agreedToTerms) {}
+                                          String avatarUrl, @NotNull Boolean agreedToTerms) {}
 }

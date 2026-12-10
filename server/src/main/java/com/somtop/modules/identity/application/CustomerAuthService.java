@@ -110,7 +110,7 @@ public class CustomerAuthService {
     public SessionResult register(String token, String nickname, String avatarUrl, boolean agreedToTerms) {
         if (!agreedToTerms) throw new BusinessException(ErrorCode.BAD_REQUEST, "请先阅读并同意用户协议");
         if (nickname == null || nickname.isBlank()) throw new BusinessException(ErrorCode.BAD_REQUEST, "请设置昵称");
-        if (avatarUrl == null || avatarUrl.isBlank()) throw new BusinessException(ErrorCode.BAD_REQUEST, "请选择头像");
+        String avatar = avatarUrl == null || avatarUrl.isBlank() ? "/default-avatar.svg" : avatarUrl.trim();
         RegistrationIdentity identity = registrationIdentity(token);
         CustomerEntity customer = identity.customer();
         String nick = nickname.trim();
@@ -118,10 +118,10 @@ public class CustomerAuthService {
         TenantInfo previous = TenantContext.get();
         TenantContext.set(new TenantInfo(identity.tenantId(), identity.storeId(), customer.id, "customer", null));
         try {
-            customerMapper.updateProfile(customer.id, nick, avatarUrl.trim());
+            customerMapper.updateProfile(customer.id, nick, avatar);
             customer.registrationCompleted = 1;
-            playerService.ensureRegisteredPlayer(identity.tenantId(), identity.storeId(), customer.id, customer.phone, nick, avatarUrl.trim());
-            customer.nickname = nick; customer.avatarUrl = avatarUrl.trim();
+            playerService.ensureRegisteredPlayer(identity.tenantId(), identity.storeId(), customer.id, customer.phone, nick, avatar);
+            customer.nickname = nick; customer.avatarUrl = avatar;
             return issueSession(store, customer);
         } finally {
             if (previous == null) TenantContext.clear(); else TenantContext.set(previous);

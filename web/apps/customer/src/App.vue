@@ -228,7 +228,7 @@ async function doLogin() {
     const result: any = await customerLogin(storeId.value, phone.value, code.value)
     if (result.registrationRequired) {
       registrationToken.value = result.registrationToken || ''
-      regNickname.value = ''; regAvatarUrl.value = ''; regAvatarPreview.value = ''
+      regNickname.value = ''; regAvatarUrl.value = ''; regAvatarPreview.value = '/default-avatar.svg'
       regAgreed.value = false; regError.value = ''
       loginOpen.value = false; registrationOpen.value = true
       return
@@ -326,12 +326,11 @@ async function submitRegistration() {
   if (regSubmitting.value) return
   regError.value = ''
   if (!regNickname.value.trim()) { regError.value = '请设置昵称'; return }
-  if (!regAvatarUrl.value) { regError.value = '请先上传头像'; return }
   if (!regAgreed.value) { regError.value = '请先阅读并同意用户协议'; return }
   regSubmitting.value = true
   try {
     ensureOnline()
-    await customerRegister(registrationToken.value, regNickname.value.trim(), regAvatarUrl.value, true)
+    await customerRegister(registrationToken.value, regNickname.value.trim(), regAvatarUrl.value || '/default-avatar.svg', true)
     token.value = sessionStorage.getItem('somtop.accessToken') || ''
     localStorage.setItem('somtop.customer.storeId', String(storeId.value))
     registrationOpen.value = false; registrationToken.value = ''
@@ -692,8 +691,8 @@ onBeforeUnmount(() => {
     <div v-if="storeModal" class="c-modal-bg" @click.self="storeModal=false"><div class="c-modal"><div class="c-row"><h3>选择门店</h3><button class="st-btn ghost sm" @click="storeModal=false">关闭</button></div><button class="store-option" :class="{current:s.id===storeId}" v-for="s in stores" :key="s.id" @click="changeStore(s.id)"><span><b>{{ s.name }}</b><small>{{ s.address || '暂无地址' }} · ID {{ s.id }}</small></span><strong>{{ s.id===storeId ? '当前门店' : '选择' }}</strong></button></div></div>
     <div v-if="registrationOpen" class="privacy-bg"><div class="register-card">
       <div class="register-head"><div><div class="st-kicker">WELCOME TO SOMTOP</div><h2>完善会员资料</h2></div><button class="register-close" type="button" :disabled="regSubmitting" @click="backToLogin">×</button></div>
-      <p class="register-desc">首次登录需要设置昵称和头像，完成后即可使用会员身份、排行榜和比赛座位。</p>
-      <div class="register-avatar-row"><div class="register-avatar"><img v-if="regAvatarPreview" :src="regAvatarPreview" alt="头像预览" /><span v-else>+</span></div><div><label class="register-upload"><input type="file" accept="image/jpeg,image/png,image/webp" :disabled="regUploading || regSubmitting" @change="onRegistrationAvatar" />{{ regUploading ? '上传中…' : '上传头像' }}</label><p class="muted">JPG / PNG / WebP，最大 5MB</p></div></div>
+      <p class="register-desc">首次登录需要设置昵称；头像可上传，不上传将使用默认头像。</p>
+      <div class="register-avatar-row"><div class="register-avatar"><img v-if="regAvatarPreview" :src="regAvatarPreview" alt="头像预览" /><span v-else>+</span></div><div><label class="register-upload"><input type="file" accept="image/jpeg,image/png,image/webp" :disabled="regUploading || regSubmitting" @change="onRegistrationAvatar" />{{ regUploading ? '上传中…' : '上传头像（可选）' }}</label><p class="muted">JPG / PNG / WebP，最大 5MB；不选择则使用默认头像</p></div></div>
       <label class="c-field"><span>昵称</span><input v-model="regNickname" maxlength="20" placeholder="起个名字吧" :disabled="regSubmitting" /></label>
       <label class="register-agree"><input v-model="regAgreed" type="checkbox" :disabled="regSubmitting" /> 阅读并同意<button class="agreement-link" type="button" :disabled="regSubmitting" @click.prevent="agreementOpen=true">《用户协议》</button>与隐私提示</label>
       <p v-if="regError" class="error">{{ regError }}</p>
