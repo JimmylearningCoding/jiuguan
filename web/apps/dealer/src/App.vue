@@ -726,12 +726,15 @@ onBeforeUnmount(() => {
             <div class="dealer-table-stage" :class="{ten:Number(t.seatCount)===10,six:Number(t.seatCount)===6}">
               <div class="dealer-oval"><span>ST</span></div>
               <div class="dealer-pos">DEALER</div>
-              <button type="button" v-for="n in t.seatCount" :key="n" class="dealer-table-seat" :class="{busy:seatOf(t.id,n),pending:seatOf(t.id,n)?.status===5}" :style="dealerSeatStyle(t,n)" :disabled="!seatOf(t.id,n) && selected.battle.status!==1" :title="seatOf(t.id,n) ? `${seatOf(t.id,n).name} · ${playerStatus(seatOf(t.id,n).status)}` : `${t.tableName} ${n}号座`" @click="dealerSeatClick(t,n)">
+              <button type="button" v-for="n in t.seatCount" :key="n" class="dealer-table-seat" :class="{busy:seatOf(t.id,n),pending:seatOf(t.id,n)?.status===5,playing:seatOf(t.id,n)?.status===1}" :style="dealerSeatStyle(t,n)" :disabled="!seatOf(t.id,n) && selected.battle.status!==1" :title="seatOf(t.id,n) ? `${seatOf(t.id,n).name} · ${playerStatus(seatOf(t.id,n).status)}` : `${t.tableName} ${n}号座`" @click="dealerSeatClick(t,n)">
                 <span class="dealer-seat-no">{{ n }}</span>
                 <span class="dealer-seat-avatar"><img v-if="seatOf(t.id,n)?.avatarUrl" :src="seatOf(t.id,n).avatarUrl" alt="" /><span v-else>{{ seatOf(t.id,n) ? String(seatOf(t.id,n).name || '?').slice(0,1) : '○' }}</span></span>
                 <span v-if="seatOf(t.id,n)?.status===5" class="dealer-seat-pending-dot" title="待付游戏卡" aria-label="待付游戏卡"></span>
+                <span v-else-if="seatOf(t.id,n)?.status===1" class="dealer-seat-playing-dot" title="游戏中" aria-label="游戏中"></span>
                 <b>{{ seatOf(t.id,n)?.name || '空座' }}</b>
-                <small v-if="seatOf(t.id,n)">{{ seatOf(t.id,n).status===5 ? '待付游戏卡' : `筹码 ${seatOf(t.id,n).chips || 0}` }}</small>
+                <small v-if="seatOf(t.id,n)?.status===5">待付游戏卡</small>
+                <small v-else-if="seatOf(t.id,n)?.status===1" class="dealer-seat-playing-text">正在游戏中</small>
+                <small v-if="seatOf(t.id,n) && seatOf(t.id,n).status!==5">筹码 {{ seatOf(t.id,n).chips || 0 }}</small>
               </button>
             </div>
           </div>
@@ -872,4 +875,5 @@ h1{font-size:32px;margin:8px 0 4px}.login p{color:var(--st-muted);font-size:12px
 @media(max-width:380px){.h5{padding-left:12px;padding-right:12px}.bottom button{font-size:8px}.table-oval{padding:12px;gap:6px}.settle-row{grid-template-columns:minmax(0,1fr) 64px 72px}}
 @media(max-height:600px){.modal{max-height:calc(100dvh - 12px);border-radius:12px 12px 0 0}.modal-actions{position:static}}
 .dealer-table-seat.pending{border-color:#ed963c;background:linear-gradient(180deg,#382111,#160d08)}.dealer-seat-pending-dot{width:9px;height:9px;border-radius:50%;background:#ff9d33;box-shadow:0 0 0 2px #2a170b,0 0 8px #ff9d33;flex:none}
+.dealer-table-seat.playing{border-color:#4caf73;background:linear-gradient(180deg,#142b20,#0b1510);box-shadow:0 0 0 1px #3b8e5d,0 0 16px #36b86b55}.dealer-seat-playing-dot{width:9px;height:9px;border-radius:50%;background:#62d988;box-shadow:0 0 0 2px #102218,0 0 8px #62d988;flex:none}.dealer-table-seat small.dealer-seat-playing-text{color:#79dea0}
 </style>
