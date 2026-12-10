@@ -50,6 +50,11 @@ const rankingPage = ref(1)
 const keyword = ref('')
 const statusFilter = ref<number | undefined>(0)
 const playerAction = ref<any>(null)
+const playerPackageConfirm = ref<any>(null)
+const playerPackageMethod = ref<'POS_QR'|'POS_CARD'>('POS_QR')
+const playerPackageKey = ref('')
+const playerPackageSubmitting = ref(false)
+const playerPackages = computed(() => packages.value.filter((p:any) => p.gameCardItemId === selected.value?.config?.gameCard?.itemId))
 const eventSubmitting = ref(false)
 const eventKeys = ref<Record<string,string>>({})
 let liveRefreshTimer: ReturnType<typeof setInterval> | undefined
@@ -397,8 +402,40 @@ function actionKey(action: string) {
 }
 function openPlayerActions(p: any) {
   playerAction.value = p
+  playerPackageConfirm.value = null
+  playerPackageKey.value = ''
   eventKeys.value = { zero: newUuid(), rebuy: newUuid(), addon: newUuid(), drop: newUuid(), withdraw: newUuid() }
   error.value = ''
+  if (p.status === 5 && permitted('order:create') && permitted('payment:create')) loadPackages().catch(fail)
+}
+function choosePlayerPackage(pkg: any) {
+  if (!playerAction.value?.tableId || !playerAction.value?.seatNo || playerAction.value.status !== 5) return
+  playerPackageConfirm.value = { ...pkg, playerId: playerAction.value.id, sid: playerAction.value.sid,
+    playerName: playerAction.value.name, tableId: playerAction.value.tableId,
+    tableName: playerTableName(playerAction.value), seatNo: playerAction.value.seatNo }
+  playerPackageMethod.value = 'POS_QR'
+  playerPackageKey.value = newUuid()
+}
+async function confirmPlayerPackage() {
+  const choice = playerPackageConfirm.value
+  if (!choice || playerPackageSubmitting.value || !selected.value?.battle?.id) return
+  playerPackageSubmitting.value = true
+  try {
+    const latest = await apiGet<any>(`/v1/battles/${selected.value.battle.id}`)
+    const player = latest.players.find((p:any) => p.id === choice.playerId && p.sid === choice.sid)
+    if (!player || player.status !== 5 || player.tableId !== choice.tableId || player.seatNo !== choice.seatNo)
+      throw new Error('玩家座位或待付状态已变化，请刷新比赛后重新核对')
+    const available = await apiGet<any[]>('/v1/orders/packages')
+    if (!available.some((p:any) => p.id === choice.id && p.gameCardItemId === latest.config?.gameCard?.itemId && p.priceCent === choice.priceCent))
+      throw new Error('套餐已变化，请重新选择并核对金额')
+    const result = await apiPost<any>('/v1/orders/package-pos',
+      { playerSid: choice.sid, packageId: choice.id, posMethod: playerPackageMethod.value, posReceived: true },
+      playerPackageKey.value)
+    playerPackageConfirm.value = null
+    applyBattleDetail(await apiGet<any>(`/v1/battles/${latest.battle.id}`))
+    ok(`${choice.playerName} 的「${choice.name}」已发卡，订单 #${result.order.id}；请顾客刷新资产后报名`)
+    if (visibleTabs.value.orders) await loadOrders().catch(fail)
+  } catch (e) { fail(e) } finally { playerPackageSubmitting.value = false }
 }
 function applyBattleDetail(detail: any) {
   selected.value = detail
@@ -791,6 +828,14 @@ onBeforeUnmount(() => {
       <p class="confirm">SID {{ playerAction.sid }} · {{ playerTableName(playerAction) }} {{ playerAction.seatNo || '—' }} 号座 · {{ playerStatus(playerAction.status) }}</p>
       <div class="event-stats"><div><small>当前筹码</small><b>{{ playerAction.chips || 0 }}</b></div><div><small>可用游戏卡</small><b>{{ playerAction.gameCardBalance ?? 0 }} 张</b></div></div>
       <p class="muted">Rebuy {{ playerAction.rebuyCount || 0 }} 次 · Add-on {{ playerAction.addOnCount || 0 }} 次。操作由服务端复核原座、次数、截止和余额。</p>
+      <div v-if="playerAction.status===5 && permitted('order:create') && permitted('payment:create')" class="player-package-section">
+        <h3>套餐菜单</h3>
+        <p class="muted">请先核对玩家向你报的套餐，并在 POS 实际收款后选择；确认入账会发游戏卡与酒卡。</p>
+        <button v-for="pkg in playerPackages" :key="pkg.id" type="button" class="player-package-choice" @click="choosePlayerPackage(pkg)">
+          <span><b>{{ pkg.name }}</b><small>游戏卡 {{ pkg.gameCardQty }} 张 · 酒卡 {{ pkg.drinkCardQty }} 张</small></span><strong>{{ money(pkg.priceCent) }}</strong>
+        </button>
+        <p v-if="!playerPackages.length" class="muted">本场暂无可用套餐，请检查门店套餐配置。</p>
+      </div>
       <template v-if="selected?.battle?.status===2 && playerAction.status===1 && canOperatePlayer(playerAction)">
         <div v-if="Number(playerAction.chips)===0" class="zero-prompt">玩家筹码已归零：先询问是否 Rebuy；只有明确拒绝后才掉落。</div>
         <button v-if="Number(playerAction.chips)>0" class="primary event-btn" :disabled="eventSubmitting" @click="markChipsZero">确认筹码归零并询问 Rebuy</button>
@@ -800,7 +845,16 @@ onBeforeUnmount(() => {
         <p v-if="liveRule('addon').qty>0" class="muted">Add-on {{ liveCutoffText('addon') }} · 每人 {{ liveRule('addon').limit || '不限' }} 次 · 不改变人数</p>
         <div class="modal-actions"><button class="danger" :disabled="eventSubmitting" @click="dropPlayer">{{ Number(playerAction.chips)===0 ? '拒绝 Rebuy 并掉落' : '掉落并释放座位' }}</button><button :disabled="eventSubmitting" @click="withdrawPlayer">退赛</button></div>
       </template>
-      <p v-else class="muted">当前比赛、玩家状态或牌桌认领关系为只读；仅玩家原桌的当前主荷官可操作，店长不代办。</p>
+      <p v-else-if="playerAction.status!==5" class="muted">当前比赛、玩家状态或牌桌认领关系为只读；仅玩家原桌的当前主荷官可操作，店长不代办。</p>
+      <p v-else-if="!permitted('order:create') || !permitted('payment:create')" class="muted">当前账号没有套餐 POS 收款权限，请联系有权限的荷官。</p>
+    </div></div>
+    <div v-if="playerPackageConfirm" class="modal-bg package-confirm-bg" @click.self="!playerPackageSubmitting && (playerPackageConfirm=null)"><div class="modal">
+      <div class="modal-head"><b>确认 POS 已收款</b><button class="ghost" :disabled="playerPackageSubmitting" @click="playerPackageConfirm=null">关闭</button></div>
+      <p class="confirm">是否确认 POS 已收到 {{ playerPackageConfirm.tableName }} {{ playerPackageConfirm.seatNo }} 号座玩家 {{ playerPackageConfirm.playerName }}（{{ playerPackageConfirm.sid }}）的 {{ money(playerPackageConfirm.priceCent) }}？</p>
+      <p class="muted">套餐「{{ playerPackageConfirm.name }}」：游戏卡 {{ playerPackageConfirm.gameCardQty }} 张、酒卡 {{ playerPackageConfirm.drinkCardQty }} 张。确认后会创建已收款订单，并将两种卡发到该玩家资产。</p>
+      <label class="label" for="player-package-pos-method">POS 收款方式</label>
+      <select id="player-package-pos-method" v-model="playerPackageMethod" :disabled="playerPackageSubmitting"><option value="POS_QR">POS 扫码</option><option value="POS_CARD">POS 刷卡</option></select>
+      <div class="modal-actions"><button :disabled="playerPackageSubmitting" @click="playerPackageConfirm=null">取消</button><button class="primary" :disabled="playerPackageSubmitting" @click="confirmPlayerPackage">{{ playerPackageSubmitting ? '入账中…' : '确认已收款并发卡' }}</button></div>
     </div></div>
     <div v-if="settleOpen" class="modal-bg" @click.self="!settleSubmitting && (settleOpen=false)"><div class="modal">
       <div class="modal-head"><b>按最新玩家名单结算</b><button class="ghost" :disabled="settleSubmitting" @click="settleOpen=false">关闭</button></div>
@@ -876,4 +930,5 @@ h1{font-size:32px;margin:8px 0 4px}.login p{color:var(--st-muted);font-size:12px
 @media(max-height:600px){.modal{max-height:calc(100dvh - 12px);border-radius:12px 12px 0 0}.modal-actions{position:static}}
 .dealer-table-seat.pending{border-color:#ed963c;background:linear-gradient(180deg,#382111,#160d08)}.dealer-seat-pending-dot{width:9px;height:9px;border-radius:50%;background:#ff9d33;box-shadow:0 0 0 2px #2a170b,0 0 8px #ff9d33;flex:none}
 .dealer-table-seat.playing{border-color:#4caf73;background:linear-gradient(180deg,#142b20,#0b1510);box-shadow:0 0 0 1px #3b8e5d,0 0 16px #36b86b55}.dealer-seat-playing-dot{width:9px;height:9px;border-radius:50%;background:#62d988;box-shadow:0 0 0 2px #102218,0 0 8px #62d988;flex:none}.dealer-table-seat small.dealer-seat-playing-text{color:#79dea0}
+.player-package-section{border-top:1px solid #3a3024;margin-top:14px;padding-top:12px}.player-package-section h3{font-size:13px;color:#e8c47a;margin:0 0 8px}.player-package-choice{width:100%;min-height:62px;display:flex;align-items:center;justify-content:space-between;gap:10px;text-align:left;margin-top:10px;padding:10px 12px;border:1px solid #5a4a30;border-radius:8px;background:#211a12;color:#f4ede1}.player-package-choice b,.player-package-choice small{display:block}.player-package-choice b{font-size:12px}.player-package-choice small{font-size:10px;color:#b7a58d;margin-top:4px}.player-package-choice strong{font-size:12px;color:#f1cf78;white-space:nowrap}.package-confirm-bg{z-index:40}.package-confirm-bg .confirm{line-height:1.7;margin:14px 0}.package-confirm-bg .muted{line-height:1.7;margin-bottom:12px}
 </style>
