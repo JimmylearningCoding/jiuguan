@@ -73,15 +73,6 @@ onMounted(async () => { await load(); await loadQr() })
     <Teleport to="#page-actions"><div class="dash-actions"><button class="st-btn primary" @click="openScreen('rank')">段位榜大屏</button><button class="st-btn primary" @click="openScreen('card')">荣誉榜大屏</button><button class="st-btn ghost" @click="load">刷新数据</button></div></Teleport>
     <p v-if="msg" class="st-notice green" style="margin-bottom:10px">{{ msg }}</p>
     <p v-if="err" class="st-notice red" style="margin-bottom:10px">{{ err }}</p>
-    <div class="live-metrics">
-      <div class="live-metric tone-gold"><div class="live-icon" v-html="metricIcon('users')"></div><div><div class="live-k">玩家总数</div><div class="live-v">{{ d.totalPlayers || 0 }}</div></div></div>
-      <button type="button" class="live-metric tone-red metric-button" @click="emit('navigate','orders',0)"><div class="live-icon" v-html="metricIcon('inbox')"></div><div><div class="live-k">待处理订单</div><div class="live-v">{{ d.pendingOrders || 0 }}</div></div></button>
-      <button type="button" class="live-metric tone-green metric-button" @click="emit('navigate','battles',2)"><div class="live-icon" v-html="metricIcon('trophy')"></div><div><div class="live-k">进行中比赛</div><div class="live-v">{{ d.activeBattles || 0 }}</div></div></button>
-      <div class="live-metric tone-orange"><div class="live-icon" v-html="metricIcon('receipt')"></div><div><div class="live-k">未结欠费</div><div class="live-v">{{ money(d.debtCent) }}</div></div></div>
-      <div class="live-metric tone-blue"><div class="live-icon" v-html="metricIcon('card')"></div><div><div class="live-k">余额总额</div><div class="live-v">{{ money(d.balanceCent) }}</div></div></div>
-      <div class="live-metric tone-purple"><div class="live-icon" v-html="metricIcon('gift')"></div><div><div class="live-k">有效礼包</div><div class="live-v">{{ d.validGifts || 0 }}</div></div></div>
-    </div>
-
     <div class="dash-grid">
       <div class="st-panel store-panel">
         <div class="st-kicker">CURRENT STORE</div>
@@ -110,6 +101,15 @@ onMounted(async () => { await load(); await loadQr() })
         <div class="trophy">🏆</div>
         <div class="st-tiny">段位模式已开启</div>
       </div>
+    </div>
+
+    <div class="live-metrics">
+      <div class="live-metric tone-gold"><div class="live-icon" v-html="metricIcon('users')"></div><div><div class="live-k">玩家总数</div><div class="live-v">{{ d.totalPlayers || 0 }}</div></div></div>
+      <button type="button" class="live-metric tone-red metric-button" @click="emit('navigate','orders',0)"><div class="live-icon" v-html="metricIcon('inbox')"></div><div><div class="live-k">待处理订单</div><div class="live-v">{{ d.pendingOrders || 0 }}</div></div></button>
+      <button type="button" class="live-metric tone-green metric-button" @click="emit('navigate','battles',2)"><div class="live-icon" v-html="metricIcon('trophy')"></div><div><div class="live-k">进行中比赛</div><div class="live-v">{{ d.activeBattles || 0 }}</div></div></button>
+      <div class="live-metric tone-orange"><div class="live-icon" v-html="metricIcon('receipt')"></div><div><div class="live-k">未结欠费</div><div class="live-v">{{ money(d.debtCent) }}</div></div></div>
+      <div class="live-metric tone-blue"><div class="live-icon" v-html="metricIcon('card')"></div><div><div class="live-k">余额总额</div><div class="live-v">{{ money(d.balanceCent) }}</div></div></div>
+      <div class="live-metric tone-purple"><div class="live-icon" v-html="metricIcon('gift')"></div><div><div class="live-k">有效礼包</div><div class="live-v">{{ d.validGifts || 0 }}</div></div></div>
     </div>
 
     <div class="business-panel">
