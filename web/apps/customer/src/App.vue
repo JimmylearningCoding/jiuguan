@@ -43,7 +43,6 @@ const cropNaturalH = ref(0)
 const cropBaseScale = ref(1)
 const cropUploading = ref(false)
 const manualSeatOpen = ref(false)
-const scanEntryOpen = ref(false)
 const manualRoom = ref(0); const manualSeatNo = ref(0); const manualSeatError = ref('')
 const manualRooms = ref<any[]>([]); const manualDetail = ref<any>(null); const manualLoading = ref(false)
 const profileOpen = ref(false); const profileName = ref(''); const profileError = ref('')
@@ -523,7 +522,7 @@ async function joinBattle() {
           ok('游戏卡报名成功，请确认座位')
         }
       } else {
-        ok('游戏卡报名成功，请确认扫码座位')
+        ok('游戏卡报名成功，请确认所选座位')
       }
     } else {
       ok('游戏卡报名成功')
@@ -659,7 +658,7 @@ async function battlePrimary() {
     battleStatusOpen.value = true
     return
   }
-  openScanEntry()
+  await openManualSeat(activeRoomId.value)
 }
 async function loginFromBattle() { await goHome(); openLogin() }
 async function openBattlesPage() {
@@ -744,12 +743,23 @@ async function confirmSeat(): Promise<boolean> {
     return true
   } catch (e) { fail(e); await querySeat(intent.roomId, intent.seatNo); return false } finally { seating.value = false }
 }
-function openScanEntry() {
-  if (!token.value) { loginFromBattle(); return }
-  scanEntryOpen.value = true
+async function chooseRoomSeat(seatNo: number) {
+  const room = activeRoom.value
+  if (!room || room.status !== 'ACTIVE') return
+  if (!token.value) { await loginFromBattle(); return }
+  if (myBattlePlayer.value?.seatNo) {
+    if (isMySeat(seatNo)) battleStatusOpen.value = true
+    else error.value = '你已有比赛座位，如需换座请联系店长'
+    return
+  }
+  if (roomSeat(seatNo)?.status !== 'EMPTY') { error.value = '该座位已被占用，请选择空座'; return }
+  error.value = ''
+  const queried = await querySeat(room.roomId, seatNo)
+  if (queried && seatResult.value?.found && seatResult.value.battleId !== room.battleId) {
+    seatResult.value = null; seatIntent.value = null
+    error.value = '牌桌比赛已变化，请刷新桌况后重试'
+  }
 }
-function openScanCamera() { scanEntryOpen.value = false; scanCamera() }
-function openScanManual() { scanEntryOpen.value = false; openManualSeat() }
 const manualRoomData = computed(() => manualRooms.value.find((r:any) => r.roomId === manualRoom.value) || null)
 const manualSeats = computed(() => manualRoomData.value?.seats || [])
 const manualMyPlayer = computed(() => (manualDetail.value?.players || []).find((p:any) => p.isMe))
@@ -773,81 +783,31 @@ async function loadManualDetail() {
   if (!room?.battleId) return
   try { manualDetail.value = await get<any>(`/v1/customer/battles/${room.battleId}`) } catch { manualDetail.value = null }
 }
-async function openManualSeat() {
+async function openManualSeat(roomId: number) {
   manualRoom.value = 0; manualSeatNo.value = 0; manualSeatError.value = ''
   manualRooms.value = []; manualDetail.value = null; manualSeatOpen.value = true; manualLoading.value = true
   try {
     const r: any = await get<any>(`/v1/customer/public/battle-rooms?storeId=${storeId.value}`)
-    manualRooms.value = r.rooms || []
+    manualRooms.value = (r.rooms || []).filter((room:any) => room.roomId === roomId && room.battleId === activeRoom.value?.battleId)
     const preferred = manualRooms.value.find((x:any) => x.status === 'ACTIVE') || manualRooms.value[0]
     if (preferred) {
       manualRoom.value = preferred.roomId
       if (preferred.status === 'ACTIVE') await loadManualDetail()
-    }
+    } else manualSeatError.value = '当前牌桌不可选座，请刷新桌况后重试'
   } catch (e) { manualSeatError.value = (e as any)?.message || '桌位加载失败，请稍后重试' }
   finally { manualLoading.value = false }
-}
-async function onManualRoomChange() {
-  manualSeatNo.value = 0; manualSeatError.value = ''
-  await loadManualDetail()
 }
 async function submitManualSeat() {
   const room = manualRoomData.value
   const seat = manualSeats.value.find((s:any) => s.seatNo === Number(manualSeatNo.value))
   if (!room || room.status !== 'ACTIVE') { manualSeatError.value='请选择有比赛的牌桌'; return }
   if (!seat || manualOccupiedByOther(seat)) { manualSeatError.value='请选择空闲座位'; return }
-  manualSeatError.value = ''
-  await querySeat(Number(manualRoom.value), Number(manualSeatNo.value))
-  if (!error.value) manualSeatOpen.value=false
-}
-async function scanSeat() { openManualSeat() }
-async function scanCamera() {
-  const BD = (window as any).BarcodeDetector
-  if (!BD || !navigator.mediaDevices?.getUserMedia) { await scanSeat(); return }
-  let stream: MediaStream | null = null
-  const box = document.createElement('div')
-  box.style.cssText = 'position:fixed;inset:0;background:#000;z-index:99;display:grid;place-items:center'
-  const video = document.createElement('video'); video.autoplay = true; video.muted = true; video.playsInline = true
-  video.style.cssText = 'width:100%;max-height:80vh;object-fit:cover'
-  const tip = document.createElement('div'); tip.textContent = '对准桌位二维码…'; tip.style.cssText = 'position:absolute;bottom:70px;color:#c9aa6e;font-size:13px'
-  box.append(video, tip); document.body.append(box)
-  try {
-    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } })
-    video.srcObject = stream; await video.play()
-    const detector = new BD({ formats: ['qr_code'] })
-    for (let i = 0; i < 40; i++) {
-      await new Promise(r => setTimeout(r, 300))
-      const codes = await detector.detect(video)
-      if (codes.length) {
-        const raw = String(codes[0].rawValue || '')
-        let room = 0, seat = 0, store = storeId.value
-        try {
-          const j = JSON.parse(raw); room = Number(j.roomId); seat = Number(j.seatNo); store = Number(j.storeId || storeId.value)
-        } catch {
-          try {
-            const url = new URL(raw, location.origin)
-            room = Number(url.searchParams.get('roomId') || url.searchParams.get('room'))
-            seat = Number(url.searchParams.get('seatNo') || url.searchParams.get('seat'))
-            store = Number(url.searchParams.get('storeId') || storeId.value)
-          } catch { /* QR may be a plain key-value string. */ }
-          if (!room || !seat) {
-            const m = raw.match(/(?:roomId|room)[=:](\d+).*?(?:seatNo|seat)[=:](\d+)/i)
-            const s = raw.match(/(?:storeId|store)[=:](\d+)/i)
-            if (m) { room = Number(m[1]); seat = Number(m[2]); store = s ? Number(s[1]) : storeId.value }
-          }
-        }
-        if (room && seat) { await querySeat(room, seat, store); return }
-        error.value = '二维码格式不正确'
-      }
-    }
-    error.value = '未识别到二维码，请重试或手动输入'
-  } catch (e) {
-    fail(e)
-    openManualSeat()
-    manualSeatError.value = '摄像头不可用，请手动输入桌号/座位号'
-  } finally {
-    stream?.getTracks().forEach(t => t.stop())
-    box.remove()
+  manualSeatError.value = ''; error.value = ''
+  const queried = await querySeat(Number(manualRoom.value), Number(manualSeatNo.value))
+  if (queried && seatResult.value?.found && seatResult.value.battleId === room.battleId) manualSeatOpen.value=false
+  else if (queried) {
+    manualSeatError.value = seatResult.value?.found ? '牌桌比赛已变化，请刷新桌况后重试' : '该座位当前不可用，请刷新桌况后重试'
+    seatResult.value = null; seatIntent.value = null
   }
 }
 function addCart(item: any, sku: any) {
@@ -968,7 +928,7 @@ onBeforeUnmount(() => {
             <div class="battle-toolbar-stats"><span v-if="activeRoom?.status==='ACTIVE'">参赛 {{ activeRoom?.playerCount || 0 }} 人</span><span v-else>请等待店员组织比赛</span><span>酒水券 {{ ((myAssets.drinkCardUnits || 0) / 1000).toFixed(1) }} 张</span></div>
           </div>
           <button class="battle-icon-btn" aria-label="刷新桌况" :disabled="battleRoomsLoading" @click="refreshBattle">↻</button>
-          <button v-if="!myBattlePlayer?.seatNo" class="battle-icon-btn" aria-label="扫码入座" @click="token ? openScanEntry() : loginFromBattle()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V5a1 1 0 0 1 1-1h4M20 9V5a1 1 0 0 0-1-1h-4M4 15v4a1 1 0 0 0 1 1h4M20 15v4a1 1 0 0 1-1 1h-4M4 12h16"/></svg></button>
+          <button v-if="!myBattlePlayer?.seatNo && activeRoom?.status==='ACTIVE'" class="battle-icon-btn" style="width:auto;min-width:70px;padding:0 8px;font-size:12px;white-space:nowrap" @click="token ? openManualSeat(activeRoomId) : loginFromBattle()">选座位</button>
         </div>
 
         <div v-if="battleRooms.length" class="battle-room-tabs">
@@ -982,7 +942,7 @@ onBeforeUnmount(() => {
         <div class="battle-seat-stage" :class="{idle:activeRoom?.status!=='ACTIVE', ten:activeRoom?.seatCount===10}">
           <div class="battle-table-bg"><span class="battle-table-logo">ST</span></div>
           <div class="battle-dealer">DEALER</div>
-          <button v-for="n in (activeRoom?.seatCount || 9)" :key="n" class="battle-seat" :class="{busy:roomSeat(n)?.status==='OCCUPIED',pending:roomSeat(n)?.status==='PENDING',playing:roomSeat(n)?.status==='OCCUPIED' && activeRoom?.battleStatus!==3,me:isMySeat(n)}" :style="seatStyle(n)" @click="roomSeat(n)?.status!=='EMPTY' && myBattlePlayer ? ok(roomSeat(n)?.playerName || '已占座') : null">
+          <button v-for="n in (activeRoom?.seatCount || 9)" :key="n" class="battle-seat" :class="{busy:roomSeat(n)?.status==='OCCUPIED',pending:roomSeat(n)?.status==='PENDING',playing:roomSeat(n)?.status==='OCCUPIED' && activeRoom?.battleStatus!==3,me:isMySeat(n)}" :style="seatStyle(n)" @click="chooseRoomSeat(n)">
             <span class="battle-seat-no">{{ n }}</span>
             <span class="battle-seat-avatar"><img v-if="roomSeat(n)?.avatarUrl" :src="roomSeat(n).avatarUrl" alt="" /><span v-else class="battle-seat-chair">▣</span></span>
             <span v-if="roomSeat(n)?.status==='PENDING'" class="battle-seat-pending-dot" title="待付游戏卡" aria-label="待付游戏卡"></span>
@@ -996,7 +956,7 @@ onBeforeUnmount(() => {
       </div>
       <div class="battle-actions">
         <button class="battle-action-secondary" @click="goHome">去首页</button>
-        <button v-if="activeRoom?.status==='ACTIVE'" class="battle-action-primary" :disabled="joining" @click="battlePrimary">{{ myBattlePlayer?.status===5 ? '待付游戏卡 · 查看状态' : myBattlePlayer?.seatNo ? '查看我的现场状态' : (joining ? '报名中…' : '报名参与') }}</button>
+        <button v-if="activeRoom?.status==='ACTIVE'" class="battle-action-primary" :disabled="joining" @click="battlePrimary">{{ myBattlePlayer?.status===5 ? '待付游戏卡 · 查看状态' : myBattlePlayer?.seatNo ? '查看我的现场状态' : (joining ? '报名中…' : '选择座位并报名') }}</button>
       </div>
     </section>
 
@@ -1192,21 +1152,14 @@ onBeforeUnmount(() => {
 
   </div>
 
-    <div v-if="scanEntryOpen" class="c-modal-bg" @click.self="scanEntryOpen=false"><div class="c-modal scan-choice">
-      <div class="c-row"><h3>扫码入座</h3><button class="st-btn ghost sm" @click="scanEntryOpen=false">关闭</button></div>
-      <p class="muted">扫描桌面上的座位二维码，确认空闲座位后即可入座；已有座位会显示当前桌号和座位。</p>
-      <button class="scan-choice-primary" @click="openScanCamera"><span class="scan-choice-icon">▣</span><span><b>打开摄像头扫码</b><small>对准桌位二维码</small></span></button>
-      <button class="scan-choice-secondary" @click="openScanManual">手动输入桌号 / 座位号</button>
-      <p class="muted">摄像头不可用时，可使用手动输入。</p>
-    </div></div>
     <div v-if="manualSeatOpen" class="c-modal-bg" @click.self="manualSeatOpen=false"><div class="c-modal">
-      <div class="c-row"><h3>输入桌位</h3><button class="st-btn ghost sm" @click="manualSeatOpen=false">关闭</button></div>
-      <p class="muted">摄像头不可用时，可选择本店牌桌和座位完成定位；已被其他玩家占用的座位不可选择。</p>
-      <div class="c-field"><span>牌桌</span><select v-model.number="manualRoom" :disabled="manualLoading" @change="onManualRoomChange"><option :value="0">请选择牌桌</option><option v-for="room in manualRooms" :key="room.roomId" :value="room.roomId" :disabled="room.status!=='ACTIVE'">{{ manualRoomText(room) }}</option></select></div>
+      <div class="c-row"><h3>选择座位</h3><button class="st-btn ghost sm" @click="manualSeatOpen=false">关闭</button></div>
+      <p class="muted">请选择当前牌桌的空闲座位；已被其他玩家占用的座位不可选择。</p>
+      <div class="c-field"><span>牌桌</span><select v-model.number="manualRoom" disabled><option :value="0">请选择牌桌</option><option v-for="room in manualRooms" :key="room.roomId" :value="room.roomId">{{ manualRoomText(room) }}</option></select></div>
       <div class="c-field"><span>座位</span><select v-model.number="manualSeatNo" :disabled="manualLoading || !manualRoom || manualRoomData?.status!=='ACTIVE'"><option :value="0">请选择座位</option><option v-for="seat in manualSeats" :key="seat.seatNo" :value="seat.seatNo" :disabled="manualOccupiedByOther(seat)">{{ manualSeatText(seat) }}</option></select></div>
       <p v-if="manualLoading" class="muted">正在加载本店桌位…</p>
       <p v-if="manualSeatError" class="error">{{ manualSeatError }}</p>
-      <button class="c-primary" :disabled="manualLoading || !manualSeatNo" @click="submitManualSeat">查询座位</button>
+      <button class="c-primary" :disabled="manualLoading || !manualSeatNo" @click="submitManualSeat">确认选择</button>
     </div></div>
     <div v-if="profileOpen" class="c-modal-bg" @click.self="profileOpen=false"><div class="c-modal"><div class="c-row"><h3>编辑资料</h3><button class="st-btn ghost sm" @click="profileOpen=false">关闭</button></div><div class="c-field"><span>昵称</span><input v-model="profileName" maxlength="20" placeholder="请输入昵称" /></div><p v-if="profileError" class="error">{{ profileError }}</p><button class="c-primary" @click="submitProfile">保存</button></div></div>
     <div v-if="storeModal" class="c-modal-bg" @click.self="!switching && (storeModal=false)"><div class="c-modal"><div class="c-row"><h3>选择门店</h3><button class="st-btn ghost sm" :disabled="switching" @click="storeModal=false">关闭</button></div><p class="muted">切换后将重新签发会话，并清空旧店比赛、购物车、资产和订单页面数据。</p><button class="store-option" :class="{current:s.id===storeId}" v-for="s in stores" :key="s.id" :disabled="switching" @click="changeStore(s.id)"><span><b>{{ s.name }}</b><small>{{ s.address || '暂无地址' }} · ID {{ s.id }}</small></span><strong>{{ s.id===storeId ? '当前门店' : '选择' }}</strong></button><div v-if="!stores.length" class="c-empty">暂无门店，请联系工作人员</div></div></div>
@@ -1215,8 +1168,8 @@ onBeforeUnmount(() => {
       <template v-if="seatResult.found">
         <p class="seat-place">{{ seatResult.battleName }}</p><p class="muted">{{ seatResult.tableName }} · {{ seatResult.seatNo }} 号座</p>
         <p :class="seatResult.occupied && !seatResult.myPlayer?.seatNo ? 'error' : 'debug'">{{ seatResult.myPlayer?.status===5 && seatResult.myPlayer?.seatNo===seatResult.seatNo ? '座位已为你保留，待付游戏卡' : seatResult.occupied ? `座位已占用：${seatResult.name}` : '目标座位当前空闲' }}</p>
-        <template v-if="seatResult.myPlayer?.seatNo"><p class="muted">{{ seatResult.myPlayer.tableId===seatResult.tableId && seatResult.myPlayer.seatNo===seatResult.seatNo ? (seatResult.myPlayer.status===5 ? '这是你的待付座位，重扫不会重复占座。' : '这是你已确认的座位，重扫不会重复落座。') : '你已有座位。如需换座请联系店长。' }}</p><button class="c-primary ghost" @click="openSeatBattle">查看我的座位</button></template>
-        <template v-else-if="seatResult.occupied"><p class="error">请联系店长指引其他空座并重新扫码。</p></template>
+        <template v-if="seatResult.myPlayer?.seatNo"><p class="muted">{{ seatResult.myPlayer.tableId===seatResult.tableId && seatResult.myPlayer.seatNo===seatResult.seatNo ? (seatResult.myPlayer.status===5 ? '这是你的待付座位，重复选择不会再次占座。' : '这是你已确认的座位，重复选择不会再次落座。') : '你已有座位。如需换座请联系店长。' }}</p><button class="c-primary ghost" @click="openSeatBattle">查看我的座位</button></template>
+        <template v-else-if="seatResult.occupied"><p class="error">请选择其他空座，或联系店长协助。</p></template>
         <template v-else-if="seatResult.myPlayer?.status===0"><p class="muted">请核对桌号、座号后确认。提交时会重新检查座位。</p><button class="c-primary" :disabled="seating" @click="confirmSeat">{{ seating ? '确认中…' : '确认落座' }}</button></template>
         <template v-else><p class="muted">先保留这个座位，进入比赛后显示待付游戏卡；此步不会扣卡。</p><button class="c-primary ghost" :disabled="seating" @click="openSeatBattle">{{ seating ? '占座中…' : '查看比赛并报名' }}</button></template>
       </template><p v-else class="error">未找到当前门店开放落座的有效桌位，请联系工作人员。</p>
@@ -1228,8 +1181,8 @@ onBeforeUnmount(() => {
     </div></div>
     <div v-if="seatRemovalNotice" class="c-modal-bg prompt-overlay" role="alertdialog" aria-modal="true" aria-labelledby="seat-removal-title"><div class="c-modal prompt-modal">
       <h3 id="seat-removal-title">座位已释放</h3>
-      <p v-if="seatRemovalNotice==='DEALER_CANCELLED'">因待付游戏卡期间长时间未完成操作，荷官已取消你的占座。请咨询荷官；如需继续参加比赛，可重新扫码选择空座。</p>
-      <p v-else>待付游戏卡的五分钟保留时间已结束，座位已自动释放。如需继续参加比赛，请重新扫码选择空座。</p>
+      <p v-if="seatRemovalNotice==='DEALER_CANCELLED'">因待付游戏卡期间长时间未完成操作，荷官已取消你的占座。请咨询荷官；如需继续参加比赛，可重新选择空座。</p>
+      <p v-else>待付游戏卡的五分钟保留时间已结束，座位已自动释放。如需继续参加比赛，请重新选择空座。</p>
       <button class="c-primary" @click="seatRemovalNotice=null">知道了</button>
     </div></div>
 </template>
