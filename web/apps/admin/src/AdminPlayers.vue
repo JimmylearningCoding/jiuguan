@@ -141,9 +141,9 @@ onMounted(()=>{ loadCatalog(); if(isAssets.value && props.sid) loadAssets(props.
     <!-- 玩家列表：只列表，不内嵌资产 -->
     <div v-if="!isAssets" class="st-panel">
       <div class="st-filterbar">
-        <input v-model="filters.sid" class="st-input" placeholder="玩家 ID" style="width:150px" @keyup.enter="loadList(true)" />
-        <input v-model="filters.name" class="st-input" placeholder="玩家名称" style="width:150px" @keyup.enter="loadList(true)" />
-        <input v-model="filters.phone" class="st-input" placeholder="手机号" style="width:150px" @keyup.enter="loadList(true)" />
+        <input v-model="filters.sid" class="st-input" name="filter-player-sid" type="search" autocomplete="off" placeholder="玩家 ID" style="width:150px" @keyup.enter="loadList(true)" />
+        <input v-model="filters.name" class="st-input" name="filter-player-name" type="search" autocomplete="off" placeholder="玩家名称" style="width:150px" @keyup.enter="loadList(true)" />
+        <input v-model="filters.phone" class="st-input" name="filter-player-phone" type="search" autocomplete="off" placeholder="手机号" style="width:150px" @keyup.enter="loadList(true)" />
         <button class="st-btn primary" @click="loadList(true)">查询</button>
         <button class="st-btn ghost" @click="resetFilters">重置</button>
         <span class="st-spacer"></span><span class="st-tiny">共 {{ total }} 位玩家</span><button class="st-btn primary" @click="modal=true">+ 新增玩家</button>
@@ -208,14 +208,14 @@ onMounted(()=>{ loadCatalog(); if(isAssets.value && props.sid) loadAssets(props.
       <div class="st-modal player-edit-modal">
         <div class="player-edit-head"><div><h2>编辑玩家</h2><p class="st-tiny">SID {{ editForm.sid }} · 当前特殊分 {{ editForm.specialScore }}</p></div><button class="player-edit-close" :disabled="editSaving" @click="editOpen=false">×</button></div>
         <p v-if="editErr" class="st-notice red" style="margin-bottom:12px">{{ editErr }}</p>
-        <div class="player-edit-field"><label><i>*</i> 玩家名称</label><input v-model="editForm.name" class="st-input" maxlength="30" placeholder="请输入玩家名称"/></div>
-        <div class="player-edit-field"><label>手机号码 <em>请务必填写用户顾客真实有效手机号码，否则顾客将无法登录</em></label><input v-model="editForm.phone" class="st-input" maxlength="20" placeholder="请输入手机号码"/></div>
+        <div class="player-edit-field"><label><i>*</i> 玩家名称</label><input v-model="editForm.name" class="st-input" maxlength="30" autocomplete="off" name="edit-player-name" placeholder="请输入玩家名称"/></div>
+        <div class="player-edit-field"><label>手机号码 <em>请务必填写用户顾客真实有效手机号码，否则顾客将无法登录</em></label><input v-model="editForm.phone" class="st-input" maxlength="20" autocomplete="tel" name="edit-player-phone" placeholder="请输入手机号码"/></div>
         <div class="player-edit-special"><label>变更特殊分</label><div class="special-stepper"><button type="button" :disabled="editSaving" @click="stepSpecial(-1)">−</button><input v-model.number="editForm.specialDelta" type="number" step="1" :disabled="editSaving"/><button type="button" :disabled="editSaving" @click="stepSpecial(1)">+</button></div><span>正数增加、负数扣减，将同步当前赛季各榜。</span></div>
         <div class="player-edit-actions"><button class="st-btn ghost" :disabled="editSaving" @click="editOpen=false">取消</button><button class="st-btn primary" :disabled="editSaving" @click="saveEdit">{{ editSaving ? '保存中…' : '保存' }}</button></div>
       </div>
     </div>
 
-    <div v-if="modal" class="st-modal-bg" @click.self="modal=false"><div class="st-modal"><div class="st-panel-head"><h2>新增玩家</h2><button class="st-btn ghost sm" @click="modal=false">关闭</button></div><div class="st-filterbar"><input v-model="form.name" class="st-input" placeholder="玩家名称"/><input v-model="form.phone" class="st-input" placeholder="手机号（可选）"/></div><button class="st-btn primary" @click="create">创建玩家</button></div></div>
+    <div v-if="modal" class="st-modal-bg" @click.self="modal=false"><div class="st-modal"><div class="st-panel-head"><h2>新增玩家</h2><button class="st-btn ghost sm" @click="modal=false">关闭</button></div><div class="st-filterbar"><input v-model="form.name" class="st-input" autocomplete="off" name="create-player-name" placeholder="玩家名称"/><input v-model="form.phone" class="st-input" autocomplete="tel" name="create-player-phone" placeholder="手机号（可选）"/></div><button class="st-btn primary" @click="create">创建玩家</button></div></div>
   </div>
 </template>
 
