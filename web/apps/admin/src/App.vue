@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { login, logout, me } from '@somtop/api-client'
 import AdminDashboard from './AdminDashboard.vue'
 import AdminPlayers from './AdminPlayers.vue'
@@ -50,18 +50,47 @@ const nav = [
   { label:'财务管理', items:[['finance','财务对账'],['payment-settings','收款配置'],['payment-ledger','收款记录'],['business-data','经营数据汇总'],['exports','报表导出'],['worklogs','工时明细']] },
   { label:'系统', items:[['users','用户列表'],['roles','角色列表']] }
 ]
+const tabStorageKey = 'somtop.admin.tabs'
+const activeViewStorageKey = 'somtop.admin.activeView'
+const tabOrder = ref<string[]>([])
+const validViews = new Set(Object.keys(titleMap))
+function persistTabs() { try { sessionStorage.setItem(tabStorageKey, JSON.stringify(tabOrder.value)); sessionStorage.setItem(activeViewStorageKey, view.value) } catch { /* ignore storage errors */ } }
+function ensureTab(key:string) {
+  if(!validViews.has(key)) return
+  if(!tabOrder.value.includes(key)) { tabOrder.value.push(key); persistTabs() }
+}
+function loadTabs() {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(tabStorageKey) || '[]')
+    tabOrder.value = Array.isArray(saved) ? saved.filter((x:any)=>typeof x==='string' && validViews.has(x)) : []
+  } catch { tabOrder.value = [] }
+  if(!tabOrder.value.length) tabOrder.value = ['dashboard']
+  try { const active=sessionStorage.getItem(activeViewStorageKey); if(active && validViews.has(active)) view.value=active } catch { /* ignore */ }
+  ensureTab(view.value)
+}
+function resetTabs() { tabOrder.value = ['dashboard']; persistTabs() }
+function closeTab(key:string) {
+  if(key === 'dashboard') return
+  const idx = tabOrder.value.indexOf(key)
+  if(idx < 0) return
+  tabOrder.value.splice(idx, 1)
+  if(view.value === key) view.value = tabOrder.value[Math.max(0, idx - 1)] || 'dashboard'
+  persistTabs()
+}
+function switchTab(key:string) { if(validViews.has(key)) selectView(key) }
+watch(view, (next) => { ensureTab(next); persistTabs() })
 const store = computed(() => user.value?.stores?.[0])
 const isPlayers = computed(() => view.value === 'players' || view.value === 'assets')
 function openAssets(sid: string) { assetSid.value = sid; view.value = 'assets' }
 async function doLogin() {
   error.value=''; loading.value=true
-  try { await login(username.value,password.value,false,tenantCode.value); token.value=sessionStorage.getItem('somtop.accessToken')||''; user.value=await me(); view.value='dashboard' }
+  try { await login(username.value,password.value,false,tenantCode.value); token.value=sessionStorage.getItem('somtop.accessToken')||''; user.value=await me(); view.value='dashboard'; resetTabs() }
   catch(e){ error.value=e instanceof Error?e.message:'登录失败' } finally { loading.value=false }
 }
-async function doLogout(){ await logout(); token.value=''; user.value=null }
+async function doLogout(){ await logout(); token.value=''; user.value=null; tabOrder.value=[]; try{sessionStorage.removeItem(tabStorageKey);sessionStorage.removeItem(activeViewStorageKey)}catch{} }
 async function switchAccount(){ await doLogout(); username.value='hzmm'; password.value=''; view.value='dashboard' }
 function reload(){ window.location.reload() }
-onMounted(async()=>{ window.addEventListener('somtop:open-battle-template', openTemplateEvent); window.addEventListener('somtop:open-rank-system', openRankEvent); if(token.value){ try{ user.value=await me() }catch{ doLogout() } } })
+onMounted(async()=>{ window.addEventListener('somtop:open-battle-template', openTemplateEvent); window.addEventListener('somtop:open-rank-system', openRankEvent); if(token.value){ try{ user.value=await me(); loadTabs() }catch{ doLogout() } } else { resetTabs() } })
 onUnmounted(()=>{ window.removeEventListener('somtop:open-battle-template', openTemplateEvent); window.removeEventListener('somtop:open-rank-system', openRankEvent) })
 </script>
 
@@ -94,6 +123,12 @@ onUnmounted(()=>{ window.removeEventListener('somtop:open-battle-template', open
       <div class="st-topbar">
         <div class="st-crumb"><span>门店</span><b>{{ store?.name || '听花酒馆' }}</b><span class="st-tiny">/ {{ titleMap[view] }}</span></div>
         <div class="st-top-actions"><button class="st-btn ghost sm" @click="reload">刷新</button><div class="st-avatar">{{ (user?.user?.displayName || '曼').slice(0,1) }}</div><span class="st-tiny">{{ user?.user?.displayName || '曼城' }} · {{ roleLabel }}</span><button class="st-btn ghost sm" @click="switchAccount">切换账号</button><button class="st-btn ghost sm" @click="doLogout">退出</button></div>
+      </div>
+      <div class="st-page-tabs" role="tablist" aria-label="已打开页面">
+        <button v-for="key in tabOrder" :key="key" role="tab" :aria-selected="view===key" class="st-page-tab" :class="{on:view===key}" :title="titleMap[key]" @click="switchTab(key)">
+          <span v-if="key==='dashboard'" class="st-tab-home">⌂</span><span>{{ titleMap[key] }}</span>
+          <span v-if="key!=='dashboard'" class="st-tab-close" title="关闭" @click.stop="closeTab(key)">×</span>
+        </button>
       </div>
       <div class="st-content">
         <div v-if="view!=='users' && view!=='roles'" class="st-page-head"><div><div class="st-kicker">SOMTOP · MANAGER</div><h1>{{ titleMap[view] }}</h1><p>{{ subtitle[view] }}</p></div>
@@ -128,4 +163,5 @@ onUnmounted(()=>{ window.removeEventListener('somtop:open-battle-template', open
 .login-brand{position:absolute;top:28px;left:34px;display:flex;align-items:center;gap:10px}.login-brand b{display:block;font-size:13px;letter-spacing:.16em}.login-brand small{display:block;font-family:var(--st-mono);font-size:8px;color:var(--st-muted-2);letter-spacing:.18em}
 .login-card{width:380px;background:#111;border:1px solid var(--st-border);border-radius:12px;padding:30px;box-shadow:0 30px 80px #0008}.login-card h1{font-size:28px;margin:8px 0 2px}.login-card p{font-size:12px;margin:4px 0}
 .login-card label{display:block;font-size:11px;color:var(--st-muted);margin-top:14px}.login-card .st-input{width:100%;margin-top:5px;height:38px}.login-btn{width:100%;margin-top:18px;height:40px}.login-foot{margin-top:14px;text-align:center;font-size:10px;color:var(--st-muted-2)}
+.st-page-tabs{display:flex;align-items:stretch;gap:2px;min-height:40px;padding:0 16px;background:#0b0b0c;border-bottom:1px solid var(--st-border);overflow-x:auto;overflow-y:hidden;scrollbar-width:thin}.st-page-tab{display:inline-flex;align-items:center;gap:7px;padding:0 13px;border:0;border-bottom:2px solid transparent;background:transparent;color:#8f8880;font-size:12px;white-space:nowrap;cursor:pointer;transition:color .15s,background .15s}.st-page-tab:hover{color:#e8e2d8;background:#151516}.st-page-tab.on{color:#f1cf78;border-bottom-color:var(--st-accent);background:#151311}.st-tab-home{font-size:15px;line-height:1}.st-tab-close{display:inline-grid;place-items:center;width:16px;height:16px;border-radius:3px;color:#756e66;font-size:14px;line-height:1}.st-tab-close:hover{background:#332a2a;color:#f0b3b3}
 </style>
