@@ -12,7 +12,8 @@ const wallet = ref({ direction:'CREDIT', amount:0, principal:0, bonus:0, reason:
 const item = ref({ direction:'CREDIT', quantity:1, reason:'后台调整' })
 const catalogItems = ref<any[]>([])
 const rankInfo = ref<any>(null)
-const tabs = ['资产概览','游戏卡批次','游戏卡流水','酒卡批次','酒卡流水','排位流水']
+const transactions = ref<any>(null)
+const tabs = ['资产概览','消费与收款','游戏卡批次','游戏卡流水','酒卡批次','酒卡流水','排位流水']
 const isAssets = computed(() => props.mode === 'assets')
 const gameCardItemId = computed(() => catalogItems.value.find(i=>i.itemType==='GAME_CARD')?.id || 1201)
 const drinkCardItemId = computed(() => catalogItems.value.find(i=>i.itemType==='DRINK_CARD')?.id || 1003)
@@ -32,6 +33,18 @@ const debt = computed(() => (assets.value?.debts || []).filter((d:any)=>d.status
 const playerName = computed(() => assets.value?.player?.name || '—')
 const playerSid = computed(() => assets.value?.player?.sid || '')
 
+function txKind(row:any) {
+  if(row.kind==='PAYMENT') return '收款'
+  if(row.kind==='REFUND') return '退款'
+  return row.deliveryType==='PACKAGE_POS' ? '套餐消费' : row.deliveryType==='DRINK_CARD' ? '酒水消费' : '订单消费'
+}
+function txStatus(row:any) {
+  if(row.kind==='PAYMENT') return ({0:'待确认',1:'已确认',2:'已作废',3:'已退款'} as any)[row.status] || '—'
+  if(row.kind==='REFUND') return ({1:'已退款'} as any)[row.status] || '—'
+  return ({0:'待处理',1:'配送中',2:'已完成',3:'已关闭',4:'已退款'} as any)[row.status] || '—'
+}
+function txAmount(row:any) { const n=Number(row.amountCent||0); return `${n<0?'-':''}${money(Math.abs(n))}` }
+function txMethod(row:any) { return row.method || (row.deliveryType==='PACKAGE_POS' ? 'POS' : row.deliveryType==='DRINK_CARD' ? '酒卡' : '—') }
 async function loadList() {
   err.value=''; loading.value=true
   try {
@@ -48,14 +61,15 @@ async function loadAssets(sid: string) {
   if (!sid) return
   err.value=''; loading.value=true; searchSid.value=sid
   try {
-    const [r, rank] = await Promise.all([
+    const [r, rank, tx] = await Promise.all([
       http.get<ApiResult<any>>(`/v1/players/${sid}/assets`),
-      http.get<ApiResult<any>>(`/v1/players/${sid}/rank`)
+      http.get<ApiResult<any>>(`/v1/players/${sid}/rank`),
+      http.get<ApiResult<any>>(`/v1/players/${sid}/transactions?page=1&pageSize=50`)
     ])
     if(r.code!==0) throw new Error(r.message)
-    assets.value=r.data; rankInfo.value=rank.code===0 ? rank.data : null
+    assets.value=r.data; rankInfo.value=rank.code===0 ? rank.data : null; transactions.value=tx.code===0 ? tx.data : null
     await loadLogs('item')
-  } catch(e){ err.value=e instanceof Error?e.message:'加载失败'; assets.value=null; rankInfo.value=null } finally { loading.value=false }
+  } catch(e){ err.value=e instanceof Error?e.message:'加载失败'; assets.value=null; rankInfo.value=null; transactions.value=null } finally { loading.value=false }
 }
 async function loadLogs(type: 'wallet'|'item') {
   logType.value=type
@@ -133,7 +147,7 @@ onMounted(()=>{ loadCatalog(); if(isAssets.value && props.sid) loadAssets(props.
             <div class="st-metric"><div class="k">酒卡</div><div class="v">{{ drinkCards.toFixed(1) }} <small>张</small></div><div class="s">{{ drinkCardBatches.length }} 个有效批次 · 最早 {{ expiryText(drinkCardExpiry) }} · 兑换饮品/食物</div></div>
             <div class="st-metric"><div class="k">排位</div><div class="v">{{ rankInfo?.tier?.name || '未定级' }} <small>{{ rankInfo?.score ?? 0 }} 分</small></div><div class="s">{{ rankInfo?.season?.name || '当前赛季' }} · 第 {{ rankInfo?.position ?? '—' }} / {{ rankInfo?.totalPlayers ?? 0 }} 名 · 特殊分 {{ assets?.player?.specialScore ?? 0 }}</div></div>
           </div>
-          <div class="st-tabs asset-tabs"><button v-for="t in tabs" :key="t" :class="{on:(t==='资产概览'&&tab==='overview')||(t==='游戏卡批次'&&tab==='gameBatches')||(t==='游戏卡流水'&&tab==='gameLogs')||(t==='酒卡批次'&&tab==='drinkBatches')||(t==='酒卡流水'&&tab==='drinkLogs')||(t==='排位流水'&&tab==='rankLogs')}" @click="tab=t==='资产概览'?'overview':t==='游戏卡批次'?'gameBatches':t==='游戏卡流水'?'gameLogs':t==='酒卡批次'?'drinkBatches':t==='酒卡流水'?'drinkLogs':'rankLogs'">{{ t }}</button></div>
+          <div class="st-tabs asset-tabs"><button v-for="t in tabs" :key="t" :class="{on:(t==='资产概览'&&tab==='overview')||(t==='游戏卡批次'&&tab==='gameBatches')||(t==='游戏卡流水'&&tab==='gameLogs')||(t==='酒卡批次'&&tab==='drinkBatches')||(t==='酒卡流水'&&tab==='drinkLogs')||(t==='排位流水'&&tab==='rankLogs')||(t==='消费与收款'&&tab==='transactions')}" @click="tab=t==='资产概览'?'overview':t==='消费与收款'?'transactions':t==='游戏卡批次'?'gameBatches':t==='游戏卡流水'?'gameLogs':t==='酒卡批次'?'drinkBatches':t==='酒卡流水'?'drinkLogs':'rankLogs'">{{ t }}</button></div>
 
           <div v-if="tab==='overview'" class="asset-overview">
             <div class="st-grid-2">
@@ -147,6 +161,10 @@ onMounted(()=>{ loadCatalog(); if(isAssets.value && props.sid) loadAssets(props.
             </div>
           </div>
 
+          <div v-if="tab==='transactions'">
+            <div class="tx-summary"><div><small>累计消费</small><b>{{ money(transactions?.summary?.consumptionCent) }}</b></div><div><small>累计收款</small><b>{{ money(transactions?.summary?.receiptCent) }}</b></div><div><small>退款</small><b>{{ money(transactions?.summary?.refundCent) }}</b></div><div><small>净收款</small><b>{{ money(transactions?.summary?.netCent) }}</b></div></div>
+            <div class="st-table-wrap"><table class="st-table"><thead><tr><th>时间</th><th>类型</th><th>单号/订单</th><th>商品/说明</th><th>金额</th><th>方式</th><th>状态</th></tr></thead><tbody><tr v-for="row in transactions?.rows || []" :key="row.kind + '-' + row.id"><td>{{ time(row.occurredAt) }}</td><td><span class="st-tag" :class="row.kind==='PAYMENT'?'green':row.kind==='REFUND'?'gray':'gold'">{{ txKind(row) }}</span></td><td>{{ row.kind==='ORDER' ? 'ORDER-' + row.id : (row.bizId || '—') }}</td><td>{{ row.description || row.deliveryPosition || '—' }}</td><td :class="{green:Number(row.amountCent)>0}">{{ txAmount(row) }}</td><td>{{ txMethod(row) }}</td><td>{{ txStatus(row) }}</td></tr></tbody></table><div v-if="!(transactions?.rows || []).length" class="st-empty">暂无消费与收款记录</div></div>
+          </div>
           <div v-if="tab==='gameBatches'"><div class="st-table-wrap"><table class="st-table"><thead><tr><th>ID</th><th>道具</th><th>剩余</th><th>批次</th><th>到期</th></tr></thead><tbody><tr v-for="b in gameCardBatches" :key="b.id"><td>{{ b.id }}</td><td>{{ b.itemName }}</td><td>{{ b.remaining }}</td><td>{{ b.batchNo }}</td><td>{{ time(b.expireAt) }}</td></tr></tbody></table><div v-if="!gameCardBatches.length" class="st-empty">无游戏卡批次</div></div></div>
           <div v-if="tab==='drinkBatches'"><div class="st-table-wrap"><table class="st-table"><thead><tr><th>ID</th><th>道具</th><th>剩余</th><th>批次</th><th>到期</th></tr></thead><tbody><tr v-for="b in drinkCardBatches" :key="b.id"><td>{{ b.id }}</td><td>{{ b.itemName }}</td><td>{{ (b.remaining/1000).toFixed(3) }} 张</td><td>{{ b.batchNo }}</td><td>{{ time(b.expireAt) }}</td></tr></tbody></table><div v-if="!drinkCardBatches.length" class="st-empty">无酒卡批次</div></div></div>
           <div v-if="tab==='gameLogs'"><div class="st-table-wrap"><table class="st-table"><thead><tr><th>ID</th><th>道具</th><th>变动</th><th>业务</th><th>时间</th></tr></thead><tbody><tr v-for="l in gameCardLogs" :key="l.id"><td>{{ l.id }}</td><td>{{ l.itemId }}</td><td>{{ l.changeQty }}</td><td>{{ l.bizType }}</td><td>{{ time(l.createdAt) }}</td></tr></tbody></table><div v-if="!gameCardLogs.length" class="st-empty">暂无游戏卡流水</div></div></div>
@@ -162,5 +180,5 @@ onMounted(()=>{ loadCatalog(); if(isAssets.value && props.sid) loadAssets(props.
 </template>
 
 <style scoped>
-.avatar{width:28px;height:28px;border-radius:50%;background:linear-gradient(135deg,#b52a32,#3a1518);display:grid;place-items:center;font-size:11px;color:#fff;overflow:hidden}.avatar img{width:100%;height:100%;object-fit:cover;border-radius:50%}.pager{min-width:24px;height:24px;display:grid;place-items:center;border:1px solid var(--st-border);border-radius:4px}.pager.on{background:var(--st-accent);border-color:var(--st-accent);color:#fff}.asset-metrics{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin:10px 0}.asset-tabs{overflow:auto;white-space:nowrap}.rank-summary{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:10px 0}.rank-summary div{background:#0b0b0b;border:1px solid #2b2b2f;border-radius:7px;padding:10px}.rank-summary small{display:block;color:#8f8880;font-size:10px}.rank-summary b{display:block;color:#e8c47a;font-size:16px;margin-top:4px}.rank-summary span{display:block;color:#9a9288;font-size:9px;margin-top:3px}.rank-log{border-top:1px solid #2b2b2f;margin-top:8px;padding-top:6px}.rank-log .green{color:#7fc79a}@media(max-width:900px){.rank-summary{grid-template-columns:repeat(2,1fr)}}.asset-tabs button{white-space:nowrap}.inner{padding:12px;background:#0b0b0b}.st-modal-bg{position:fixed;inset:0;background:#000000c9;backdrop-filter:blur(6px);z-index:50;display:flex;align-items:center;justify-content:center;padding:20px}.st-modal{width:min(480px,100%);background:#111;border:1px solid var(--st-border-2);border-radius:12px;padding:16px}@media(max-width:1100px){.asset-metrics{grid-template-columns:repeat(2,1fr)}}
+.avatar{width:28px;height:28px;border-radius:50%;background:linear-gradient(135deg,#b52a32,#3a1518);display:grid;place-items:center;font-size:11px;color:#fff;overflow:hidden}.avatar img{width:100%;height:100%;object-fit:cover;border-radius:50%}.pager{min-width:24px;height:24px;display:grid;place-items:center;border:1px solid var(--st-border);border-radius:4px}.pager.on{background:var(--st-accent);border-color:var(--st-accent);color:#fff}.asset-metrics{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin:10px 0}.asset-tabs{overflow:auto;white-space:nowrap}.tx-summary{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:0 0 10px}.tx-summary div{background:#0b0b0b;border:1px solid #2b2b2f;border-radius:7px;padding:10px}.tx-summary small{display:block;color:#8f8880;font-size:10px}.tx-summary b{display:block;color:#e8c47a;font-size:16px;margin-top:4px}.rank-summary{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:10px 0}.rank-summary div{background:#0b0b0b;border:1px solid #2b2b2f;border-radius:7px;padding:10px}.rank-summary small{display:block;color:#8f8880;font-size:10px}.rank-summary b{display:block;color:#e8c47a;font-size:16px;margin-top:4px}.rank-summary span{display:block;color:#9a9288;font-size:9px;margin-top:3px}.rank-log{border-top:1px solid #2b2b2f;margin-top:8px;padding-top:6px}.rank-log .green,.st-table .green{color:#7fc79a}@media(max-width:900px){.rank-summary{grid-template-columns:repeat(2,1fr)}}.asset-tabs button{white-space:nowrap}.inner{padding:12px;background:#0b0b0b}.st-modal-bg{position:fixed;inset:0;background:#000000c9;backdrop-filter:blur(6px);z-index:50;display:flex;align-items:center;justify-content:center;padding:20px}.st-modal{width:min(480px,100%);background:#111;border:1px solid var(--st-border-2);border-radius:12px;padding:16px}@media(max-width:1100px){.asset-metrics{grid-template-columns:repeat(2,1fr)}}
 </style>

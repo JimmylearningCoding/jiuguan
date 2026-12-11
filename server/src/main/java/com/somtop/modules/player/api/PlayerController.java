@@ -58,6 +58,14 @@ public class PlayerController {
         return ApiResult.ok(assetService.summary(sid));
     }
 
+    @GetMapping("/{sid}/transactions")
+    @PreAuthorize("@perm.has('player:view')")
+    public ApiResult<Map<String, Object>> transactions(@PathVariable String sid,
+                                                        @RequestParam(defaultValue = "1") int page,
+                                                        @RequestParam(defaultValue = "20") int pageSize) {
+        return ApiResult.ok(playerService.transactions(sid, page, pageSize));
+    }
+
     @GetMapping("/{sid}/rank")
     @PreAuthorize("@perm.has('player:view')")
     public ApiResult<Map<String, Object>> rank(@PathVariable String sid) {

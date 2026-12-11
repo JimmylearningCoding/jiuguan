@@ -16,6 +16,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.security.SecureRandom;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -38,6 +39,50 @@ public class PlayerService {
     }
 
     @Transactional
+    /** Player consumption and receipt ledger built from orders/payments/refunds. */
+    public Map<String, Object> transactions(String sid, int page, int pageSize) {
+        Long tenantId = TenantContext.tenantId(), storeId = TenantContext.storeId();
+        PlayerView player = playerMapper.findBySid(tenantId, storeId, sid);
+        if (player == null) throw new BusinessException(ErrorCode.NOT_FOUND, "玩家不存在");
+        Long playerId = player.id;
+        long consumption = jdbc.queryForObject(
+                "SELECT COALESCE(SUM(total_cent),0) FROM od_order WHERE tenant_id=? AND store_id=? AND player_id=? " +
+                        "AND status<>3 AND deleted_at IS NULL", Long.class, tenantId, storeId, playerId);
+        long receipts = jdbc.queryForObject(
+                "SELECT COALESCE(SUM(amount_cent),0) FROM pm_payment WHERE tenant_id=? AND store_id=? AND player_id=? " +
+                        "AND status=1 AND deleted_at IS NULL", Long.class, tenantId, storeId, playerId);
+        long refunds = jdbc.queryForObject(
+                "SELECT COALESCE(SUM(r.amount_cent),0) FROM pm_refund r JOIN pm_payment p ON p.id=r.payment_id " +
+                        "AND p.tenant_id=r.tenant_id AND p.store_id=r.store_id WHERE r.tenant_id=? AND r.store_id=? " +
+                        "AND p.player_id=? AND r.status=1 AND r.deleted_at IS NULL", Long.class, tenantId, storeId, playerId);
+        List<Map<String, Object>> rows = new ArrayList<>();
+        rows.addAll(jdbc.queryForList(
+                "SELECT o.id AS id,'ORDER' AS kind,o.created_at AS occurredAt,o.total_cent AS amountCent,o.status AS status," +
+                        "o.delivery_type AS deliveryType,o.delivery_position AS deliveryPosition," +
+                        "(SELECT GROUP_CONCAT(CONCAT(i.name,'×',oi.quantity) SEPARATOR '、') FROM od_order_item oi " +
+                        " JOIN it_item i ON i.id=oi.item_id AND i.tenant_id=oi.tenant_id AND i.store_id=oi.store_id " +
+                        " WHERE oi.order_id=o.id AND oi.deleted_at IS NULL) AS description " +
+                        "FROM od_order o WHERE o.tenant_id=? AND o.store_id=? AND o.player_id=? AND o.deleted_at IS NULL",
+                tenantId, storeId, playerId));
+        rows.addAll(jdbc.queryForList(
+                "SELECT p.id AS id,'PAYMENT' AS kind,COALESCE(p.paid_at,p.created_at) AS occurredAt,p.amount_cent AS amountCent," +
+                        "p.status AS status,p.method AS method,p.biz_type AS bizType,p.biz_id AS bizId,p.remark AS description " +
+                        "FROM pm_payment p WHERE p.tenant_id=? AND p.store_id=? AND p.player_id=? AND p.deleted_at IS NULL",
+                tenantId, storeId, playerId));
+        rows.addAll(jdbc.queryForList(
+                "SELECT r.id AS id,'REFUND' AS kind,COALESCE(r.refunded_at,r.created_at) AS occurredAt," +
+                        "(-r.amount_cent) AS amountCent,r.status AS status,r.method AS method,r.reason AS description " +
+                        "FROM pm_refund r JOIN pm_payment p ON p.id=r.payment_id AND p.tenant_id=r.tenant_id AND p.store_id=r.store_id " +
+                        "WHERE r.tenant_id=? AND r.store_id=? AND p.player_id=? AND r.deleted_at IS NULL AND r.status=1",
+                tenantId, storeId, playerId));
+        rows.sort((a, b) -> String.valueOf(b.get("occurredAt")).compareTo(String.valueOf(a.get("occurredAt"))));
+        int p = Math.max(1, page), size = Math.min(100, Math.max(1, pageSize));
+        int from = Math.min(rows.size(), (p - 1) * size), to = Math.min(rows.size(), from + size);
+        return Map.of("player", player, "summary", Map.of("consumptionCent", consumption,
+                "receiptCent", receipts, "refundCent", refunds, "netCent", receipts - refunds),
+                "rows", rows.subList(from, to), "total", rows.size(), "page", p, "pageSize", size);
+    }
+
     public PageResponse page(String keyword, int page, int pageSize) {
         ensureCustomersHavePlayers(TenantContext.tenantId(), TenantContext.storeId());
         int p = Math.max(1, page);
