@@ -132,7 +132,7 @@ onUnmounted(()=>{ window.removeEventListener('somtop:open-battle-template', open
       </div>
       <div class="st-content">
         <div v-if="view!=='users' && view!=='roles'" class="st-page-head"><div><div class="st-kicker">SOMTOP · MANAGER</div><h1>{{ titleMap[view] }}</h1><p>{{ subtitle[view] }}</p></div>
-          <div class="actions"></div>
+          <div class="actions" id="page-actions"></div>
         </div>
         <AdminDashboard v-if="view==='dashboard'" @navigate="openDashboardTarget" />
         <AdminPlayers v-else-if="isPlayers" :mode="view" :sid="assetSid" @open-assets="openAssets" />
