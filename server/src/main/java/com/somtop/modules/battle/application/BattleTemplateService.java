@@ -235,7 +235,7 @@ public class BattleTemplateService {
                 throw new BusinessException(ErrorCode.BAD_REQUEST, "请配置游戏卡道具和报名/Rebuy/Add-on 所需张数");
             }
             ItemEntity item = itemMapper.findOne(card.path("itemId").asLong(), t.tenantId, t.storeId);
-            if (item == null || !"TICKET".equals(item.itemType)) {
+            if (item == null || !("GAME_CARD".equals(item.itemType) || "TICKET".equals(item.itemType))) {
                 throw new BusinessException(ErrorCode.BAD_REQUEST, "游戏卡道具不存在或类型不正确");
             }
             JsonNode chips = cfg.path("chipConfig");

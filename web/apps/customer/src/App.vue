@@ -984,7 +984,7 @@ onBeforeUnmount(() => {
           </div>
           <div v-if="!myBattlePlayer || myBattlePlayer.status===5" class="battle-package">
             <p class="battle-muted">{{ myBattlePlayer?.status===5 ? '座位已保留，待消耗游戏卡完成报名。' : '已有游戏卡可直接报名；余额不足时请联系荷官。' }}</p>
-            <p class="battle-muted">我的卡：游戏卡 {{ myAssets.gameCardQty ?? 0 }} 张 · {{ cardUnits(myAssets.drinkCardUnits) }}</p>
+            <p class="battle-muted">我的卡：游戏卡 {{ myAssets.gameCardQty ?? 0 }} 张 · 酒卡 {{ ((myAssets.drinkCardUnits || 0) / 1000).toFixed(1) }} 张</p>
             <button type="button" class="battle-menu-button" @click="openPackageMenu">选择查看菜单 <span>›</span></button>
             <p class="battle-muted">{{ selectedBattlePackage ? `已选择「${selectedBattlePackage.name}」，请向荷官报套餐名称并由荷官 POS 收款。` : '想购买游戏卡时，点开菜单选套餐，再向荷官报套餐名称。' }}</p>
             <p class="battle-muted">本场可用游戏卡 {{ battleDetail.battle.entryCardBalance || 0 }} 张 · 报名需 {{ battleDetail.battle.gameCard?.entryQty || 0 }} 张</p>
@@ -996,7 +996,7 @@ onBeforeUnmount(() => {
 
     <div v-if="battleOpen && packageMenuOpen" class="c-modal-bg package-menu-bg" @click.self="packageMenuOpen=false"><div class="c-modal package-menu-modal">
       <div class="c-row"><h3>套餐菜单</h3><button class="st-btn ghost sm" @click="packageMenuOpen=false">关闭</button></div>
-      <p class="battle-muted">现有游戏卡 {{ myAssets.gameCardQty ?? 0 }} 张 · {{ cardUnits(myAssets.drinkCardUnits) }}</p>
+      <p class="battle-muted">现有游戏卡 {{ myAssets.gameCardQty ?? 0 }} 张 · 酒卡 {{ ((myAssets.drinkCardUnits || 0) / 1000).toFixed(1) }} 张</p>
       <p class="battle-muted">选好后把套餐名称告诉荷官，由荷官 POS 收款并发卡；在这里选择不会扣款或发卡。</p>
       <button v-for="p in battlePackages" :key="p.id" type="button" class="package-menu-item" :class="{chosen:selectedPackageId===p.id}" @click="selectedPackageId=p.id;packageMenuOpen=false">
         <span><b>{{ p.name }}</b><small>游戏卡 {{ p.gameCardQty }} 张 · 酒卡 {{ p.drinkCardQty }} 张</small></span><strong>{{ money(p.priceCent) }}</strong>
@@ -1093,10 +1093,10 @@ onBeforeUnmount(() => {
     <template v-if="tab==='home'">
       <div class="c-hero"><img src="/somtop-hero.png" alt="SOMTOP" /><button class="store-pill" @click="storeModal=true">{{ currentStore.name || '当前门店' }} ⇄</button></div>
       <div class="c-card member">
-        <div class="member-info"><div class="st-kicker" style="color:#c98287">MEMBER CLUB</div><h2>{{ me?.nickname || '会员' }} <span>{{ rankData.tier?.name || '未定级' }}</span></h2><p>赠金 {{ money(myAssets.bonusCent) }} · {{ rankData.score || 0 }} 段位分</p></div>
-        <div class="member-balance"><small>会员资产</small><b>{{ money(myAssets.principalCent) }}</b><span>SID {{ me?.sid || myAssets.sid || '—' }}</span></div>
+        <div class="member-info"><div class="st-kicker" style="color:#c98287">MEMBER CLUB</div><h2>{{ me?.nickname || '会员' }} <span>{{ rankData.tier?.name || '未定级' }}</span></h2><p>{{ rankData.tier?.name || '会员' }} · {{ rankData.score || 0 }} 段位分</p></div>
+        <div class="member-balance"><small>游戏卡</small><b>{{ myAssets.gameCardQty ?? 0 }} 张</b><span>酒卡 {{ ((myAssets.drinkCardUnits || 0) / 1000).toFixed(1) }} 张</span></div>
       </div>
-      <div class="c-card asset-summary"><span>游戏卡 <b>{{ myAssets.gameCardQty ?? 0 }} 张</b></span><span>酒卡 <b>{{ cardUnits(myAssets.drinkCardUnits) }}</b></span></div>
+      <div class="c-card asset-summary"><span>游戏卡 <b>{{ myAssets.gameCardQty ?? 0 }} 张</b></span><span>酒卡 <b>{{ ((myAssets.drinkCardUnits || 0) / 1000).toFixed(1) }} 张</b></span></div>
       <div v-if="assetNotOpened" class="c-card asset-not-opened"><b>会员资产尚未开通</b><p>请联系门店工作人员开通游戏卡、酒卡和余额账户后使用。</p></div>
       <div class="c-quick">
         <button class="quick-card" @click="openFirstBattle"><div><b>店内比赛</b><p>查看进行中比赛</p></div><span class="suit">♠</span></button>
@@ -1132,7 +1132,7 @@ onBeforeUnmount(() => {
     <template v-if="tab==='order'">
       <div class="c-title">饮品酒卡点单</div>
       <div v-if="currentSeat || boundBooth" class="c-card"><b>送达位置：{{ activeDeliveryPosition }}</b><p class="muted">{{ currentSeat ? '已按当前比赛座位定位' : '已按吧台二维码定位' }}</p></div>
-      <div class="c-card asset-summary"><span>本人酒卡余额</span><b>{{ cardUnits(myAssets.drinkCardUnits) }}</b></div>
+      <div class="c-card asset-summary"><span>本人酒卡余额</span><b>{{ ((myAssets.drinkCardUnits || 0) / 1000).toFixed(1) }} 张</b></div>
       <div class="table-tabs"><button :class="{on:activeCategory===null}" @click="activeCategory=null">全部</button><button v-for="c in drinkCategories" :key="c.id" :class="{on:activeCategory===c.id}" @click="activeCategory=c.id">{{ c.name }}</button></div>
       <div class="c-card drink-menu">
         <div class="drink-item" v-for="i in visibleDrinkItems" :key="i.id"><div class="drink-name"><b>{{ i.name }}</b><small>{{ i.description || i.unit || '店内饮品' }}</small></div><div class="drink-sku" v-for="sku in i.skus || []" :key="sku.id"><span>{{ specText(sku) }}<small>{{ cardUnits(sku.unitsPrice) }} / 件</small></span><button class="add" :disabled="!sku.drinkCardItemId || !sku.unitsPrice" @click="addCart(i,sku)">＋</button></div></div>
@@ -1145,14 +1145,11 @@ onBeforeUnmount(() => {
     <template v-if="tab==='profile'">
       <div class="c-title">个人中心</div>
       <div class="store-line">📍 当前门店 <b>{{ currentStore.name || '当前门店' }}</b><button class="privacy-link" @click="storeModal=true">切换门店</button></div>
-      <div class="c-card profile-card"><div class="profile-top"><div class="avatar"><img v-if="me?.avatarUrl" :src="me.avatarUrl" alt="头像" /><template v-else>{{ (me?.nickname || '顾').slice(0,1) }}</template></div><div><h3>{{ me?.nickname || '顾客' }}</h3><p class="muted">{{ me?.phone }} · SID {{ myAssets.sid || '—' }}</p></div><span class="tag gold">会员</span></div><div class="c-stats"><div><small>游戏卡</small><b>{{ myAssets.gameCardQty || 0 }} 张</b></div><div><small>酒卡</small><b>{{ cardUnits(myAssets.drinkCardUnits) }}</b></div><div><small>段位</small><b>{{ rankData.tier?.name || '未定级' }}</b></div></div></div>
-      <div class="c-section"><h3>我的资产流水</h3><button class="privacy-link" @click="loadAssets().catch(fail)">刷新</button></div><div class="c-seg"><button :class="{on:assetPanel==='cards'}" @click="assetPanel='cards'">游戏卡 / 酒卡</button><button :class="{on:assetPanel==='wallet'}" @click="assetPanel='wallet'">历史钱包</button></div>
-      <div v-if="assetPanel==='cards'" class="c-card"><h3>游戏卡流水</h3><div class="c-row" v-for="l in gameCardLogs" :key="l.id"><span>{{ l.itemName }}<small class="st-tiny">{{ l.bizType }} · {{ String(l.createdAt||'').slice(0,16) }}</small></span><b>{{ l.changeQty>0?'+':'' }}{{ l.changeQty }} 张</b></div><div v-if="!gameCardLogs.length" class="c-empty">本页暂无游戏卡流水</div><h3>酒卡流水</h3><div class="c-row" v-for="l in drinkCardLogs" :key="l.id"><span>{{ l.itemName }}<small class="st-tiny">{{ l.bizType }} · {{ String(l.createdAt||'').slice(0,16) }}</small></span><b>{{ l.changeQty>0?'+':'' }}{{ cardUnits(l.changeQty) }}</b></div><div v-if="!drinkCardLogs.length" class="c-empty">本页暂无酒卡流水</div><div class="c-row"><button v-if="itemPage>1" class="c-primary ghost" @click="itemPage--;loadItemLogs().catch(fail)">上一页</button><button v-if="itemLogs.length===20" class="c-primary ghost" @click="itemPage++;loadItemLogs().catch(fail)">下一页</button></div></div>
-      <div v-else class="c-card"><p class="muted">历史钱包余额 {{ money(myAssets.principalCent) }}，赠金 {{ money(myAssets.bonusCent) }}；饮品由酒卡结算。</p><div class="c-row" v-for="l in walletLogs" :key="l.id"><span>{{ l.bizType }} · {{ String(l.createdAt||'').slice(0,16) }}</span><b>{{ l.direction===2?'-':'+' }}{{ money(l.amountCent) }}</b></div><div v-if="!walletLogs.length" class="c-empty">暂无钱包流水</div></div>
-      <div class="c-section"><h3>参赛征程</h3><span>{{ journey.length }} 场</span></div><div class="c-card"><div class="c-row" v-for="b in journey" :key="b.battleId"><span>{{ b.name }}<small class="st-tiny">{{ String(b.startTime||'').slice(0,16) }} · Rebuy {{ b.rebuyCount }} · Add-on {{ b.addOnCount }}</small></span><b>{{ b.rankNo ? `第 ${b.rankNo} 名` : battleStatus(b.status) }}</b></div><div v-if="!journey.length" class="c-empty">暂无参赛记录</div></div>
+      <div class="c-card profile-card"><div class="profile-top"><div class="avatar"><img v-if="me?.avatarUrl" :src="me.avatarUrl" alt="头像" /><template v-else>{{ (me?.nickname || '顾').slice(0,1) }}</template></div><div><h3>{{ me?.nickname || '顾客' }}</h3><p class="muted">{{ me?.phone }} · SID {{ myAssets.sid || '—' }}</p></div><span class="tag gold">会员</span></div><div class="c-stats"><div><small>游戏卡</small><b>{{ myAssets.gameCardQty || 0 }} 张</b></div><div><small>酒卡</small><b>{{ ((myAssets.drinkCardUnits || 0) / 1000).toFixed(1) }} 张</b></div><div><small>段位</small><b>{{ rankData.tier?.name || '未定级' }}</b></div></div></div>
+      <div class="c-section"><h3>我的资产流水</h3><button class="privacy-link" @click="loadAssets().catch(fail)">刷新</button></div>
+      <div class="c-card"><h3>游戏卡流水</h3><div class="c-row" v-for="l in gameCardLogs" :key="l.id"><span>{{ l.itemName }}<small class="st-tiny">{{ l.bizType }} · {{ String(l.createdAt||'').slice(0,16) }}</small></span><b>{{ l.changeQty>0?'+':'' }}{{ l.changeQty }} 张</b></div><div v-if="!gameCardLogs.length" class="c-empty">本页暂无游戏卡流水</div><h3>酒卡流水</h3><div class="c-row" v-for="l in drinkCardLogs" :key="l.id"><span>{{ l.itemName }}<small class="st-tiny">{{ l.bizType }} · {{ String(l.createdAt||'').slice(0,16) }}</small></span><b>{{ l.changeQty>0?'+':'' }}{{ cardUnits(l.changeQty) }}</b></div><div v-if="!drinkCardLogs.length" class="c-empty">本页暂无酒卡流水</div><div class="c-row"><button v-if="itemPage>1" class="c-primary ghost" @click="itemPage--;loadItemLogs().catch(fail)">上一页</button><button v-if="itemLogs.length===20" class="c-primary ghost" @click="itemPage++;loadItemLogs().catch(fail)">下一页</button></div></div>
       <div class="c-section"><h3>我的订单</h3><button class="privacy-link" @click="loadOrders().catch(fail)">刷新</button></div><div class="c-card"><div class="c-row" v-for="o in orders" :key="o.id"><span>#{{ o.id }} · {{ o.deliveryType==='DRINK_CARD'?'酒卡饮品':'POS 套餐' }}</span><b>{{ o.deliveryType==='DRINK_CARD'?cardUnits(o.drinkCardUnits):money(o.totalCent) }}</b></div><div v-if="!orders.length" class="c-empty">暂无订单</div></div>
       <div class="c-section"><h3>我的礼包</h3><span>{{ gifts.length }} 个</span></div><div class="c-card"><div class="c-row" v-for="g in gifts" :key="g.id"><span>{{ g.giftName }}<small class="st-tiny">{{ g.code }}</small></span><b>{{ giftStatus(g.status) }}</b></div><div v-if="!gifts.length" class="c-empty">暂无礼包</div></div>
-      <div class="c-section"><h3>历史欠费</h3><span>{{ debts.length }} 笔</span></div><div class="c-card"><div class="c-row" v-for="d in debts" :key="d.id"><span>{{ d.bizType }} · {{ d.remark || '欠费' }}</span><b>{{ money(d.amountCent-d.paidCent) }}</b></div><div v-if="!debts.length" class="c-empty">无欠费</div></div>
       <div class="c-card"><button class="c-primary" @click="openProfile">编辑资料</button><button class="c-primary ghost" style="margin-top:8px" @click="doLogout">退出登录</button></div>
     </template>
 

@@ -25,7 +25,7 @@ const typeOptions = [
 ]
 const rows = computed(() => templates.value.filter(t => Number(t.status) === (tab.value === 'active' ? 1 : 0)))
 const ticketOptions = computed(() => items.value.filter(i => ['TICKET','DRINK_CARD','PRODUCT','PACKAGE'].includes(i.itemType)))
-const gameCardOptions = computed(() => items.value.filter(i => i.itemType === 'TICKET'))
+const gameCardOptions = computed(() => items.value.filter(i => i.itemType === 'GAME_CARD' || (i.itemType === 'TICKET' && String(i.name).includes('游戏卡'))))
 const defaultGameCardId = computed(() => gameCardOptions.value.find(i => i.name.includes('游戏卡'))?.id || gameCardOptions.value[0]?.id || 0)
 const packageOptions = computed(() => items.value.filter(i => i.itemType === 'PACKAGE'))
 const drinkCardOptions = computed(() => items.value.filter(i => i.itemType === 'DRINK_CARD'))
@@ -38,8 +38,8 @@ const ranks = computed(() => {
 })
 const rewardOptions = computed(() => [
   items.value.find(i => i.itemType === 'DRINK_CARD' && i.name.trim() === '酒卡') || drinkCardOptions.value[0],
-  items.value.find(i => i.id === Number(cfg.value.gameCard?.itemId) && i.itemType === 'TICKET' && i.name.includes('游戏卡'))
-    || items.value.find(i => i.itemType === 'TICKET' && i.name.includes('游戏卡')),
+  items.value.find(i => i.id === Number(cfg.value.gameCard?.itemId) && i.itemType === 'GAME_CARD' && i.name.includes('游戏卡'))
+    || items.value.find(i => i.itemType === 'GAME_CARD' && i.name.includes('游戏卡')),
 ].filter(Boolean))
 const blindLevels = computed(() => (cfg.value.blind || []).filter((level:any)=>level.kind !== 'BREAK').map((_:any,index:number)=>index+1))
 

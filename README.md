@@ -31,7 +31,8 @@ Java 17 + Spring Boot 3.3 + Vue 3 的 SOMTOP 四端复刻系统：管理后台�
 - 酒水订单绑定比赛牌桌，荷官只能交付本人负责桌
 - 未付款座位过期回收、在场玩家禁止换座
 - 后台订单商品明细、6 点营业日营业额
-- V31/V32/V33 迁移
+- V31/V32/V33/V34 迁移
+- V34 游戏卡独立资产类型
 
 ## 二、环境要求
 
@@ -256,6 +257,7 @@ BASE_URL=http://127.0.0.1:8080 python3 scripts/user_role_smoke.py
 BASE_URL=http://127.0.0.1:8080 python3 scripts/player_binding_smoke.py
 BASE_URL=http://127.0.0.1:8080 python3 scripts/customer_registration_smoke.py
 BASE_URL=http://127.0.0.1:8080 python3 scripts/customer_battle_rooms_smoke.py
+BASE_URL=http://127.0.0.1:8080 python3 scripts/asset_cards_smoke.py
 ```
 
 H5 合并后 smoke 契约已按新规则改造（含顾客即玩家/注册；工时套件无可编辑比赛时做只读回退）；测试服务使用：
@@ -274,8 +276,8 @@ UI 重构 16 / 超级管理员 10 / 商品配置 12
 比赛记录/座位管理 10 / 礼包/段位 14
 酒卡与酒水套餐 11 / 经营数据汇总 9
 报表导出 11 / 工时明细 6+ / 用户/角色 20
-顾客即玩家 10 / 顾客注册 10 / 顾客桌况 9
-合计 431 PASS
+顾客即玩家 10 / 顾客注册 10 / 顾客桌况 9 / 资产类型 14
+合计 445 PASS
 ```
 
 H5 分支后端单元测试另有：
@@ -383,7 +385,7 @@ docker compose --env-file .env logs -f app
 jiuguan/
 ├── server/                 # Spring Boot 后端
 │   ├── src/main/java/com/somtop/
-│   ├── src/main/resources/db/migration/  # Flyway V1–V33
+│   ├── src/main/resources/db/migration/  # Flyway V1–V34
 │   ├── scripts/            # smoke 脚本
 │   └── Dockerfile
 ├── web/                    # npm workspaces

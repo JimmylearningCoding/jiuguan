@@ -167,7 +167,7 @@ public class OrderService {
                     || drink.quantity <= 0 || skus.size() != 1 || skus.get(0).cashPriceCent == null || skus.get(0).cashPriceCent <= 0) continue;
             ItemEntity gameItem = catalogItemMapper.findOne(game.compItemId, tenant, store);
             ItemEntity drinkItem = catalogItemMapper.findOne(drink.compItemId, tenant, store);
-            if (gameItem == null || !"TICKET".equals(gameItem.itemType) || drinkItem == null || !"DRINK_CARD".equals(drinkItem.itemType)) continue;
+            if (gameItem == null || !("GAME_CARD".equals(gameItem.itemType) || "TICKET".equals(gameItem.itemType)) || drinkItem == null || !"DRINK_CARD".equals(drinkItem.itemType)) continue;
             result.add(Map.of("id", item.id, "name", item.name, "priceCent", skus.get(0).cashPriceCent,
                     "gameCardItemId", game.compItemId, "gameCardQty", game.quantity,
                     "drinkCardItemId", drink.compItemId, "drinkCardQty", drink.quantity));

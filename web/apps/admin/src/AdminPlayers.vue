@@ -9,11 +9,20 @@ const msg = ref(''); const err = ref(''); const loading = ref(false)
 const modal = ref(false); const form = ref({ name: '', phone: '' })
 const searchSid = ref(''); const tab = ref('overview')
 const wallet = ref({ direction:'CREDIT', amount:0, principal:0, bonus:0, reason:'后台调整' })
-const item = ref({ itemId:1001, direction:'CREDIT', quantity:1, reason:'后台调整' })
-const tabs = ['资产概览','完整余额流水','酒卡批次','酒卡流水','酒水券','酒水券流水','历史本金记录','礼包调整','礼包变动流水']
+const item = ref({ direction:'CREDIT', quantity:1, reason:'后台调整' })
+const catalogItems = ref<any[]>([])
+const tabs = ['资产概览','游戏卡批次','游戏卡流水','酒卡批次','酒卡流水']
 const isAssets = computed(() => props.mode === 'assets')
-const drinkCards = computed(() => (assets.value?.itemBatches || []).filter((b:any)=>b.itemType==='DRINK_CARD').reduce((s:number,b:any)=>s+(b.remaining||0),0)/1000)
-const tickets = computed(() => (assets.value?.itemBatches || []).filter((b:any)=>b.itemType==='TICKET').reduce((s:number,b:any)=>s+(b.remaining||0),0))
+const gameCardItemId = computed(() => catalogItems.value.find(i=>i.itemType==='GAME_CARD')?.id || 1201)
+const drinkCardItemId = computed(() => catalogItems.value.find(i=>i.itemType==='DRINK_CARD')?.id || 1003)
+const gameCardIds = computed(() => new Set(catalogItems.value.filter(i=>i.itemType==='GAME_CARD').map(i=>Number(i.id))))
+const drinkCardIds = computed(() => new Set(catalogItems.value.filter(i=>i.itemType==='DRINK_CARD').map(i=>Number(i.id))))
+const gameCardBatches = computed(() => (assets.value?.itemBatches || []).filter((b:any)=>b.itemType==='GAME_CARD' || gameCardIds.value.has(Number(b.itemId))))
+const drinkCardBatches = computed(() => (assets.value?.itemBatches || []).filter((b:any)=>b.itemType==='DRINK_CARD' || drinkCardIds.value.has(Number(b.itemId))))
+const gameCards = computed(() => gameCardBatches.value.reduce((s:number,b:any)=>s+(b.remaining||0),0))
+const drinkCards = computed(() => drinkCardBatches.value.reduce((s:number,b:any)=>s+(b.remaining||0),0)/1000)
+const gameCardLogs = computed(() => logs.value.filter((l:any)=>gameCardIds.value.has(Number(l.itemId))))
+const drinkCardLogs = computed(() => logs.value.filter((l:any)=>drinkCardIds.value.has(Number(l.itemId))))
 const debt = computed(() => (assets.value?.debts || []).filter((d:any)=>d.status===0).reduce((s:number,d:any)=>s+d.amountCent-d.paidCent,0))
 const playerName = computed(() => assets.value?.player?.name || '—')
 const playerSid = computed(() => assets.value?.player?.sid || '')
@@ -27,10 +36,13 @@ async function loadList() {
     players.value=r.data.rows; total.value=r.data.total
   } catch(e){ err.value=e instanceof Error?e.message:'加载失败' } finally { loading.value=false }
 }
+async function loadCatalog() {
+  try { const r=await http.get<ApiResult<any>>('/v1/catalog'); if(r.code===0) catalogItems.value=r.data.items || [] } catch { /* keep fallback IDs */ }
+}
 async function loadAssets(sid: string) {
   if (!sid) return
   err.value=''; loading.value=true; searchSid.value=sid
-  try { const r=await http.get<ApiResult<any>>(`/v1/players/${sid}/assets`); if(r.code!==0) throw new Error(r.message); assets.value=r.data; await loadLogs('wallet') } catch(e){ err.value=e instanceof Error?e.message:'加载失败'; assets.value=null } finally { loading.value=false }
+  try { const r=await http.get<ApiResult<any>>(`/v1/players/${sid}/assets`); if(r.code!==0) throw new Error(r.message); assets.value=r.data; await loadLogs('item') } catch(e){ err.value=e instanceof Error?e.message:'加载失败'; assets.value=null } finally { loading.value=false }
 }
 async function loadLogs(type: 'wallet'|'item') {
   logType.value=type
@@ -54,8 +66,14 @@ async function adjustWallet() {
     const r=await http.post<ApiResult<any>>(`/v1/players/${assets.value.player.sid}/wallet-adjustments`,body,{headers:{'Idempotency-Key':idem('admin-wallet')}}); if(r.code!==0) throw new Error(r.message); assets.value=r.data; msg.value='余额已调整'; await loadLogs('wallet')
   } catch(e){ err.value=e instanceof Error?e.message:'调整失败' }
 }
-async function adjustItem() {
-  try { if(!assets.value) throw new Error('请加载玩家'); const r=await http.post<ApiResult<any>>(`/v1/players/${assets.value.player.sid}/item-adjustments`,{...item.value,itemId:Number(item.value.itemId),quantity:Number(item.value.quantity)},{headers:{'Idempotency-Key':idem('admin-item')}}); if(r.code!==0) throw new Error(r.message); assets.value=r.data; msg.value='券卡已调整'; await loadLogs('item') } catch(e){ err.value=e instanceof Error?e.message:'调整失败' }
+async function adjustItem(kind:'game'|'drink') {
+  try {
+    if(!assets.value) throw new Error('请加载玩家')
+    if(!Number(item.value.quantity)||Number(item.value.quantity)<=0) throw new Error('请输入数量')
+    const itemId=kind==='game'?Number(gameCardItemId.value):Number(drinkCardItemId.value)
+    const quantity=kind==='drink'?Math.round(Number(item.value.quantity)*1000):Math.round(Number(item.value.quantity))
+    const r=await http.post<ApiResult<any>>(`/v1/players/${assets.value.player.sid}/item-adjustments`,{itemId,direction:item.value.direction,quantity,reason:item.value.reason||'后台调整',expireDays:30},{headers:{'Idempotency-Key':idem('admin-item')}}); if(r.code!==0) throw new Error(r.message); assets.value=r.data; msg.value=kind==='game'?'游戏卡已调整':'酒卡已调整'; await loadLogs('item')
+  } catch(e){ err.value=e instanceof Error?e.message:'调整失败' }
 }
 async function clearDebt(d:any) {
   const raw=window.prompt('清欠金额（元）',String((d.amountCent-d.paidCent)/100)); if(!raw) return
@@ -66,7 +84,7 @@ function initial(s:string){return (s||'?').slice(0,1)}
 function time(s:string){return (s||'').replace('T',' ').slice(0,19)}
 watch(()=>props.sid,(v)=>{ if(isAssets.value && v) loadAssets(v) })
 watch(()=>props.mode,(m)=>{ if(m==='assets' && props.sid) loadAssets(props.sid); if(m==='players') loadList() })
-onMounted(()=>{ if(isAssets.value && props.sid) loadAssets(props.sid); else loadList() })
+onMounted(()=>{ loadCatalog(); if(isAssets.value && props.sid) loadAssets(props.sid); else loadList() })
 </script>
 
 <template>
@@ -95,32 +113,26 @@ onMounted(()=>{ if(isAssets.value && props.sid) loadAssets(props.sid); else load
           <button class="st-btn ghost" @click="assets && loadAssets(assets.player.sid)">刷新</button>
           <span class="st-spacer"></span><span v-if="assets" class="st-tiny">{{ playerName }} · SID {{ playerSid }}</span>
         </div>
-        <div v-if="!assets" class="st-empty" style="padding:60px 20px"><b>按玩家加载完整资产</b><br/>输入 SID（如 1005204）后点击「加载」，查看余额、酒卡、券、礼包、欠费与流水。</div>
+        <div v-if="!assets" class="st-empty" style="padding:60px 20px"><b>按玩家加载完整资产</b><br/>输入 SID（如 1005204）后点击「加载」，查看游戏卡、酒卡、欠费与流水。</div>
         <template v-else>
           <div class="asset-metrics">
-            <div class="st-metric"><div class="k">可用店内余额</div><div class="v">{{ money(assets.wallet.principalCent) }}</div><div class="s">本金 {{ money(assets.wallet.principalCent) }} · 赠金 {{ money(assets.wallet.bonusCent) }}</div></div>
-            <div class="st-metric"><div class="k">酒卡</div><div class="v">{{ drinkCards }} <small>张</small></div><div class="s">{{ assets.itemBatches?.filter((b:any)=>b.itemType==='DRINK_CARD').length || 0 }} 个批次</div></div>
-            <div class="st-metric"><div class="k">券</div><div class="v">{{ tickets }} <small>张</small></div><div class="s">TICKET 批次</div></div>
-            <div class="st-metric"><div class="k">欠费</div><div class="v">{{ debt ? money(debt) : '无欠费' }}</div><div class="s">{{ (assets.debts||[]).length }} 笔记录</div></div>
-            <div class="st-metric"><div class="k">本月特殊分</div><div class="v">0</div><div class="s">特殊分</div></div>
+            <div class="st-metric"><div class="k">游戏卡</div><div class="v">{{ gameCards }} <small>张</small></div><div class="s">{{ gameCardBatches.length }} 个批次 · 仅用于比赛入场与现场操作</div></div>
+            <div class="st-metric"><div class="k">酒卡</div><div class="v">{{ drinkCards.toFixed(1) }} <small>张</small></div><div class="s">{{ drinkCardBatches.length }} 个批次 · 用于兑换饮品和食物</div></div>
           </div>
-          <div class="st-tabs asset-tabs"><button v-for="t in tabs" :key="t" :class="{on:(t==='资产概览'&&tab==='overview')||(t==='完整余额流水'&&tab==='wallet')||(t==='酒卡批次'&&tab==='batches')||(t==='酒卡流水'&&tab==='item')||(t==='酒水券'&&tab==='tickets')||(t==='酒水券流水'&&tab==='item')||(t==='历史本金记录'&&tab==='wallet')||(t==='礼包调整'&&tab==='gifts')||(t==='礼包变动流水'&&tab==='item')}" @click="tab=t==='资产概览'?'overview':t==='完整余额流水'||t==='历史本金记录'?'wallet':t==='酒卡批次'?'batches':t==='酒卡流水'||t==='酒水券流水'||t==='礼包变动流水'?'item':t==='酒水券'?'tickets':t==='礼包调整'?'gifts':'overview'">{{ t }}</button></div>
+          <div class="st-tabs asset-tabs"><button v-for="t in tabs" :key="t" :class="{on:(t==='资产概览'&&tab==='overview')||(t==='游戏卡批次'&&tab==='gameBatches')||(t==='游戏卡流水'&&tab==='gameLogs')||(t==='酒卡批次'&&tab==='drinkBatches')||(t==='酒卡流水'&&tab==='drinkLogs')}" @click="tab=t==='资产概览'?'overview':t==='游戏卡批次'?'gameBatches':t==='游戏卡流水'?'gameLogs':t==='酒卡批次'?'drinkBatches':'drinkLogs'">{{ t }}</button></div>
 
           <div v-if="tab==='overview'" class="asset-overview">
-            <div class="st-grid-2"><div class="st-panel inner"><div class="st-panel-head"><h2>店内余额调整</h2><button class="st-btn primary sm" @click="adjustWallet">充值 / 扣减</button></div><div class="st-tiny">当前 {{ money(assets.wallet.principalCent) }}</div><div class="st-filterbar" style="margin-top:8px"><select v-model="wallet.direction" class="st-select"><option>CREDIT</option><option>DEBIT</option></select><input v-model.number="wallet.amount" class="st-input" type="number" placeholder="金额（元）"/><input v-model.number="wallet.principal" class="st-input" type="number" placeholder="本金"/><input v-model.number="wallet.bonus" class="st-input" type="number" placeholder="赠金"/></div></div>
-              <div class="st-panel inner"><div class="st-panel-head"><h2>酒卡调整</h2><button class="st-btn primary sm" @click="adjustItem">调整酒卡</button></div><div class="st-tiny">当前 {{ drinkCards }} 张</div><div class="st-filterbar" style="margin-top:8px"><input v-model.number="item.itemId" class="st-input" type="number" style="width:90px"/><select v-model="item.direction" class="st-select"><option>CREDIT</option><option>DEBIT</option></select><input v-model.number="item.quantity" class="st-input" type="number" style="width:90px"/></div></div></div>
-            <div class="st-panel inner" style="margin-top:10px"><div class="st-panel-head"><h2>当前欠费</h2><span class="st-tag" :class="debt?'red':'green'">{{ debt?'待补':'无欠费' }}</span></div><div v-for="d in assets.debts||[]" :key="d.id" class="st-h5-row"><span>{{ d.bizType }} · {{ d.remark || '欠费' }} <small class="st-tiny">#{{ d.id }}</small></span><b>{{ money(d.amountCent-d.paidCent) }}</b><button v-if="d.status===0" class="st-btn link" @click="clearDebt(d)">清欠</button></div><div v-if="!assets.debts?.length" class="st-empty">无欠费</div></div>
+            <div class="st-grid-2">
+              <div class="st-panel inner"><div class="st-panel-head"><h2>游戏卡调整</h2><button class="st-btn primary sm" @click="adjustItem('game')">调整游戏卡</button></div><div class="st-tiny">当前 {{ gameCards }} 张 · 道具 #{{ gameCardItemId }}</div><div class="st-filterbar" style="margin-top:8px"><select v-model="item.direction" class="st-select"><option>CREDIT</option><option>DEBIT</option></select><input v-model.number="item.quantity" class="st-input" type="number" min="1" placeholder="张数"/><input v-model="item.reason" class="st-input" placeholder="原因"/></div></div>
+              <div class="st-panel inner"><div class="st-panel-head"><h2>酒卡调整</h2><button class="st-btn primary sm" @click="adjustItem('drink')">调整酒卡</button></div><div class="st-tiny">当前 {{ drinkCards.toFixed(1) }} 张 · 道具 #{{ drinkCardItemId }} · 输入张数</div><div class="st-filterbar" style="margin-top:8px"><select v-model="item.direction" class="st-select"><option>CREDIT</option><option>DEBIT</option></select><input v-model.number="item.quantity" class="st-input" type="number" min="0.001" step="0.001" placeholder="张数"/><input v-model="item.reason" class="st-input" placeholder="原因"/></div></div>
+            </div>
           </div>
 
-          <div v-if="tab==='wallet'"><div class="st-table-wrap"><table class="st-table"><thead><tr><th>ID</th><th>类型</th><th>金额</th><th>变动后本金</th><th>变动后赠金</th><th>时间</th></tr></thead><tbody><tr v-for="l in logs" :key="l.id"><td>{{ l.id }}</td><td>{{ l.bizType }}</td><td>{{ money(l.amountCent) }}</td><td>{{ money(l.principalAfter) }}</td><td>{{ money(l.bonusAfter) }}</td><td>{{ time(l.createdAt) }}</td></tr></tbody></table><div v-if="!logs.length" class="st-empty">暂无余额流水</div></div></div>
+          <div v-if="tab==='gameBatches'"><div class="st-table-wrap"><table class="st-table"><thead><tr><th>ID</th><th>道具</th><th>剩余</th><th>批次</th><th>到期</th></tr></thead><tbody><tr v-for="b in gameCardBatches" :key="b.id"><td>{{ b.id }}</td><td>{{ b.itemName }}</td><td>{{ b.remaining }}</td><td>{{ b.batchNo }}</td><td>{{ time(b.expireAt) }}</td></tr></tbody></table><div v-if="!gameCardBatches.length" class="st-empty">无游戏卡批次</div></div></div>
+          <div v-if="tab==='drinkBatches'"><div class="st-table-wrap"><table class="st-table"><thead><tr><th>ID</th><th>道具</th><th>剩余</th><th>批次</th><th>到期</th></tr></thead><tbody><tr v-for="b in drinkCardBatches" :key="b.id"><td>{{ b.id }}</td><td>{{ b.itemName }}</td><td>{{ (b.remaining/1000).toFixed(3) }} 张</td><td>{{ b.batchNo }}</td><td>{{ time(b.expireAt) }}</td></tr></tbody></table><div v-if="!drinkCardBatches.length" class="st-empty">无酒卡批次</div></div></div>
+          <div v-if="tab==='gameLogs'"><div class="st-table-wrap"><table class="st-table"><thead><tr><th>ID</th><th>道具</th><th>变动</th><th>业务</th><th>时间</th></tr></thead><tbody><tr v-for="l in gameCardLogs" :key="l.id"><td>{{ l.id }}</td><td>{{ l.itemId }}</td><td>{{ l.changeQty }}</td><td>{{ l.bizType }}</td><td>{{ time(l.createdAt) }}</td></tr></tbody></table><div v-if="!gameCardLogs.length" class="st-empty">暂无游戏卡流水</div></div></div>
+          <div v-if="tab==='drinkLogs'"><div class="st-table-wrap"><table class="st-table"><thead><tr><th>ID</th><th>道具</th><th>变动</th><th>业务</th><th>时间</th></tr></thead><tbody><tr v-for="l in drinkCardLogs" :key="l.id"><td>{{ l.id }}</td><td>{{ l.itemId }}</td><td>{{ (l.changeQty/1000).toFixed(3) }} 张</td><td>{{ l.bizType }}</td><td>{{ time(l.createdAt) }}</td></tr></tbody></table><div v-if="!drinkCardLogs.length" class="st-empty">暂无酒卡流水</div></div></div>
 
-          <div v-if="tab==='batches'"><div class="st-table-wrap"><table class="st-table"><thead><tr><th>ID</th><th>类型</th><th>道具</th><th>剩余</th><th>批次</th><th>到期</th></tr></thead><tbody><tr v-for="b in assets.itemBatches" :key="b.id"><td>{{ b.id }}</td><td>{{ b.itemType }}</td><td>{{ b.itemName }}</td><td>{{ b.itemType==='DRINK_CARD' ? (b.remaining/1000)+' 张' : b.remaining+' '+b.unit }}</td><td>{{ b.batchNo }}</td><td>{{ time(b.expireAt) }}</td></tr></tbody></table><div v-if="!assets.itemBatches?.length" class="st-empty">无券卡批次</div></div></div>
-
-          <div v-if="tab==='item'"><div class="st-table-wrap"><table class="st-table"><thead><tr><th>ID</th><th>道具</th><th>变动</th><th>业务</th><th>时间</th></tr></thead><tbody><tr v-for="l in logs" :key="l.id"><td>{{ l.id }}</td><td>{{ l.itemId }}</td><td>{{ l.changeQty }}</td><td>{{ l.bizType }}</td><td>{{ time(l.createdAt) }}</td></tr></tbody></table><div v-if="!logs.length" class="st-empty">暂无券卡流水</div></div></div>
-
-          <div v-if="tab==='tickets'"><div class="st-table-wrap"><table class="st-table"><thead><tr><th>ID</th><th>道具</th><th>数量</th><th>到期</th></tr></thead><tbody><tr v-for="b in (assets.itemBatches||[]).filter((x:any)=>x.itemType==='TICKET')" :key="b.id"><td>{{ b.id }}</td><td>{{ b.itemName }}</td><td>{{ b.remaining }}</td><td>{{ time(b.expireAt) }}</td></tr></tbody></table><div v-if="!tickets" class="st-empty">无券</div></div></div>
-
-          <div v-if="tab==='gifts'"><div class="st-panel inner"><h2>礼包调整</h2><p class="st-tiny">礼包发放/核销请到「礼包管理」；这里展示该玩家的礼包凭证。</p><button class="st-btn primary sm" @click="loadLogs('item')">刷新变动流水</button></div><div class="st-empty">礼包数据请从礼包管理查询</div></div>
         </template>
       </div>
     </template>

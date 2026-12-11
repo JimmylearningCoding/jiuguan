@@ -231,7 +231,7 @@ public class CatalogService {
             if (c.quantity() == null || c.quantity() <= 0) throw new BusinessException(ErrorCode.BAD_REQUEST, "套餐卡数必须大于 0");
             ItemEntity item = itemMapper.findOne(c.compItemId(), TenantContext.tenantId(), TenantContext.storeId());
             if (item == null) throw new BusinessException(ErrorCode.BAD_REQUEST, "套餐道具不属于当前门店");
-            if ("GAME_CARD".equals(c.compType()) && "TICKET".equals(item.itemType)) game = true;
+            if ("GAME_CARD".equals(c.compType()) && ("GAME_CARD".equals(item.itemType) || "TICKET".equals(item.itemType))) game = true;
             else if ("DRINK_CARD".equals(c.compType()) && "DRINK_CARD".equals(item.itemType)) drink = true;
             else throw new BusinessException(ErrorCode.BAD_REQUEST, "套餐组件类型不正确");
         }

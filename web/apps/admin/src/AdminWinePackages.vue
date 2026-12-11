@@ -14,7 +14,7 @@ const packageForm = ref<any>({ name:'', description:'', priceYuan:'', gameCardIt
 const uploadTarget = ref<{kind:'home',position:number}|null>(null)
 const fileInput = ref<HTMLInputElement|null>(null)
 
-const tickets = computed(()=>items.value.filter(i=>i.itemType==='TICKET'))
+const tickets = computed(()=>items.value.filter(i=>i.itemType==='GAME_CARD'))
 const packages = computed(()=>items.value.filter(i=>i.itemType==='PACKAGE'))
 const packageRows = computed(()=>packages.value.filter(p=>Number(p.sellStatus)===(pkgStatus.value==='active'?1:0)))
 const drinkCard = computed(()=>items.value.find(i=>i.itemType==='DRINK_CARD'))
@@ -32,7 +32,7 @@ function normalizeHome(){ const out=[]; for(let i=1;i<=4;i++){ const p=home.valu
 function openTicket(t?:any){ editing.value=t||null; ticketForm.value=t?{name:t.name,description:t.description||'',unit:t.unit||'张',sellStatus:Number(t.sellStatus)}:{name:'',description:'',unit:'张',sellStatus:1}; ticketModal.value=true }
 async function saveTicket(){
   if(!ticketForm.value.name.trim()){err.value='请输入名称';return}
-  try { const body:any={itemType:'TICKET',name:ticketForm.value.name.trim(),description:ticketForm.value.description,unit:ticketForm.value.unit,sellStatus:Number(ticketForm.value.sellStatus),skus:[],components:[],optionGroups:[]}
+  try { const body:any={itemType:'GAME_CARD',name:ticketForm.value.name.trim(),description:ticketForm.value.description,unit:ticketForm.value.unit,sellStatus:Number(ticketForm.value.sellStatus),skus:[],components:[],optionGroups:[]}
     const r=editing.value?await http.patch<ApiResult<any>>(`/v1/catalog/items/${editing.value.id}`,body):await http.post<ApiResult<any>>('/v1/catalog/items',body)
     if(r.code!==0) throw new Error(r.message); ticketModal.value=false; msg.value='卡道具已保存'; await load() } catch(e){ err.value=e instanceof Error?e.message:'保存失败' }
 }
@@ -60,7 +60,7 @@ onMounted(load)
       <div class="st-panel-head"><div><h2>游戏卡与酒卡套餐</h2><span class="st-tiny">商家设定价格及两种卡张数，荷官确认 POS 收款后入账</span></div><button class="st-btn ghost sm" @click="load">刷新</button></div>
       <div class="tabs"><button :class="{on:tab==='tickets'}" @click="tab='tickets'">游戏卡道具</button><button :class="{on:tab==='packages'}" @click="tab='packages'">套餐档位</button><button :class="{on:tab==='home'}" @click="tab='home'">首页套餐</button></div>
 
-      <template v-if="tab==='tickets'"><div class="section-line"><b>游戏卡及旧券道具</b><button class="st-btn primary sm" @click="openTicket()">+ 新增游戏卡道具</button></div><div class="st-table-wrap"><table class="st-table"><thead><tr><th>编号</th><th>名称</th><th>简介</th><th>操作</th></tr></thead><tbody><tr v-for="t in tickets" :key="t.id"><td class="st-mono">{{ t.id }}</td><td><b>{{ t.name }}</b></td><td>{{ t.description || '—' }}</td><td><button class="st-btn link" @click="openTicket(t)">编辑</button><button class="st-btn link danger-text" @click="removeItem(t)">删除</button></td></tr></tbody></table><div v-if="!tickets.length" class="st-empty">暂无游戏卡道具</div></div></template>
+      <template v-if="tab==='tickets'"><div class="section-line"><b>游戏卡道具</b><button class="st-btn primary sm" @click="openTicket()">+ 新增游戏卡道具</button></div><div class="st-table-wrap"><table class="st-table"><thead><tr><th>编号</th><th>名称</th><th>简介</th><th>操作</th></tr></thead><tbody><tr v-for="t in tickets" :key="t.id"><td class="st-mono">{{ t.id }}</td><td><b>{{ t.name }}</b></td><td>{{ t.description || '—' }}</td><td><button class="st-btn link" @click="openTicket(t)">编辑</button><button class="st-btn link danger-text" @click="removeItem(t)">删除</button></td></tr></tbody></table><div v-if="!tickets.length" class="st-empty">暂无游戏卡道具</div></div></template>
 
       <template v-else-if="tab==='packages'"><div class="section-line"><b>套餐档位</b><button class="st-btn primary sm" @click="openPackage()">+ 新增套餐</button></div><div class="subtabs"><button :class="{on:pkgStatus==='active'}" @click="pkgStatus='active'">已启用</button><button :class="{on:pkgStatus==='disabled'}" @click="pkgStatus='disabled'">已停用</button></div><div class="st-table-wrap"><table class="st-table"><thead><tr><th>编号</th><th>套餐名称</th><th>价格(元)</th><th>游戏卡</th><th>酒卡</th><th>启用</th><th>操作</th></tr></thead><tbody><tr v-for="p in packageRows" :key="p.id"><td class="st-mono">{{ p.id }}</td><td><b>{{ p.name }}</b></td><td>{{ money(p.skus?.[0]?.cashPriceCent) }}</td><td>{{ gameOf(p) ? nameOf(gameOf(p).compItemId)+' ×'+gameOf(p).quantity : '旧套餐待配置' }}</td><td>{{ drinkOf(p)?.quantity || 0 }}</td><td>{{ Number(p.sellStatus)===1?'是':'否' }}</td><td><button class="st-btn link" @click="openPackage(p)">编辑</button><button class="st-btn link danger-text" @click="removeItem(p)">删除</button></td></tr></tbody></table><div v-if="!packageRows.length" class="st-empty">暂无套餐</div></div></template>
 

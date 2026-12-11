@@ -330,7 +330,7 @@ public class CustomerAppService {
         PlayerEntity player = playerMapper.findByCustomer(TenantContext.tenantId(), TenantContext.storeId(), TenantContext.userId());
         if (player == null) return Map.of("rows", List.of(), "type", type);
         List<?> rows = "item".equalsIgnoreCase(type) ? jdbc.queryForList("SELECT l.id,l.item_id AS itemId,i.name AS itemName,i.item_type AS itemType," +
-                "CASE WHEN i.item_type='DRINK_CARD' THEN 'DRINK_CARD' WHEN EXISTS (SELECT 1 FROM it_component c WHERE c.tenant_id=l.tenant_id AND c.store_id=l.store_id AND c.comp_item_id=l.item_id AND c.comp_type='GAME_CARD' AND c.deleted_at IS NULL) OR l.biz_type IN ('BATTLE_JOIN','BATTLE_REBUY','BATTLE_ADD_ON') THEN 'GAME_CARD' ELSE 'LEGACY' END AS cardKind," +
+                "CASE WHEN i.item_type='DRINK_CARD' THEN 'DRINK_CARD' WHEN i.item_type='GAME_CARD' THEN 'GAME_CARD' WHEN EXISTS (SELECT 1 FROM it_component c WHERE c.tenant_id=l.tenant_id AND c.store_id=l.store_id AND c.comp_item_id=l.item_id AND c.comp_type='GAME_CARD' AND c.deleted_at IS NULL) OR l.biz_type IN ('BATTLE_JOIN','BATTLE_REBUY','BATTLE_ADD_ON') THEN 'GAME_CARD' ELSE 'LEGACY' END AS cardKind," +
                 "l.change_qty AS changeQty,l.biz_type AS bizType,l.remark,l.created_at AS createdAt FROM as_item_log l JOIN it_item i ON i.id=l.item_id AND i.tenant_id=l.tenant_id AND i.store_id=l.store_id WHERE l.tenant_id=? AND l.store_id=? AND l.player_id=? AND l.deleted_at IS NULL ORDER BY l.id DESC LIMIT ? OFFSET ?", TenantContext.tenantId(), TenantContext.storeId(), player.id, Math.max(1, Math.min(100, pageSize)), (Math.max(1, page)-1)*Math.max(1, Math.min(100, pageSize))) : assetService.walletLogs(player.sid, page, pageSize);
         return Map.of("rows", rows, "type", type);
     }
@@ -351,6 +351,7 @@ public class CustomerAppService {
             } catch (Exception ignored) { /* Existing templates may have no game-card configuration. */ }
         }
         gameCardIds.addAll(jdbc.queryForList("SELECT DISTINCT c.comp_item_id FROM it_component c JOIN it_item p ON p.id=c.package_item_id AND p.tenant_id=c.tenant_id AND p.store_id=c.store_id WHERE c.tenant_id=? AND c.store_id=? AND c.comp_type='GAME_CARD' AND c.deleted_at IS NULL AND p.deleted_at IS NULL", Long.class, TenantContext.tenantId(), TenantContext.storeId()));
+        gameCardIds.addAll(jdbc.queryForList("SELECT id FROM it_item WHERE tenant_id=? AND store_id=? AND item_type='GAME_CARD' AND deleted_at IS NULL", Long.class, TenantContext.tenantId(), TenantContext.storeId()));
         long gameCardQty = s.itemBatches().stream().filter(b -> gameCardIds.contains(b.itemId))
                 .mapToLong(b -> b.remaining == null ? 0 : b.remaining).sum();
         long drinkCardUnits = s.itemBatches().stream().filter(b -> "DRINK_CARD".equals(b.itemType))
