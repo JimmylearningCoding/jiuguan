@@ -187,12 +187,12 @@ def main():
     manager_role = roles["MANAGER"]["id"]
     username = "m1smoke" + suffix
     status, data = call(a, "POST", "/api/v1/users",
-                        {"username": username, "password": "smoke123", "nickname": "M1 Smoke", "roleId": manager_role},
+                        {"username": username, "password": "Smoke1234", "nickname": "M1 Smoke", "roleId": manager_role},
                         token=admin_token, store_id=new_store)
     check("owner create user", status == 200 and data["data"]["roleKey"] == "MANAGER", str(data))
     status, data = call(a, "GET", "/api/v1/users", token=admin_token, store_id=new_store)
     check("new store user list", status == 200 and any(u["username"] == username for u in data["data"]))
-    status, data = staff_login(a, username, "smoke123", store_id=new_store)
+    status, data = staff_login(a, username, "Smoke1234", store_id=new_store)
     check("new user login", status == 200 and data["data"]["user"]["role"] == "MANAGER", str(data))
     new_token = token_of(data)
     status, data = call(a, "POST", "/api/v1/stores", {"name": "should-fail"}, token=new_token, store_id=new_store)

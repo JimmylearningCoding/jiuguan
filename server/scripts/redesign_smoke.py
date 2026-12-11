@@ -22,6 +22,15 @@ def call(o,m,p,b=None,t=None,h=None,token=None):
         raw=e.read().decode()
         try: return e.code,json.loads(raw) if raw else None
         except Exception: return e.code,{'raw':raw}
+
+def release_assignments(o, token):
+    s, x = call(o, "GET", "/api/v1/battles?page=1&pageSize=100", token=token)
+    for b in (x or {}).get("data", {}).get("rows", []):
+        s, board = call(o, "GET", f"/api/v1/battles/{b['id']}/table-assignments", token=token)
+        for row in (board or {}).get("data", {}).get("assignments", []):
+            if row.get("active"):
+                call(o, "POST", f"/api/v1/battles/{b['id']}/tables/{row['tableId']}/revoke", {"reason":"smoke cleanup"}, token)
+
 def main():
     print(f'redesign smoke @ {BASE}'); a,_=client(); d,_=client(); c,_=client()
     s,x=call(a,'POST','/api/v1/auth/login',{'tenantCode':'somtop','username':'admin','password':'admin123'}); check('admin login',s==200); at=x['data']['accessToken']
@@ -49,6 +58,7 @@ def main():
     call(dl,'POST',f'/api/v1/battles/{bid}/players',{'sid':'1005204'},dt)
     call(dl,'POST',f'/api/v1/battles/{bid}/players/1005204/seat',{'tableId':tid,'seatNo':1},dt)
     call(dl,'POST',f'/api/v1/battles/{bid}/start',token=dt)
+    release_assignments(a,at)
     s,x=call(dl,'POST',f'/api/v1/battles/{bid}/tables/{tid}/claim',token=dt); check('table claim',s==200,str(x))
     s,x=call(dl,'POST',f'/api/v1/battles/{bid}/players/1005204/chips-zero',{'tableId':tid},dt,{'Idempotency-Key':'redesign-zero-'+suffix}); check('chips zero',s==200,str(x))
     s,x=call(dl,'POST',f'/api/v1/battles/{bid}/players/1005204/rebuy',{'tableId':tid},dt,{'Idempotency-Key':'redesign-rebuy-'+suffix}); check('rebuy first',s==200,str(x))

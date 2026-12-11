@@ -48,6 +48,17 @@ def create_battle(a, token, room, name="M3 Smoke"):
     check("battle create", s == 200 and d["data"]["battle"]["status"] == 0, str(d))
     return d["data"]
 
+
+def release_assignments(a, token):
+    """Clear active table claims left by previous suites (new rule: one active battle per dealer)."""
+    s, x = call(a, "GET", "/api/v1/battles?page=1&pageSize=100", token=token)
+    for b in (x or {}).get("data", {}).get("rows", []):
+        s, board = call(a, "GET", f"/api/v1/battles/{b['id']}/table-assignments", token=token)
+        for row in (board or {}).get("data", {}).get("assignments", []):
+            if row.get("active"):
+                call(a, "POST", f"/api/v1/battles/{b['id']}/tables/{row['tableId']}/revoke",
+                     {"reason": "smoke cleanup"}, token)
+
 def open_join_seat_start(a, token, battle, sid="1005204"):
     bid = battle["battle"]["id"]; tid = battle["tables"][0]["id"]
     s, d = call(a, "POST", f"/api/v1/battles/{bid}/open-seating", token=token)
@@ -93,6 +104,7 @@ def main():
     check("game cards granted", s == 200, str(d))
     r1 = create_room(a, dealer, "M3 Room A " + suffix)
     b1 = create_battle(a, dealer, r1, "M3 Smoke A " + suffix)
+    release_assignments(a, admin)
     bid1, tid1 = open_join_seat_start(a, dealer, b1)
     before = ticket_count(a, dealer, "1005204")
     s, data = call(a, "POST", f"/api/v1/battles/{bid1}/players/1005204/chips-zero", {"tableId": tid1}, dealer,
@@ -113,25 +125,47 @@ def main():
     check("drop", s == 200 and any(p["status"] == 2 and p["tableId"] is None for p in data["data"]["players"]), str(data))
     s, data = call(a, "POST", f"/api/v1/battles/{bid1}/players/1005204/seat", {"tableId": tid1, "seatNo": 1}, dealer)
     check("reseat after drop", s == 200 and any(p["status"] == 1 for p in data["data"]["players"]), str(data))
-    before_settle = ticket_count(a, dealer, "1005204")
+    # 单桌比赛不再允许人工结算；自动结算需要恰好一名在场 + 其余已掉落
     s, data = call(a, "POST", f"/api/v1/battles/{bid1}/settlement",
                    {"players": [{"sid": "1005204", "rank": 1, "score": 12}]}, dealer,
                    {"Idempotency-Key": "m3-settle-" + suffix})
-    check("settle", s == 200 and data["data"]["battle"]["status"] == 3, str(data))
-    reward_after = ticket_count(a, dealer, "1005204")
-    check("settle completed", reward_after >= 0, f"{reward_after}")
-    s, data = call(a, "POST", f"/api/v1/battles/{bid1}/settlement",
-                   {"players": [{"sid": "1005204", "rank": 1, "score": 12}]}, dealer,
-                   {"Idempotency-Key": "m3-settle-" + suffix})
-    check("settle idempotent", ticket_count(a, dealer, "1005204") == reward_after, "reward changed")
-    s, data = call(a, "GET", f"/api/v1/battles/{bid1}/work-logs", token=dealer)
-    check("work log", s == 200 and len(data["data"]) >= 1, str(data))
+    check("single-table manual settle rejected", s == 422, str(data))
 
-    # 已结算作废：荷官 403，店长 200
-    s, data = call(a, "POST", f"/api/v1/battles/{bid1}/void",
+    # 独立创建一场单桌比赛验证自动结算
+    r4 = create_room(a, dealer, "M3 Room D " + suffix)
+    b4 = create_battle(a, dealer, r4, "M3 Smoke D " + suffix)
+    bid4, tid4 = b4["battle"]["id"], b4["tables"][0]["id"]
+    call(a, "POST", f"/api/v1/battles/{bid4}/open-seating", token=dealer)
+    for sid in ("1005204", "1005205"):
+        call(a, "POST", f"/api/v1/players/{sid}/item-adjustments",
+             {"itemId": 1201, "direction": "CREDIT", "quantity": 2, "expireDays": 30, "reason": "M3 auto settle"},
+             admin, {"Idempotency-Key": f"m3-auto-card-{sid}-{suffix}"})
+        call(a, "POST", f"/api/v1/battles/{bid4}/players", {"sid": sid}, dealer)
+    call(a, "POST", f"/api/v1/battles/{bid4}/players/1005204/seat", {"tableId": tid4, "seatNo": 1}, dealer)
+    call(a, "POST", f"/api/v1/battles/{bid4}/players/1005205/seat", {"tableId": tid4, "seatNo": 2}, dealer)
+    s, data = call(a, "POST", f"/api/v1/battles/{bid4}/start", token=dealer)
+    check("auto settle battle start", s == 200, str(data))
+    release_assignments(a, admin)
+    s, data = call(a, "POST", f"/api/v1/battles/{bid4}/tables/{tid4}/claim", token=dealer)
+    check("auto settle table claim", s == 200, str(data))
+    s, data = call(a, "POST", f"/api/v1/battles/{bid4}/players/1005205/drop", {"tableId": tid4}, dealer,
+                   {"Idempotency-Key": "m3-auto-drop-" + suffix})
+    check("auto settle drop", s == 200, str(data))
+    before_settle = ticket_count(a, dealer, "1005204")
+    s, data = call(a, "POST", f"/api/v1/battles/{bid4}/settlement/auto", None, dealer,
+                   {"Idempotency-Key": "m3-auto-settle-" + suffix})
+    check("single-table auto settle", s == 200 and data["data"]["battle"]["status"] == 3, str(data))
+    reward_after = ticket_count(a, dealer, "1005204")
+    check("auto settle completed", reward_after >= 0, f"{reward_after}")
+    s, data = call(a, "POST", f"/api/v1/battles/{bid4}/settlement/auto", None, dealer,
+                   {"Idempotency-Key": "m3-auto-settle-" + suffix})
+    check("auto settle idempotent", s == 200 and ticket_count(a, dealer, "1005204") == reward_after, str(data))
+    s, data = call(a, "GET", f"/api/v1/battles/{bid4}/work-logs", token=dealer)
+    check("auto settle work log", s == 200 and len(data["data"]) >= 1, str(data))
+    s, data = call(a, "POST", f"/api/v1/battles/{bid4}/void",
                    {"reason": "smoke", "confirm": True}, dealer, {"Idempotency-Key": "m3-void-dealer-" + suffix})
     check("dealer void settled 403", s == 403, str(data))
-    s, data = call(m, "POST", f"/api/v1/battles/{bid1}/void",
+    s, data = call(m, "POST", f"/api/v1/battles/{bid4}/void",
                    {"reason": "smoke manager", "confirm": True}, manager, {"Idempotency-Key": "m3-void-manager-" + suffix})
     check("manager void settled", s == 200 and data["data"]["battle"]["status"] == 4, str(data))
 

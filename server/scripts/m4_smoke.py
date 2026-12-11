@@ -59,40 +59,42 @@ def main():
     suffix = time.strftime("%H%M%S")
 
     w0 = wallet(a, admin)
-    order = create_staff_order(a, dealer, [{"itemId": 1001, "skuId": 2001, "quantity": 2}], "m4-order-" + suffix)
+    order = create_staff_order(a, admin, [{"itemId": 1001, "skuId": 2001, "quantity": 2}], "m4-order-" + suffix)
     oid = order["order"]["id"]
     check("order total", order["order"]["totalCent"] == 7600, str(order))
 
     # 未收款不能交付
     s, data = call(a, "POST", f"/api/v1/orders/{oid}/deliver", token=dealer)
+    check("dealer table scope 403", s == 403, str(data))
+    s, data = call(a, "POST", f"/api/v1/orders/{oid}/deliver", token=admin)
     check("deliver unpaid 422", s == 422, str(data))
 
     # BALANCE 支付
-    s, data = call(a, "POST", f"/api/v1/orders/{oid}/pay", {"method": "BALANCE"}, dealer,
+    s, data = call(a, "POST", f"/api/v1/orders/{oid}/pay", {"method": "BALANCE"}, admin,
                    {"Idempotency-Key": "m4-pay-" + suffix})
     check("balance pay", s == 200 and data["data"]["order"]["paidCent"] == 7600, str(data))
     w1 = wallet(a, admin)
     check("wallet debited", w1[0] == w0[0] - 7600, f"{w0}->{w1}")
-    s, data = call(a, "POST", f"/api/v1/orders/{oid}/pay", {"method": "BALANCE"}, dealer,
+    s, data = call(a, "POST", f"/api/v1/orders/{oid}/pay", {"method": "BALANCE"}, admin,
                    {"Idempotency-Key": "m4-pay-" + suffix})
     check("pay idempotent", wallet(a, admin)[0] == w1[0], "wallet changed")
 
-    s, data = call(a, "POST", f"/api/v1/orders/{oid}/deliver", token=dealer)
+    s, data = call(a, "POST", f"/api/v1/orders/{oid}/deliver", token=admin)
     check("deliver", s == 200 and data["data"]["order"]["status"] == 2, str(data))
 
     # 部分退款 + 剩余退款
     s, data = call(a, "POST", f"/api/v1/orders/{oid}/refund",
-                   {"amountCent": 2000, "reason": "partial", "method": "BALANCE"}, dealer,
+                   {"amountCent": 2000, "reason": "partial", "method": "BALANCE"}, admin,
                    {"Idempotency-Key": "m4-refund-1-" + suffix})
     check("partial refund", s == 200 and data["data"]["order"]["refundedCent"] == 2000, str(data))
     check("partial wallet credit", wallet(a, admin)[0] == w0[0] - 5600, str(wallet(a, admin)))
     s, data = call(a, "POST", f"/api/v1/orders/{oid}/refund",
-                   {"amountCent": 5600, "reason": "rest", "method": "BALANCE"}, dealer,
+                   {"amountCent": 5600, "reason": "rest", "method": "BALANCE"}, admin,
                    {"Idempotency-Key": "m4-refund-2-" + suffix})
     check("full refund", s == 200 and data["data"]["order"]["status"] == 4 and data["data"]["order"]["refundedCent"] == 7600, str(data))
     check("wallet restored", wallet(a, admin)[0] == w0[0], f"{wallet(a, admin)} vs {w0}")
     s, data = call(a, "POST", f"/api/v1/orders/{oid}/refund",
-                   {"amountCent": 1, "reason": "over"}, dealer, {"Idempotency-Key": "m4-refund-3-" + suffix})
+                   {"amountCent": 1, "reason": "over"}, admin, {"Idempotency-Key": "m4-refund-3-" + suffix})
     check("over refund 400", s == 400, str(data))
 
     # H5 顾客饮品只扣酒卡；旧的现金饮品路径必须被拒绝
@@ -111,28 +113,28 @@ def main():
                    ct, {"Idempotency-Key": "m4-cust-" + suffix})
     check("customer drink order", s == 200 and data["data"]["order"]["status"] == 1 and data["data"]["order"]["paidCent"] == 0, str(data))
     coid = data["data"]["order"]["id"]
-    s, data = call(a, "POST", f"/api/v1/orders/{coid}/pay", {"method": "CASH"}, dealer,
+    s, data = call(a, "POST", f"/api/v1/orders/{coid}/pay", {"method": "CASH"}, admin,
                    {"Idempotency-Key": "m4-cash-" + suffix})
     check("drink cash pay rejected", s == 422, str(data))
-    s, data = call(a, "POST", f"/api/v1/orders/{coid}/deliver", token=dealer)
+    s, data = call(a, "POST", f"/api/v1/orders/{coid}/deliver", token=admin)
     check("drink order deliver", s == 200 and data["data"]["order"]["status"] == 2, str(data))
     s, data = call(a, "POST", f"/api/v1/orders/{coid}/refund",
-                   {"amountCent": 1000, "reason": "must reject", "method": "CASH"}, dealer,
+                   {"amountCent": 1000, "reason": "must reject", "method": "CASH"}, admin,
                    {"Idempotency-Key": "m4-drink-refund-" + suffix})
     check("drink cash refund rejected", s == 422, str(data))
 
     # TICKET 支付
-    before_ticket = tickets(a, dealer)
-    order2 = create_staff_order(a, dealer, [{"itemId": 1001, "skuId": 2001, "quantity": 1}], "m4-ticket-order-" + suffix)
+    before_ticket = tickets(a, admin)
+    order2 = create_staff_order(a, admin, [{"itemId": 1001, "skuId": 2001, "quantity": 1}], "m4-ticket-order-" + suffix)
     s, data = call(a, "POST", f"/api/v1/orders/{order2['order']['id']}/pay",
-                   {"method": "TICKET", "ticketItemId": 1001, "ticketQty": 1}, dealer,
+                   {"method": "TICKET", "ticketItemId": 1001, "ticketQty": 1}, admin,
                    {"Idempotency-Key": "m4-ticket-pay-" + suffix})
     check("ticket pay", s == 200 and data["data"]["order"]["paidCent"] == 3800, str(data))
-    check("ticket consumed", tickets(a, dealer) == before_ticket - 1, f"{before_ticket}->{tickets(a, dealer)}")
+    check("ticket consumed", tickets(a, admin) == before_ticket - 1, f"{before_ticket}->{tickets(a, admin)}")
 
     # 未收款取消
-    order3 = create_staff_order(a, dealer, [{"itemId": 1001, "skuId": 2001, "quantity": 1}], "m4-cancel-order-" + suffix)
-    s, data = call(a, "POST", f"/api/v1/orders/{order3['order']['id']}/cancel", {"reason": "cancel"}, dealer,
+    order3 = create_staff_order(a, admin, [{"itemId": 1001, "skuId": 2001, "quantity": 1}], "m4-cancel-order-" + suffix)
+    s, data = call(a, "POST", f"/api/v1/orders/{order3['order']['id']}/cancel", {"reason": "cancel"}, admin,
                    {"Idempotency-Key": "m4-cancel-" + suffix})
     check("cancel unpaid", s == 200 and data["data"]["order"]["status"] == 3, str(data))
 
@@ -140,8 +142,8 @@ def main():
     s, data = call(a, "POST", "/api/v1/orders",
                    {"playerSid": "1005204", "items": [{"itemId": 1001, "skuId": 2001, "quantity": 1}]}, dealer)
     check("order missing idem 400", s == 400, str(data))
-    bad = create_staff_order(a, dealer, [{"itemId": 1001, "skuId": 2001, "quantity": 1}], "m4-bad-order-" + suffix)
-    s, data = call(a, "POST", f"/api/v1/orders/{bad['order']['id']}/pay", {"method": "BAD"}, dealer,
+    bad = create_staff_order(a, admin, [{"itemId": 1001, "skuId": 2001, "quantity": 1}], "m4-bad-order-" + suffix)
+    s, data = call(a, "POST", f"/api/v1/orders/{bad['order']['id']}/pay", {"method": "BAD"}, admin,
                    {"Idempotency-Key": "m4-bad-method-" + suffix})
     check("invalid method 400", s == 400, str(data))
 

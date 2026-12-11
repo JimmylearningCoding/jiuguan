@@ -28,6 +28,15 @@ def login(o, username, password, terminal="admin"):
 def products(o, token):
     s, x = call(o, "GET", "/api/v1/gifts/reward-products", token=token); return {p["id"]: p for p in x["data"]}
 
+
+def release_assignments(o, token):
+    s, x = call(o, "GET", "/api/v1/battles?page=1&pageSize=100", token=token)
+    for b in (x or {}).get("data", {}).get("rows", []):
+        s, board = call(o, "GET", f"/api/v1/battles/{b['id']}/table-assignments", token=token)
+        for row in (board or {}).get("data", {}).get("assignments", []):
+            if row.get("active"):
+                call(o, "POST", f"/api/v1/battles/{b['id']}/tables/{row['tableId']}/revoke", {"reason":"smoke cleanup"}, token)
+
 def main():
     print(f"M9 smoke @ {BASE}")
     a, _ = client(); d, _ = client()
@@ -54,12 +63,25 @@ def main():
     s, x = call(d, "POST", "/api/v1/battles", {"templateId": 1, "roomIds": [room], "name": "M9 Smoke " + suffix, "openTime": "2026-12-09 19:00:00", "startTime": "2026-12-09 20:00:00"}, dealer)
     bid = x["data"]["battle"]["id"]; tid = x["data"]["tables"][0]["id"]
     call(d, "POST", f"/api/v1/battles/{bid}/open-seating", token=dealer)
-    s, x = call(d, "POST", f"/api/v1/battles/{bid}/players", {"sid": "1005204"}, dealer)
+    for sid in ("1005204", "1005205"):
+        call(a, "POST", f"/api/v1/players/{sid}/item-adjustments",
+             {"itemId": 1201, "direction": "CREDIT", "quantity": 2, "expireDays": 30, "reason": "M9 auto settle"},
+             admin, {"Idempotency-Key": f"m9-card-{sid}-{suffix}"})
+        s, x = call(d, "POST", f"/api/v1/battles/{bid}/players", {"sid": sid}, dealer)
     check("battle join", s == 200, str(x))
     call(d, "POST", f"/api/v1/battles/{bid}/players/1005204/seat", {"tableId": tid, "seatNo": 1}, dealer)
+    call(d, "POST", f"/api/v1/battles/{bid}/players/1005205/seat", {"tableId": tid, "seatNo": 2}, dealer)
     call(d, "POST", f"/api/v1/battles/{bid}/start", token=dealer)
+    release_assignments(a, admin)
+    s, x = call(d, "POST", f"/api/v1/battles/{bid}/tables/{tid}/claim", token=dealer)
+    check("battle table claim", s == 200, str(x))
+    s, x = call(d, "POST", f"/api/v1/battles/{bid}/players/1005205/drop", {"tableId": tid}, dealer,
+                {"Idempotency-Key": "m9-drop-" + suffix})
+    check("auto settle drop", s == 200, str(x))
     s, x = call(d, "POST", f"/api/v1/battles/{bid}/settlement", {"players": [{"sid": "1005204", "rank": 1, "score": 10}]}, dealer, {"Idempotency-Key": "m9-settle-" + suffix})
-    check("battle settle", s == 200 and x["data"]["battle"]["status"] == 3, str(x))
+    check("single-table manual settle rejected", s == 422, str(x))
+    s, x = call(d, "POST", f"/api/v1/battles/{bid}/settlement/auto", None, dealer, {"Idempotency-Key": "m9-auto-settle-" + suffix})
+    check("single-table auto settle", s == 200 and x["data"]["battle"]["status"] == 3, str(x))
     s, x = call(a, "GET", "/api/v1/rank/reward-logs?playerSid=1005204", token=admin)
     check("tier reward auto", s == 200 and len(x["data"]) >= 1, str(x))
     check("tier reward ticket", any(r["itemId"] == 1001 for r in x["data"]), str(x))

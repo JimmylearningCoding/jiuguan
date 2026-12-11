@@ -20,6 +20,19 @@ Java 17 + Spring Boot 3.3 + Vue 3 的 SOMTOP 四端复刻系统：管理后台�
 | 前端 | Vue 3、Vite、TypeScript、Element Plus / Vant（H5 部分自绘） |
 | 部署 | 单机 Docker Compose + Nginx（生产模式）；本地开发用 Docker + Vite |
 
+## 队友分支合并
+
+已合并 `Leong4/jiuguan` 的 `codex/admin-main-flow`，主要带入：
+
+- 后台模板运行时、名次奖励与旧模板游戏卡兼容
+- 单桌盲注时钟和荷官端翻页/时钟控制
+- 单桌按掉落顺序自动结算
+- 荷官一桌一赛认领限制
+- 酒水订单绑定比赛牌桌，荷官只能交付本人负责桌
+- 未付款座位过期回收、在场玩家禁止换座
+- 后台订单商品明细、6 点营业日营业额
+- V31/V32/V33 迁移
+
 ## 二、环境要求
 
 请先确认本机有：
@@ -254,15 +267,15 @@ SOMTOP_SMS_COOLDOWN_SECONDS=0
 （生产默认仍为 60 秒，仅测试环境关闭频控。）预期：
 
 ```text
-M1 46 / M2 29 / M3 40 / M4 33 / M5 26
-M6 15 / M7 20 / M8 22 / M9 14
+M1 46 / M2 29 / M3 46 / M4 34 / M5 26
+M6 15 / M7 20 / M8 22 / M9 17
 UI 重构 16 / 超级管理员 10 / 商品配置 12
 二维码/座位码 8 / 公告管理 13 / 比赛模板 7
 比赛记录/座位管理 10 / 礼包/段位 14
 酒卡与酒水套餐 11 / 经营数据汇总 9
 报表导出 11 / 工时明细 6+ / 用户/角色 20
 顾客即玩家 10 / 顾客注册 10 / 顾客桌况 9
-合计 421 PASS
+合计 431 PASS
 ```
 
 H5 分支后端单元测试另有：
@@ -370,7 +383,7 @@ docker compose --env-file .env logs -f app
 jiuguan/
 ├── server/                 # Spring Boot 后端
 │   ├── src/main/java/com/somtop/
-│   ├── src/main/resources/db/migration/  # Flyway V1–V30
+│   ├── src/main/resources/db/migration/  # Flyway V1–V33
 │   ├── scripts/            # smoke 脚本
 │   └── Dockerfile
 ├── web/                    # npm workspaces
