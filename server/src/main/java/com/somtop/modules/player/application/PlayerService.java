@@ -178,6 +178,12 @@ public class PlayerService {
     }
 
     /** Customer and player are 1:1: every customer gets a zero-asset player, never an "unopened customer" state. */
+    /** Update the store-scoped last login timestamp shown in the admin player list. */
+    public void touchCustomerStoreLogin(Long tenantId, Long storeId, Long customerId) {
+        jdbc.update("UPDATE id_customer_store SET last_login_at=NOW(3) WHERE tenant_id=? AND store_id=? " +
+                "AND customer_id=? AND deleted_at IS NULL", tenantId, storeId, customerId);
+    }
+
     @Transactional
     public void ensureCustomerPlayer(Long tenantId, Long storeId, Long customerId, String phone, String name, String avatarUrl) {
         PlayerEntity existing = playerMapper.findByCustomer(tenantId, storeId, customerId);

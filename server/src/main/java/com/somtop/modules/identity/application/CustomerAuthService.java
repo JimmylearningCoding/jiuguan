@@ -76,6 +76,7 @@ public class CustomerAuthService {
         }
         customerMapper.touchLogin(customer.id);
         bindPlayerWithContext(store, customer);
+        playerService.touchCustomerStoreLogin(store.tenantId, store.id, customer.id);
         if (customer.registrationCompleted != null && customer.registrationCompleted == 0) {
             return registrationRequired(store, customer);
         }
@@ -172,6 +173,7 @@ public class CustomerAuthService {
             throw new BusinessException(ErrorCode.FORBIDDEN, "不能切换到其他租户门店");
         }
         bindPlayerWithContext(store, customer);
+        playerService.touchCustomerStoreLogin(store.tenantId, store.id, customer.id);
         String access = jwtService.issue(customer.id.toString(), store.tenantId, store.id,
                 "customer", Set.of("customer:self"), null, 1800);
         String refresh = refreshTokenService.issue(customer.id.toString(), store.tenantId, store.id,

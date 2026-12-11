@@ -40,6 +40,25 @@ class CustomerAuthServiceTest {
     }
 
     @Test
+    void customerLoginTouchesStoreScopedLastLogin() {
+        CustomerEntity customer = new CustomerEntity();
+        customer.id = 9L; customer.tenantId = 1L; customer.phone = "13800000000";
+        customer.nickname = "顾客"; customer.status = 1; customer.registrationCompleted = 1;
+        StoreEntity store = new StoreEntity(); store.id = 11L; store.tenantId = 1L; store.status = 1;
+        when(storeMapper.findByIdIgnoreTenant(11L)).thenReturn(store);
+        when(smsCodeService.verify(1L, "13800000000", "123456")).thenReturn(true);
+        when(customerMapper.findByPhone(1L, "13800000000")).thenReturn(customer);
+        when(jwtService.issue(eq("9"), eq(1L), eq(11L), eq("customer"), anySet(), isNull(), eq(1800L))).thenReturn("access");
+        when(refreshTokenService.issue(eq("9"), eq(1L), eq(11L), eq("customer"), any())).thenReturn("refresh");
+
+        var result = service.login(11L, "13800000000", "123456");
+
+        assertEquals("access", result.session().accessToken());
+        verify(customerMapper).touchLogin(9L);
+        verify(playerService).touchCustomerStoreLogin(1L, 11L, 9L);
+    }
+
+    @Test
     void customerCanSwitchWithinSameTenant() {
         JwtUser principal = new JwtUser("9", 1L, 11L, "customer", Set.of("customer:self"), null, "old-jti");
         CustomerEntity customer = new CustomerEntity(); customer.id = 9L; customer.tenantId = 1L; customer.phone = "13800000000"; customer.status = 1;
