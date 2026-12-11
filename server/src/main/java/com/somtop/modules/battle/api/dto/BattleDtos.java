@@ -39,7 +39,7 @@ public final class BattleDtos {
                            Integer rankNo, Integer score, String ticketStatus,
                            Long chips, Integer addOnCount, Long gameCardBalance, Long pendingSeconds) {}
     public record BattleDetailVO(BattleVO battle, List<BattleTableVO> tables, List<PlayerVO> players,
-                                 JsonNode config, List<Long> roomIds) {}
+                                 JsonNode config, List<Long> roomIds, Long controllerUserId) {}
     public record JoinRequest(@NotBlank String sid, Long tableId, Integer seatNo) {}
     public record SeatRequest(@NotNull Long tableId, @NotNull Integer seatNo) {}
     public record LiveEventRequest(@NotNull Long tableId) {}

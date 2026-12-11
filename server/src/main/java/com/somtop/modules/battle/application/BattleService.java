@@ -107,7 +107,7 @@ public class BattleService {
                 balances.getOrDefault(p.playerId, 0L), pendingSeconds(p.status, p.seatedAt))).toList();
         List<Long> roomIds = new ArrayList<>();
         snapshot.path("roomIds").forEach(n -> roomIds.add(n.asLong()));
-        return new BattleDetailVO(toVO(battle), tables, players, config, roomIds);
+        return new BattleDetailVO(toVO(battle), tables, players, config, roomIds, battle.createdBy);
     }
 
     private Map<Long, Long> gameCardBalances(List<BattlePlayerView> players, long itemId) {
@@ -154,6 +154,10 @@ public class BattleService {
         if (("SINGLE".equalsIgnoreCase(template.tableMode) && req.roomIds().size() != 1)
                 || ("MULTI".equalsIgnoreCase(template.tableMode) && req.roomIds().size() < 2)) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "牌桌数量与比赛模板不符");
+        }
+        if (("MULTI".equalsIgnoreCase(template.tableMode) || "MTT".equalsIgnoreCase(template.battleType))
+                && !isManagerOrOwner()) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "多桌比赛只能由店长或老板创建");
         }
         if (req.openTime() != null && req.startTime() != null && !req.startTime().isAfter(req.openTime())) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "开局时间必须晚于开放报名时间");
@@ -218,6 +222,7 @@ public class BattleService {
     @Transactional
     public BattleDetailVO open(Long id) {
         BattleEntity battle = lock(id);
+        requireMultiController(battle);
         requireStatus(battle, 0, "只有未开始比赛可开放落座");
         battle.status = 1;
         if (battle.openTime == null) battle.openTime = LocalDateTime.now();
@@ -229,6 +234,7 @@ public class BattleService {
     @Transactional
     public BattleDetailVO start(Long id) {
         BattleEntity battle = lock(id);
+        requireMultiController(battle);
         requireStatus(battle, 1, "只有开放落座中的比赛可开局");
         if (playerMapper.countPendingCard(TenantContext.tenantId(), TenantContext.storeId(), id) > 0) {
             throw new BusinessException(ErrorCode.BUSINESS_ERROR, "仍有待付游戏卡的占座玩家，请先处理后开赛");
@@ -732,9 +738,10 @@ public class BattleService {
     public BattleDetailVO settle(Long id, SettlementRequest req, String idemKey) {
         requireIdemKey(idemKey);
         String fingerprint = settlementFingerprint(req);
+        BattleEntity battle = lock(id);
+        requireMultiController(battle);
         BattleActionEntity previous = actionMapper.findByIdem(idemKey);
         if (previous != null) return priorSettlement(previous, id, fingerprint);
-        BattleEntity battle = lock(id);
         if (tableMapper.listByBattle(TenantContext.tenantId(), TenantContext.storeId(), id).size() == 1)
             throw new BusinessException(ErrorCode.BUSINESS_ERROR, "单桌比赛请按掉落顺序自动结算");
         return settleValidated(id, battle, req, idemKey, false);
@@ -992,6 +999,13 @@ public class BattleService {
         List<MembershipView> roles = membershipMapper.listByUser(TenantContext.tenantId(), TenantContext.userId());
         return roles.stream().anyMatch(r -> Objects.equals(r.storeId, TenantContext.storeId())
                 && ("MANAGER".equals(r.roleKey) || "OWNER".equals(r.roleKey)));
+    }
+
+    private void requireMultiController(BattleEntity battle) {
+        if (tableMapper.listByBattle(TenantContext.tenantId(), TenantContext.storeId(), battle.id).size() < 2) return;
+        if (!isManagerOrOwner() || !Objects.equals(battle.createdBy, TenantContext.userId())) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "仅创建本场比赛的总控店长可操作");
+        }
     }
 
     private BattleVO toVO(BattleEntity b) {
