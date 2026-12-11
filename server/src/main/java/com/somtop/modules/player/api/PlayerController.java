@@ -39,6 +39,16 @@ public class PlayerController {
         return ApiResult.ok(playerService.create(request.name(), request.phone(), request.avatarUrl()));
     }
 
+    @GetMapping("/overview")
+    @PreAuthorize("@perm.has('player:view')")
+    public ApiResult<Map<String, Object>> overview(@RequestParam(required = false) String sid,
+                                                    @RequestParam(required = false) String name,
+                                                    @RequestParam(required = false) String phone,
+                                                    @RequestParam(defaultValue = "1") int page,
+                                                    @RequestParam(defaultValue = "20") int pageSize) {
+        return ApiResult.ok(playerService.overview(sid, name, phone, page, pageSize));
+    }
+
     @GetMapping("/{sid}")
     @PreAuthorize("@perm.has('player:view')")
     public ApiResult<AssetSummary> get(@PathVariable String sid) {

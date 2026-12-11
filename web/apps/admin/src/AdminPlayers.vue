@@ -3,7 +3,8 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { http, type ApiResult } from '@somtop/api-client'
 const props = defineProps<{ mode: string; sid?: string }>()
 const emit = defineEmits<{ 'open-assets': [sid: string] }>()
-const players = ref<any[]>([]); const total = ref(0); const keyword = ref('')
+const players = ref<any[]>([]); const total = ref(0); const listPage = ref(1); const pageSize = 20
+const filters = ref({ sid:'', name:'', phone:'' })
 const assets = ref<any>(null); const logs = ref<any[]>([]); const logType = ref<'wallet'|'item'>('wallet')
 const msg = ref(''); const err = ref(''); const loading = ref(false)
 const modal = ref(false); const form = ref({ name: '', phone: '' })
@@ -45,15 +46,22 @@ function txStatus(row:any) {
 }
 function txAmount(row:any) { const n=Number(row.amountCent||0); return `${n<0?'-':''}${money(Math.abs(n))}` }
 function txMethod(row:any) { return row.method || (row.deliveryType==='PACKAGE_POS' ? 'POS' : row.deliveryType==='DRINK_CARD' ? '酒卡' : '—') }
-async function loadList() {
+async function loadList(reset = false) {
+  if (reset) listPage.value = 1
   err.value=''; loading.value=true
   try {
-    const q=encodeURIComponent(keyword.value)
-    const r=await http.get<ApiResult<any>>(`/v1/players?page=1&pageSize=50&keyword=${q}`)
+    const q = new URLSearchParams({ page:String(listPage.value), pageSize:String(pageSize) })
+    if (filters.value.sid.trim()) q.set('sid', filters.value.sid.trim())
+    if (filters.value.name.trim()) q.set('name', filters.value.name.trim())
+    if (filters.value.phone.trim()) q.set('phone', filters.value.phone.trim())
+    const r=await http.get<ApiResult<any>>(`/v1/players/overview?${q.toString()}`)
     if(r.code!==0) throw new Error(r.message)
     players.value=r.data.rows; total.value=r.data.total
   } catch(e){ err.value=e instanceof Error?e.message:'加载失败' } finally { loading.value=false }
 }
+function totalPages(){ return Math.max(1, Math.ceil(total.value / pageSize)) }
+function changePage(delta:number){ const next=listPage.value+delta; if(next<1||next>totalPages()) return; listPage.value=next; loadList() }
+function resetFilters(){ filters.value={sid:'',name:'',phone:''}; loadList(true) }
 async function loadCatalog() {
   try { const r=await http.get<ApiResult<any>>('/v1/catalog'); if(r.code===0) catalogItems.value=r.data.items || [] } catch { /* keep fallback IDs */ }
 }
@@ -77,7 +85,7 @@ async function loadLogs(type: 'wallet'|'item') {
   try { const r=await http.get<ApiResult<any>>(`/v1/players/${assets.value.player.sid}/assets/logs?type=${type}&page=1&pageSize=50`); if(r.code===0) logs.value=r.data.rows || [] } catch { logs.value=[] }
 }
 async function create() {
-  try { const r=await http.post<ApiResult<any>>('/v1/players',form.value); if(r.code!==0) throw new Error(r.message); modal.value=false; form.value={name:'',phone:''}; msg.value='玩家已创建'; await loadList() } catch(e){ err.value=e instanceof Error?e.message:'创建失败' }
+  try { const r=await http.post<ApiResult<any>>('/v1/players',form.value); if(r.code!==0) throw new Error(r.message); modal.value=false; form.value={name:'',phone:''}; msg.value='玩家已创建'; await loadList(true) } catch(e){ err.value=e instanceof Error?e.message:'创建失败' }
 }
 async function editPlayer(p:any) {
   const name=window.prompt('玩家名称',p.name); if(name===null) return
@@ -121,14 +129,23 @@ onMounted(()=>{ loadCatalog(); if(isAssets.value && props.sid) loadAssets(props.
     <!-- 玩家列表：只列表，不内嵌资产 -->
     <div v-if="!isAssets" class="st-panel">
       <div class="st-filterbar">
-        <input v-model="keyword" class="st-input" placeholder="玩家 ID / 名称 / 手机号" style="width:220px" @keyup.enter="loadList" />
-        <button class="st-btn primary" @click="loadList">查询</button><button class="st-btn ghost" @click="keyword='';loadList()">重置</button>
-        <span class="st-spacer"></span><span class="st-tiny">Total {{ total }}</span><button class="st-btn primary" @click="modal=true">+ 新增玩家</button>
+        <input v-model="filters.sid" class="st-input" placeholder="玩家 ID" style="width:150px" @keyup.enter="loadList(true)" />
+        <input v-model="filters.name" class="st-input" placeholder="玩家名称" style="width:150px" @keyup.enter="loadList(true)" />
+        <input v-model="filters.phone" class="st-input" placeholder="手机号" style="width:150px" @keyup.enter="loadList(true)" />
+        <button class="st-btn primary" @click="loadList(true)">查询</button>
+        <button class="st-btn ghost" @click="resetFilters">重置</button>
+        <span class="st-spacer"></span><span class="st-tiny">共 {{ total }} 位玩家</span><button class="st-btn primary" @click="modal=true">+ 新增玩家</button>
       </div>
-      <div class="st-table-wrap"><table class="st-table"><thead><tr><th>ID</th><th>名称</th><th>头像</th><th>手机号</th><th>本金</th><th>赠金</th><th>状态</th><th>操作</th></tr></thead><tbody>
-        <tr v-for="p in players" :key="p.sid"><td class="st-mono">{{ p.sid }}</td><td><b>{{ p.name }}</b></td><td><span class="avatar"><img :src="p.avatarUrl || '/default-avatar.svg'" alt="" /></span></td><td>{{ p.phone || '—' }}</td><td>{{ money(p.principalCent) }}</td><td>{{ money(p.bonusCent) }}</td><td><span class="st-tag" :class="p.status===1?'green':'gray'">{{ p.status===1?'正常':'停用' }}</span></td><td><button class="st-btn link" @click="editPlayer(p)">编辑</button> <button class="st-btn link" @click="emit('open-assets', p.sid)">玩家资产</button></td></tr>
+      <div class="st-table-wrap"><table class="st-table player-table"><thead><tr><th>ID</th><th>名称</th><th>头像</th><th>段位 / 积分</th><th>排名</th><th>冠军</th><th>亚军</th><th>季军</th><th>参赛</th><th>前三率</th><th>手机号</th><th>最近登录</th><th>状态</th><th>操作</th></tr></thead><tbody>
+        <tr v-for="p in players" :key="p.sid"><td class="st-mono">{{ p.sid }}</td><td><b>{{ p.name }}</b></td><td><span class="avatar"><img v-if="p.avatarUrl" :src="p.avatarUrl" alt="" /><template v-else>{{ initial(p.name) }}</template></span></td>
+          <td><span class="st-tag gold">{{ p.tierName || '未定级' }}</span><small class="st-tiny" style="display:block;margin-top:3px">{{ p.score ?? 0 }} 分</small></td>
+          <td>{{ p.rankPosition ? '#' + p.rankPosition : '未上榜' }}</td>
+          <td>{{ p.champion ?? 0 }}</td><td>{{ p.runnerUp ?? 0 }}</td><td>{{ p.thirdPlace ?? 0 }}</td><td>{{ p.participation ?? 0 }}</td><td>{{ Number(p.itmRate || 0).toFixed(1) }}%</td>
+          <td>{{ p.phone || '—' }}</td><td>{{ p.lastLoginAt ? time(p.lastLoginAt) : '—' }}</td>
+          <td><span class="st-tag" :class="p.status===1?'green':'gray'">{{ p.status===1?'正常':'停用' }}</span></td>
+          <td><button class="st-btn link" @click="editPlayer(p)">编辑</button> <button class="st-btn link" @click="emit('open-assets', p.sid)">玩家资产</button></td></tr>
       </tbody></table><div v-if="!players.length" class="st-empty" style="margin:12px">暂无玩家</div></div>
-      <div class="st-pagination"><span>Total {{ total }}</span><span>20/page</span><span class="pager">‹</span><span class="pager on">1</span><span class="pager">›</span></div>
+      <div class="st-pagination"><span>共 {{ total }} 位 · 第 {{ listPage }} / {{ totalPages() }} 页</span><span>{{ pageSize }}/页</span><button class="st-btn link" :disabled="listPage<=1" @click="changePage(-1)">‹ 上一页</button><button class="st-btn link" :disabled="listPage>=totalPages()" @click="changePage(1)">下一页 ›</button></div>
     </div>
 
     <!-- 玩家资产：独立页面 -->
@@ -180,5 +197,5 @@ onMounted(()=>{ loadCatalog(); if(isAssets.value && props.sid) loadAssets(props.
 </template>
 
 <style scoped>
-.avatar{width:28px;height:28px;border-radius:50%;background:linear-gradient(135deg,#b52a32,#3a1518);display:grid;place-items:center;font-size:11px;color:#fff;overflow:hidden}.avatar img{width:100%;height:100%;object-fit:cover;border-radius:50%}.pager{min-width:24px;height:24px;display:grid;place-items:center;border:1px solid var(--st-border);border-radius:4px}.pager.on{background:var(--st-accent);border-color:var(--st-accent);color:#fff}.asset-metrics{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin:10px 0}.asset-tabs{overflow:auto;white-space:nowrap}.tx-summary{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:0 0 10px}.tx-summary div{background:#0b0b0b;border:1px solid #2b2b2f;border-radius:7px;padding:10px}.tx-summary small{display:block;color:#8f8880;font-size:10px}.tx-summary b{display:block;color:#e8c47a;font-size:16px;margin-top:4px}.rank-summary{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:10px 0}.rank-summary div{background:#0b0b0b;border:1px solid #2b2b2f;border-radius:7px;padding:10px}.rank-summary small{display:block;color:#8f8880;font-size:10px}.rank-summary b{display:block;color:#e8c47a;font-size:16px;margin-top:4px}.rank-summary span{display:block;color:#9a9288;font-size:9px;margin-top:3px}.rank-log{border-top:1px solid #2b2b2f;margin-top:8px;padding-top:6px}.rank-log .green,.st-table .green{color:#7fc79a}@media(max-width:900px){.rank-summary{grid-template-columns:repeat(2,1fr)}}.asset-tabs button{white-space:nowrap}.inner{padding:12px;background:#0b0b0b}.st-modal-bg{position:fixed;inset:0;background:#000000c9;backdrop-filter:blur(6px);z-index:50;display:flex;align-items:center;justify-content:center;padding:20px}.st-modal{width:min(480px,100%);background:#111;border:1px solid var(--st-border-2);border-radius:12px;padding:16px}@media(max-width:1100px){.asset-metrics{grid-template-columns:repeat(2,1fr)}}
+.player-table{min-width:1180px}.player-table td{vertical-align:middle}.avatar{width:28px;height:28px;border-radius:50%;background:linear-gradient(135deg,#b52a32,#3a1518);display:grid;place-items:center;font-size:11px;color:#fff;overflow:hidden}.avatar img{width:100%;height:100%;object-fit:cover;border-radius:50%}.pager{min-width:24px;height:24px;display:grid;place-items:center;border:1px solid var(--st-border);border-radius:4px}.pager.on{background:var(--st-accent);border-color:var(--st-accent);color:#fff}.asset-metrics{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin:10px 0}.asset-tabs{overflow:auto;white-space:nowrap}.tx-summary{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:0 0 10px}.tx-summary div{background:#0b0b0b;border:1px solid #2b2b2f;border-radius:7px;padding:10px}.tx-summary small{display:block;color:#8f8880;font-size:10px}.tx-summary b{display:block;color:#e8c47a;font-size:16px;margin-top:4px}.rank-summary{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:10px 0}.rank-summary div{background:#0b0b0b;border:1px solid #2b2b2f;border-radius:7px;padding:10px}.rank-summary small{display:block;color:#8f8880;font-size:10px}.rank-summary b{display:block;color:#e8c47a;font-size:16px;margin-top:4px}.rank-summary span{display:block;color:#9a9288;font-size:9px;margin-top:3px}.rank-log{border-top:1px solid #2b2b2f;margin-top:8px;padding-top:6px}.rank-log .green,.st-table .green{color:#7fc79a}@media(max-width:900px){.rank-summary{grid-template-columns:repeat(2,1fr)}}.asset-tabs button{white-space:nowrap}.inner{padding:12px;background:#0b0b0b}.st-modal-bg{position:fixed;inset:0;background:#000000c9;backdrop-filter:blur(6px);z-index:50;display:flex;align-items:center;justify-content:center;padding:20px}.st-modal{width:min(480px,100%);background:#111;border:1px solid var(--st-border-2);border-radius:12px;padding:16px}@media(max-width:1100px){.asset-metrics{grid-template-columns:repeat(2,1fr)}}
 </style>

@@ -83,6 +83,66 @@ public class PlayerService {
                 "rows", rows.subList(from, to), "total", rows.size(), "page", p, "pageSize", size);
     }
 
+    /** Enriched player list for the admin player-list page. */
+    public Map<String, Object> overview(String sidFilter, String nameFilter, String phoneFilter, int page, int pageSize) {
+        ensureCustomersHavePlayers(TenantContext.tenantId(), TenantContext.storeId());
+        Long tenantId = TenantContext.tenantId(), storeId = TenantContext.storeId();
+        int p = Math.max(1, page), size = Math.min(100, Math.max(1, pageSize));
+        List<Long> seasons = jdbc.queryForList("SELECT id FROM rk_season WHERE tenant_id=? AND store_id=? AND status=1 " +
+                "AND deleted_at IS NULL ORDER BY id DESC LIMIT 1", Long.class, tenantId, storeId);
+        long seasonId = seasons.isEmpty() ? 0L : seasons.get(0);
+        String sid = sidFilter == null || sidFilter.isBlank() ? null : sidFilter.trim();
+        String name = nameFilter == null || nameFilter.isBlank() ? null : nameFilter.trim();
+        String phone = phoneFilter == null || phoneFilter.isBlank() ? null : phoneFilter.trim();
+        String where = " WHERE p.tenant_id=? AND p.store_id=? AND p.deleted_at IS NULL " +
+                "AND (? IS NULL OR p.sid LIKE CONCAT('%',?,'%')) " +
+                "AND (? IS NULL OR p.name LIKE CONCAT('%',?,'%')) " +
+                "AND (? IS NULL OR p.phone LIKE CONCAT('%',?,'%'))";
+        Object[] args = {tenantId, storeId, sid, sid, name, name, phone, phone};
+        long total = jdbc.queryForObject("SELECT COUNT(1) FROM as_player p" + where, Long.class, args);
+        String sql = "SELECT p.id,p.sid,p.customer_id AS customerId,p.name,p.phone,p.avatar_url AS avatarUrl,p.status," +
+                "p.special_score AS specialScore,w.principal_cent AS principalCent,w.bonus_cent AS bonusCent," +
+                "(SELECT MAX(cs.last_login_at) FROM id_customer_store cs WHERE cs.tenant_id=p.tenant_id AND cs.store_id=p.store_id " +
+                " AND cs.customer_id=p.customer_id AND cs.deleted_at IS NULL) AS lastLoginAt,p.created_at AS createdAt," +
+                "COALESCE(a.score,0) AS score," +
+                "CASE WHEN a.score IS NULL OR p.customer_id IS NULL THEN NULL ELSE (" +
+                " SELECT COUNT(1)+1 FROM as_points_account a2 JOIN as_player p2 ON p2.id=a2.player_id " +
+                " AND p2.tenant_id=a2.tenant_id AND p2.store_id=a2.store_id" +
+                " WHERE a2.tenant_id=p.tenant_id AND a2.store_id=p.store_id AND a2.season_id=? " +
+                " AND a2.deleted_at IS NULL AND p2.deleted_at IS NULL AND p2.status=1 AND p2.customer_id IS NOT NULL" +
+                " AND (a2.score>a.score OR (a2.score=a.score AND a2.player_id<p.id))) END AS rankPosition," +
+                "(SELECT t.name FROM rk_tier t WHERE t.tenant_id=p.tenant_id AND t.store_id=p.store_id AND t.season_id=? " +
+                " AND t.deleted_at IS NULL AND t.min_score<=COALESCE(a.score,0) ORDER BY t.min_score DESC,t.sort DESC,t.id DESC LIMIT 1) AS tierName," +
+                "(SELECT COUNT(1) FROM bt_battle_player bp JOIN bt_battle b ON b.id=bp.battle_id AND b.tenant_id=bp.tenant_id AND b.store_id=bp.store_id " +
+                " WHERE bp.tenant_id=p.tenant_id AND bp.store_id=p.store_id AND bp.player_id=p.id AND bp.deleted_at IS NULL AND b.deleted_at IS NULL) AS participation," +
+                "(SELECT COUNT(1) FROM bt_battle_player bp JOIN bt_battle b ON b.id=bp.battle_id AND b.tenant_id=bp.tenant_id AND b.store_id=bp.store_id " +
+                " WHERE bp.tenant_id=p.tenant_id AND bp.store_id=p.store_id AND bp.player_id=p.id AND bp.deleted_at IS NULL AND b.deleted_at IS NULL AND b.status=3 AND bp.rank_no=1) AS champion," +
+                "(SELECT COUNT(1) FROM bt_battle_player bp JOIN bt_battle b ON b.id=bp.battle_id AND b.tenant_id=bp.tenant_id AND b.store_id=bp.store_id " +
+                " WHERE bp.tenant_id=p.tenant_id AND bp.store_id=p.store_id AND bp.player_id=p.id AND bp.deleted_at IS NULL AND b.deleted_at IS NULL AND b.status=3 AND bp.rank_no=2) AS runnerUp," +
+                "(SELECT COUNT(1) FROM bt_battle_player bp JOIN bt_battle b ON b.id=bp.battle_id AND b.tenant_id=bp.tenant_id AND b.store_id=bp.store_id " +
+                " WHERE bp.tenant_id=p.tenant_id AND bp.store_id=p.store_id AND bp.player_id=p.id AND bp.deleted_at IS NULL AND b.deleted_at IS NULL AND b.status=3 AND bp.rank_no=3) AS thirdPlace," +
+                "(SELECT COUNT(1) FROM bt_battle_player bp JOIN bt_battle b ON b.id=bp.battle_id AND b.tenant_id=bp.tenant_id AND b.store_id=bp.store_id " +
+                " WHERE bp.tenant_id=p.tenant_id AND bp.store_id=p.store_id AND bp.player_id=p.id AND bp.deleted_at IS NULL AND b.deleted_at IS NULL AND b.status=3 AND bp.rank_no<=3) AS top3 " +
+                "FROM as_player p LEFT JOIN as_wallet w ON w.tenant_id=p.tenant_id AND w.store_id=p.store_id AND w.player_id=p.id " +
+                "LEFT JOIN as_points_account a ON a.tenant_id=p.tenant_id AND a.store_id=p.store_id AND a.player_id=p.id AND a.season_id=? " +
+                where + " ORDER BY p.id DESC LIMIT ?,?";
+        List<Object> qargs = new ArrayList<>();
+        qargs.add(seasonId); qargs.add(seasonId); qargs.add(seasonId);
+        for (Object a : args) qargs.add(a);
+        qargs.add((p - 1) * size); qargs.add(size);
+        List<Map<String, Object>> rows = jdbc.queryForList(sql, qargs.toArray());
+        for (Map<String, Object> row : rows) {
+            Number part = (Number) row.get("participation");
+            Number top3 = (Number) row.get("top3");
+            row.put("itmRate", part == null || part.intValue() == 0 ? 0.0 :
+                    Math.round((top3 == null ? 0 : top3.doubleValue()) * 1000.0 / part.doubleValue()) / 10.0);
+        }
+        Map<String, Object> out = new java.util.LinkedHashMap<>();
+        out.put("rows", rows); out.put("total", total); out.put("page", p); out.put("pageSize", size);
+        out.put("seasonId", seasonId == 0 ? null : seasonId);
+        return out;
+    }
+
     public PageResponse page(String keyword, int page, int pageSize) {
         ensureCustomersHavePlayers(TenantContext.tenantId(), TenantContext.storeId());
         int p = Math.max(1, page);
