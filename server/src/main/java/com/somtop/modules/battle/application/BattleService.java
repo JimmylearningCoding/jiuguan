@@ -233,8 +233,8 @@ public class BattleService {
         if (playerMapper.countPendingCard(TenantContext.tenantId(), TenantContext.storeId(), id) > 0) {
             throw new BusinessException(ErrorCode.BUSINESS_ERROR, "仍有待付游戏卡的占座玩家，请先处理后开赛");
         }
-        if (playerMapper.countSeated(TenantContext.tenantId(), TenantContext.storeId(), id) == 0) {
-            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "至少 1 人落座才能开局");
+        if (playerMapper.countSeated(TenantContext.tenantId(), TenantContext.storeId(), id) < 2) {
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "至少 2 人落座才能开局");
         }
         battle.status = 2; battle.startTime = LocalDateTime.now();
         battleMapper.updateById(battle);

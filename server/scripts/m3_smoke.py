@@ -72,6 +72,9 @@ def open_join_seat_start(a, token, battle, sid="1005204"):
     check("join idempotent ticket", t1 == t2, f"{t1}->{t2}")
     s, d = call(a, "POST", f"/api/v1/battles/{bid}/players/{sid}/seat", {"tableId": tid, "seatNo": 1}, token)
     check("seat", s == 200 and any(p["sid"] == sid and p["seatNo"] == 1 for p in d["data"]["players"]), str(d))
+    s, d = call(a, "POST", f"/api/v1/battles/{bid}/players", {"sid": "1005205"}, token)
+    check("second player join", s == 200, str(d))
+    call(a, "POST", f"/api/v1/battles/{bid}/players/1005205/seat", {"tableId": tid, "seatNo": 2}, token)
     s, d = call(a, "POST", f"/api/v1/battles/{bid}/start", token=token)
     check("start", s == 200 and d["data"]["battle"]["status"] == 2, str(d))
     s, d = call(a, "POST", f"/api/v1/battles/{bid}/tables/{tid}/claim", token=token)
@@ -102,6 +105,9 @@ def main():
                 {"itemId": 1201, "direction": "CREDIT", "quantity": 10, "expireDays": 30, "reason": "M3 H5 game cards"},
                 admin, {"Idempotency-Key": "m3-gift-" + suffix})
     check("game cards granted", s == 200, str(d))
+    call(a, "POST", "/api/v1/players/1005205/item-adjustments",
+         {"itemId": 1201, "direction": "CREDIT", "quantity": 10, "expireDays": 30, "reason": "M3 second player cards"},
+         admin, {"Idempotency-Key": "m3-gift2-" + suffix})
     r1 = create_room(a, dealer, "M3 Room A " + suffix)
     b1 = create_battle(a, dealer, r1, "M3 Smoke A " + suffix)
     release_assignments(a, admin)

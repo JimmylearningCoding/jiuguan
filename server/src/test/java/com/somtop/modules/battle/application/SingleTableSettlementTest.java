@@ -26,13 +26,14 @@ import static org.mockito.Mockito.*;
 class SingleTableSettlementTest {
     private BattleService service;
     private BattleEntity battle;
+    private BattleMapper battles;
     private BattlePlayerMapper players;
     private JdbcTemplate jdbc;
     private BattleTableMapper tables;
 
     @BeforeEach void setUp() {
         TenantContext.set(new TenantInfo(1L, 11L, 2L, "dealer", 2L));
-        BattleMapper battles = mock(BattleMapper.class);
+        battles = mock(BattleMapper.class);
         tables = mock(BattleTableMapper.class);
         players = mock(BattlePlayerMapper.class);
         jdbc = mock(JdbcTemplate.class);
@@ -68,6 +69,17 @@ class SingleTableSettlementTest {
         assertEquals(List.of("B", "A", "C"), ranking.stream().map(r -> r.sid()).toList());
         assertEquals(List.of(1, 2, 3), ranking.stream().map(r -> r.rank()).toList());
         assertEquals(List.of(10, 5, 1), ranking.stream().map(r -> r.score()).toList());
+    }
+
+    @Test void refusesStartWithFewerThanTwoSeatedPlayers() {
+        BattleEntity opening = new BattleEntity(); opening.id = 88L; opening.tenantId = 1L; opening.storeId = 11L;
+        opening.status = 1;
+        when(battles.lock(88L, 1L, 11L)).thenReturn(opening);
+        when(players.countPendingCard(1L, 11L, 88L)).thenReturn(0);
+        when(players.countSeated(1L, 11L, 88L)).thenReturn(1);
+        BusinessException error = assertThrows(BusinessException.class, () -> service.start(88L));
+        assertEquals("至少 2 人落座才能开局", error.getMessage());
+        verify(battles, never()).updateById(any(BattleEntity.class));
     }
 
     @Test void refusesReplacementAndUnaccountedPlayers() {
