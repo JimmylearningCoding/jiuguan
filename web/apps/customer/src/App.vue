@@ -963,7 +963,7 @@ onBeforeUnmount(() => {
         <div class="battle-toolbar">
           <div class="battle-toolbar-meta">
             <div class="battle-toolbar-title"><b>{{ activeRoom?.roomName || '牌桌' }}</b><strong>{{ activeRoom?.battleName || '暂无比赛' }}</strong><span class="battle-state">{{ roomStatusText(activeRoom) }}</span></div>
-            <div class="battle-toolbar-stats"><span v-if="activeRoom?.status==='ACTIVE'">参赛 {{ activeRoom?.playerCount || 0 }} 人</span><span v-else>请等待店员组织比赛</span><span>酒水券 {{ ((myAssets.drinkCardUnits || 0) / 1000).toFixed(1) }} 张</span></div>
+            <div class="battle-toolbar-stats"><span v-if="activeRoom?.status==='ACTIVE'">参赛 {{ activeRoom?.playerCount || 0 }} 人</span><span v-else>请等待店员组织比赛</span><span>游戏卡 {{ myAssets.gameCardQty ?? 0 }} 张 · 酒卡 {{ ((myAssets.drinkCardUnits || 0) / 1000).toFixed(1) }} 张</span></div>
           </div>
           <button class="battle-icon-btn" aria-label="刷新桌况" :disabled="battleRoomsLoading" @click="refreshBattle">↻</button>
           <button v-if="!myBattlePlayer?.seatNo && activeRoom?.status==='ACTIVE'" class="battle-icon-btn" style="width:auto;min-width:70px;padding:0 8px;font-size:12px;white-space:nowrap" @click="token ? openManualSeat(activeRoomId) : loginFromBattle()">选座位</button>

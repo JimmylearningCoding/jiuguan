@@ -261,6 +261,9 @@ public class BattleService {
     public void reserveCustomerSeat(Long id, SeatRequest req, Long roomId) {
         BattleEntity battle = lock(id);
         requireStatus(battle, 1, "只有开放落座中的比赛可扫码占座");
+        if (battle.startTime != null && !LocalDateTime.now().isBefore(battle.startTime)) {
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "报名已截止");
+        }
         PlayerEntity player = appPlayerMapper.findByCustomer(TenantContext.tenantId(), TenantContext.storeId(), TenantContext.userId());
         if (player == null) throw new BusinessException(ErrorCode.NOT_FOUND, "玩家资产尚未开通");
         jdbc.queryForList("SELECT id FROM as_player WHERE id=? AND tenant_id=? AND store_id=? FOR UPDATE",
