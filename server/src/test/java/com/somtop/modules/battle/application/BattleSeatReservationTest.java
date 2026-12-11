@@ -80,6 +80,70 @@ class BattleSeatReservationTest {
         verifyNoInteractions(assets);
     }
 
+    @Test void unpaidPlayerCanMoveWithinBattleAndOldSeatIsFreed() {
+        BattlePlayerEntity pending = new BattlePlayerEntity();
+        pending.id = 15L; pending.battleId = 88L; pending.playerId = 11L;
+        pending.status = 5; pending.tableId = 22L; pending.seatNo = 3;
+        when(players.lock(8L, 9L, 88L, 11L)).thenReturn(pending);
+        when(players.lockActiveSeatedByPlayer(8L, 9L, 11L)).thenReturn(List.of(pending));
+
+        service.reserveCustomerSeat(88L, new SeatRequest(22L, 4), 33L);
+
+        assertEquals(4, pending.seatNo);
+        assertEquals(22L, pending.tableId);
+        assertEquals(5, pending.status);
+        verify(players).updateById(pending);
+        verify(players, never()).insert(any(BattlePlayerEntity.class));
+    }
+
+    @Test void unpaidPlayerCanMoveToAnotherBattleAndReleasePreviousSeat() {
+        BattlePlayerEntity previous = new BattlePlayerEntity();
+        previous.id = 15L; previous.battleId = 87L; previous.playerId = 11L;
+        previous.status = 5; previous.tableId = 21L; previous.seatNo = 2;
+        when(players.lockActiveSeatedByPlayer(8L, 9L, 11L)).thenReturn(List.of(previous));
+        when(players.releasePendingSeatForMove(15L, 8L, 9L)).thenReturn(1);
+
+        service.reserveCustomerSeat(88L, new SeatRequest(22L, 4), 33L);
+
+        verify(players).releasePendingSeatForMove(15L, 8L, 9L);
+        verify(players).insert(argThat((BattlePlayerEntity p) -> p.battleId.equals(88L) && p.tableId.equals(22L)
+                && p.seatNo == 4 && p.status == 5));
+    }
+
+    @Test void seatedPlayerCannotReserveAnotherBattleSeat() {
+        BattlePlayerEntity seated = new BattlePlayerEntity();
+        seated.id = 15L; seated.battleId = 87L; seated.playerId = 11L;
+        seated.status = 1; seated.tableId = 21L; seated.seatNo = 2;
+        when(players.lockActiveSeatedByPlayer(8L, 9L, 11L)).thenReturn(List.of(seated));
+
+        assertThrows(BusinessException.class, () -> service.reserveCustomerSeat(88L, new SeatRequest(22L, 4), 33L));
+        verify(players, never()).insert(any(BattlePlayerEntity.class));
+        verify(players, never()).releasePendingSeatForMove(anyLong(), anyLong(), anyLong());
+    }
+
+    @Test void directCustomerSeatEndpointAlsoRejectsAnotherActiveSeat() {
+        BattlePlayerEntity registered = new BattlePlayerEntity();
+        registered.status = 0; registered.playerId = 11L;
+        when(players.lock(8L, 9L, 88L, 11L)).thenReturn(registered);
+        BattlePlayerEntity seated = new BattlePlayerEntity();
+        seated.battleId = 87L; seated.status = 1; seated.tableId = 21L; seated.seatNo = 2;
+        when(players.lockActiveSeatedByPlayer(8L, 9L, 11L)).thenReturn(List.of(seated));
+
+        assertThrows(BusinessException.class, () -> service.seatCustomer(88L, new SeatRequest(22L, 4), 33L));
+        verify(players, never()).updateById(any(BattlePlayerEntity.class));
+    }
+
+    @Test void occupiedDestinationDoesNotReleasePreviousPendingSeat() {
+        BattlePlayerEntity previous = new BattlePlayerEntity();
+        previous.id = 15L; previous.battleId = 87L; previous.playerId = 11L;
+        previous.status = 5; previous.tableId = 21L; previous.seatNo = 2;
+        when(players.lockActiveSeatedByPlayer(8L, 9L, 11L)).thenReturn(List.of(previous));
+        when(players.lockOccupiedSeat(8L, 9L, 88L, 22L, 4)).thenReturn(List.of(99L));
+
+        assertThrows(BusinessException.class, () -> service.reserveCustomerSeat(88L, new SeatRequest(22L, 4), 33L));
+        verify(players, never()).releasePendingSeatForMove(anyLong(), anyLong(), anyLong());
+    }
+
     @Test void expiredPendingSeatCannotConsumeCardAndCanBeReservedAgainAfterRelease() {
         BattlePlayerEntity pending = new BattlePlayerEntity();
         pending.status = 5; pending.tableId = 22L; pending.seatNo = 4; pending.playerId = 11L;

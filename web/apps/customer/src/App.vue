@@ -698,6 +698,7 @@ async function querySeat(roomId: number, seatNo: number, targetStoreId = storeId
   try {
     seatIntent.value = null; seatResult.value = null
     if (targetStoreId !== storeId.value) { error.value = '二维码属于其他门店，请先切换门店'; return false }
+    if (token.value) await loadCurrentSeat()
     const r: any = await get<any>(`/v1/customer/seat?roomId=${roomId}&seatNo=${seatNo}`)
     const detail = r.found ? await get<any>(`/v1/customer/battles/${r.battleId}`) : null
     seatIntent.value = r.found ? { storeId: targetStoreId, battleId: r.battleId, tableId: r.tableId, roomId, seatNo } : null
@@ -708,14 +709,23 @@ async function querySeat(roomId: number, seatNo: number, targetStoreId = storeId
     return true
   } catch (e) { fail(e); return false }
 }
+const seatResultIsCurrent = computed(() => !!seatResult.value && !!currentSeat.value
+  && currentSeat.value.battleId === seatResult.value.battleId
+  && currentSeat.value.tableId === seatResult.value.tableId
+  && currentSeat.value.seatNo === seatResult.value.seatNo)
 async function openSeatBattle() {
   const intent = seatIntent.value
   if (!intent || seating.value) return
   seating.value = true
   try {
-    const alreadySeated = !!seatResult.value?.myPlayer?.seatNo
-    const targetTableId = alreadySeated ? seatResult.value.myPlayer.tableId : intent.tableId
-    const targetSeatNo = alreadySeated ? seatResult.value.myPlayer.seatNo : intent.seatNo
+    const alreadySeated = currentSeat.value?.battleId === intent.battleId
+      && currentSeat.value?.tableId === intent.tableId && currentSeat.value?.seatNo === intent.seatNo
+    if (currentSeat.value?.status === 1 && !alreadySeated) {
+      error.value = '你正在其他座位游戏中，不能更换座位'
+      return
+    }
+    const targetTableId = intent.tableId
+    const targetSeatNo = intent.seatNo
     if (!alreadySeated) {
       await post<any>(`/v1/customer/battles/${intent.battleId}/reserve-seat`,
         { roomId:intent.roomId, tableId:intent.tableId, seatNo:intent.seatNo })
@@ -747,11 +757,12 @@ async function chooseRoomSeat(seatNo: number) {
   const room = activeRoom.value
   if (!room || room.status !== 'ACTIVE') return
   if (!token.value) { await loginFromBattle(); return }
-  if (myBattlePlayer.value?.seatNo) {
+  if (myBattlePlayer.value?.status === 1 && myBattlePlayer.value?.seatNo) {
     if (isMySeat(seatNo)) battleStatusOpen.value = true
-    else error.value = '你已有比赛座位，如需换座请联系店长'
+    else error.value = '你正在游戏中，不能更换座位'
     return
   }
+  if (myBattlePlayer.value?.status === 5 && isMySeat(seatNo)) { battleStatusOpen.value = true; return }
   if (roomSeat(seatNo)?.status !== 'EMPTY') { error.value = '该座位已被占用，请选择空座'; return }
   error.value = ''
   const queried = await querySeat(room.roomId, seatNo)
@@ -1167,9 +1178,11 @@ onBeforeUnmount(() => {
       <div class="c-row"><h3>座位确认</h3><button class="st-btn ghost sm" @click="seatResult=null">关闭</button></div>
       <template v-if="seatResult.found">
         <p class="seat-place">{{ seatResult.battleName }}</p><p class="muted">{{ seatResult.tableName }} · {{ seatResult.seatNo }} 号座</p>
-        <p :class="seatResult.occupied && !seatResult.myPlayer?.seatNo ? 'error' : 'debug'">{{ seatResult.myPlayer?.status===5 && seatResult.myPlayer?.seatNo===seatResult.seatNo ? '座位已为你保留，待付游戏卡' : seatResult.occupied ? `座位已占用：${seatResult.name}` : '目标座位当前空闲' }}</p>
-        <template v-if="seatResult.myPlayer?.seatNo"><p class="muted">{{ seatResult.myPlayer.tableId===seatResult.tableId && seatResult.myPlayer.seatNo===seatResult.seatNo ? (seatResult.myPlayer.status===5 ? '这是你的待付座位，重复选择不会再次占座。' : '这是你已确认的座位，重复选择不会再次落座。') : '你已有座位。如需换座请联系店长。' }}</p><button class="c-primary ghost" @click="openSeatBattle">查看我的座位</button></template>
-        <template v-else-if="seatResult.occupied"><p class="error">请选择其他空座，或联系店长协助。</p></template>
+        <p :class="seatResult.occupied && !seatResultIsCurrent ? 'error' : 'debug'">{{ seatResultIsCurrent && currentSeat?.status===5 ? '座位已为你保留，待付游戏卡' : seatResult.occupied && !seatResultIsCurrent ? `座位已占用：${seatResult.name}` : seatResultIsCurrent ? '这是你当前的座位' : '目标座位当前空闲' }}</p>
+        <template v-if="seatResult.occupied && !seatResultIsCurrent"><p class="error">请选择其他空座，或联系店长协助。</p></template>
+        <template v-else-if="currentSeat?.status===1 && !seatResultIsCurrent"><p class="muted">你正在 {{ currentSeat.tableName }} {{ currentSeat.seatNo }} 号座游戏中，不能更换座位。</p><button class="c-primary ghost" @click="seatResult=null;returnToCurrentBattle()">返回当前比赛</button></template>
+        <template v-else-if="seatResultIsCurrent"><p class="muted">{{ currentSeat?.status===5 ? '这是你的待付座位，重复选择不会再次占座。' : '这是你已确认的座位。' }}</p><button class="c-primary ghost" @click="openSeatBattle">查看我的座位</button></template>
+        <template v-else-if="currentSeat?.status===5"><p class="muted">换到这里后，原待付座位会自动释放，新座位重新开始五分钟待付倒计时。</p><button class="c-primary ghost" :disabled="seating" @click="openSeatBattle">{{ seating ? '换座中…' : '换到此座位' }}</button></template>
         <template v-else-if="seatResult.myPlayer?.status===0"><p class="muted">请核对桌号、座号后确认。提交时会重新检查座位。</p><button class="c-primary" :disabled="seating" @click="confirmSeat">{{ seating ? '确认中…' : '确认落座' }}</button></template>
         <template v-else><p class="muted">先保留这个座位，进入比赛后显示待付游戏卡；此步不会扣卡。</p><button class="c-primary ghost" :disabled="seating" @click="openSeatBattle">{{ seating ? '占座中…' : '查看比赛并报名' }}</button></template>
       </template><p v-else class="error">未找到当前门店开放落座的有效桌位，请联系工作人员。</p>
