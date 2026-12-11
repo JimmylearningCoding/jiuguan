@@ -18,6 +18,7 @@ public class OrderView {
     public Long deliveryBattleId;
     public Long deliveryTableId;
     public String remark;
+    public String productSummary;
     public Integer itemCount;
     public LocalDateTime createdAt;
     public LocalDateTime completedAt;

@@ -25,7 +25,7 @@ public final class OrderDtos {
     public record OrderVO(Long id, Long playerId, String sid, String playerName, Integer status,
                           Long totalCent, Long drinkCardItemId, Long drinkCardUnits,
                           Long paidCent, Long refundedCent, String deliveryType,
-                          String deliveryPosition, String remark, Integer itemCount,
+                          String deliveryPosition, String remark, String productSummary, Integer itemCount,
                           String createdAt, String completedAt) {}
     public record OrderItemVO(Long id, Long itemId, Long skuId, Integer quantity, Long unitPriceCent,
                               Integer refundQty, String snapshotJson) {}

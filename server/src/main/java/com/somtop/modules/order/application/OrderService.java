@@ -544,7 +544,7 @@ public class OrderService {
     private OrderVO toVO(OrderView v) {
         return new OrderVO(v.id, v.playerId, v.sid, v.playerName, v.status, v.totalCent,
                 v.drinkCardItemId, v.drinkCardUnits == null ? 0 : v.drinkCardUnits, v.paidCent, v.refundedCent,
-                v.deliveryType, v.deliveryPosition, v.remark, v.itemCount,
+                v.deliveryType, v.deliveryPosition, v.remark, v.productSummary, v.itemCount,
                 v.createdAt == null ? null : v.createdAt.toString(), v.completedAt == null ? null : v.completedAt.toString());
     }
 

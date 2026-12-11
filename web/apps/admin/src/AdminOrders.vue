@@ -8,7 +8,6 @@ const page = ref(1)
 const pageSize = 50
 const total = ref(0)
 const err = ref('')
-const msg = ref('')
 const expanded = ref<number | null>(null)
 const details = ref<Record<number, any>>({})
 const detailLoading = ref<number | null>(null)
@@ -42,16 +41,6 @@ async function load() {
     }
   } catch (e) { err.value = e instanceof Error ? e.message : '加载失败' }
 }
-function idem(p: string) { return `${p}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}` }
-async function pay(o: any) {
-  const method = window.prompt('收款方式：CASH / POS_CARD / POS_QR / TRANSFER / BALANCE / TICKET / DEBT / COMP', 'CASH'); if (!method) return
-  try { const r = await http.post<ApiResult<any>>(`/v1/orders/${o.id}/pay`, { method }, { headers: { 'Idempotency-Key': idem('admin-pay') } }); if (r.code !== 0) throw new Error(r.message); msg.value = '收款成功'; await load() } catch (e) { err.value = e instanceof Error ? e.message : '收款失败' }
-}
-async function deliver(o: any) { try { const r = await http.post<ApiResult<any>>(`/v1/orders/${o.id}/deliver`, {}); if (r.code !== 0) throw new Error(r.message); msg.value = '已交付'; await load() } catch (e) { err.value = e instanceof Error ? e.message : '交付失败' } }
-async function refund(o: any) {
-  const amount = Number(window.prompt('退款金额（元）', String((o.paidCent - o.refundedCent) / 100))) * 100; const reason = window.prompt('退款原因', '后台退款'); if (!reason) return
-  try { const r = await http.post<ApiResult<any>>(`/v1/orders/${o.id}/refund`, { amountCent: Math.round(amount), reason, method: 'CASH' }, { headers: { 'Idempotency-Key': idem('admin-refund') } }); if (r.code !== 0) throw new Error(r.message); msg.value = '已退款'; await load() } catch (e) { err.value = e instanceof Error ? e.message : '退款失败' }
-}
 function money(c: number | undefined) { return '¥' + ((c || 0) / 100).toFixed(2) }
 function status(s: number) { return ({ 0:'待处理',1:'配送中',2:'已完成',3:'已关闭',4:'已退款' } as any)[s] || '—' }
 function statusClass(s: number) { return s === 2 ? 'green' : s === 4 ? 'red' : s === 3 ? 'gray' : 'gold' }
@@ -79,12 +68,12 @@ onMounted(load)
 
 <template>
   <div>
-    <p v-if="msg" class="st-notice green" style="margin-bottom:10px">{{ msg }}</p><p v-if="err" class="st-notice red" style="margin-bottom:10px">{{ err }}</p>
+    <p v-if="err" class="st-notice red" style="margin-bottom:10px">{{ err }}</p>
     <div class="st-panel">
       <div class="st-tabs"><button :class="{on:mode==='all'}" @click="switchMode('all')">全部订单</button><button :class="{on:mode==='open'}" @click="switchMode('open')">待处理</button><button :class="{on:mode==='done'}" @click="switchMode('done')">已完成</button></div>
       <div class="st-filterbar"><select class="st-select"><option>全部状态</option></select><input class="st-input" placeholder="玩家 ID" style="width:160px" /><button class="st-btn primary" @click="load">查询</button><button class="st-btn ghost" @click="load">重置</button><span class="st-spacer"></span><span class="st-tiny">Total {{ total }}</span></div>
-      <div class="st-table-wrap"><table class="st-table"><thead><tr><th></th><th>订单 ID</th><th>玩家</th><th>玩家昵称</th><th>类型</th><th>状态</th><th>下单时间</th><th>支付</th><th>操作</th></tr></thead><tbody>
-        <template v-for="o in filtered" :key="o.id"><tr><td><button class="st-btn link" :aria-label="`查看订单 ${o.id} 明细`" @click="toggleDetail(o)">{{ expanded===o.id?'⌄':'›' }}</button></td><td class="st-mono">{{ o.id }}</td><td>{{ o.sid }}</td><td>{{ o.playerName }}</td><td><span class="st-tag" :class="o.deliveryType==='PACKAGE_POS'?'gold':'gray'">{{ orderType(o) }}</span></td><td><span class="st-tag" :class="statusClass(o.status)">{{ status(o.status) }}</span></td><td>{{ time(o.createdAt) }}</td><td>{{ o.deliveryType==='DRINK_CARD' ? drinkCards(o.drinkCardUnits)+'酒卡' : o.paidCent ? money(o.paidCent) : '未支付' }}<span v-if="o.refundedCent" class="st-tiny"> · 退 {{ money(o.refundedCent) }}</span></td><td><button v-if="(o.status===0||o.status===1) && !['PACKAGE_POS','DRINK_CARD'].includes(o.deliveryType)" class="st-btn ghost sm" @click="pay(o)">收款</button> <button v-if="(o.status===0||o.status===1) && o.deliveryType!=='PACKAGE_POS'" class="st-btn ghost sm" @click="deliver(o)">交付</button> <button v-if="o.paidCent>o.refundedCent && !['PACKAGE_POS','DRINK_CARD'].includes(o.deliveryType)" class="st-btn danger sm" @click="refund(o)">售后处理</button></td></tr>
+      <div class="st-table-wrap"><table class="st-table"><thead><tr><th></th><th>订单 ID</th><th>玩家</th><th>玩家昵称</th><th>商品</th><th>类型</th><th>状态</th><th>下单时间</th><th>支付</th></tr></thead><tbody>
+        <template v-for="o in filtered" :key="o.id"><tr><td><button class="st-btn link" :aria-label="`查看订单 ${o.id} 明细`" @click="toggleDetail(o)">{{ expanded===o.id?'⌄':'›' }}</button></td><td class="st-mono">{{ o.id }}</td><td>{{ o.sid }}</td><td>{{ o.playerName }}</td><td class="order-products">{{ o.productSummary || '—' }}</td><td><span class="st-tag" :class="o.deliveryType==='PACKAGE_POS'?'gold':'gray'">{{ orderType(o) }}</span></td><td><span class="st-tag" :class="statusClass(o.status)">{{ status(o.status) }}</span></td><td>{{ time(o.createdAt) }}</td><td>{{ o.deliveryType==='DRINK_CARD' ? drinkCards(o.drinkCardUnits)+'酒卡' : o.paidCent ? money(o.paidCent) : '未支付' }}<span v-if="o.refundedCent" class="st-tiny"> · 退 {{ money(o.refundedCent) }}</span></td></tr>
           <tr v-if="expanded===o.id"><td colspan="9"><div v-if="detailLoading===o.id" class="detail-line">正在读取订单明细…</div><div v-else-if="details[o.id]" class="order-detail"><div class="detail-line"><span>订单 #{{ o.id }}</span><span>应收 {{ o.deliveryType==='DRINK_CARD' ? drinkCards(o.drinkCardUnits)+'酒卡' : money(o.totalCent) }}</span><span>已收 {{ o.deliveryType==='DRINK_CARD' ? drinkCards(o.drinkCardUnits)+'酒卡' : money(o.paidCent) }}</span><span v-if="o.refundedCent">已退 {{ money(o.refundedCent) }}</span><span v-if="o.deliveryPosition">送达 {{ o.deliveryPosition }}</span></div><div v-for="item in details[o.id].items" :key="item.id" class="detail-line"><b>{{ itemName(item) }}</b><span>× {{ item.quantity }}</span><span v-if="o.deliveryType!=='DRINK_CARD'">单价 {{ money(item.unitPriceCent) }}</span></div><div v-for="payment in details[o.id].payments" :key="payment.id" class="detail-line"><b>{{ paymentMethod(payment.method) }}</b><span>{{ money(payment.amountCent) }}</span><span>{{ time(payment.paidAt) }}</span><span>{{ payment.remark }}</span></div><div v-if="o.deliveryType==='DRINK_CARD'" class="detail-line">下单时已从玩家资产扣除酒卡，送达时不再扣卡。</div><div v-for="refundRow in details[o.id].refunds" :key="refundRow.id" class="detail-line">退款 {{ money(refundRow.amountCent) }} · {{ paymentMethod(refundRow.method) }} · {{ time(refundRow.refundedAt) }}</div></div><div v-else class="detail-line">明细读取失败，可再次点击展开重试。</div></td></tr></template>
       </tbody></table><div v-if="!filtered.length" class="st-empty" style="margin:12px">暂无订单</div></div>
       <div class="st-pagination"><span>Total {{ total }}</span><span>{{ pageSize }}/page</span><button class="st-btn ghost sm" :disabled="page<=1" @click="changePage(page-1)">上一页</button><span>{{ page }} / {{ Math.max(1,Math.ceil(total/pageSize)) }}</span><button class="st-btn ghost sm" :disabled="page*pageSize>=total" @click="changePage(page+1)">下一页</button></div>
@@ -93,5 +82,5 @@ onMounted(load)
 </template>
 
 <style scoped>
-.pager{min-width:24px;height:24px;display:grid;place-items:center;border:1px solid var(--st-border);border-radius:4px}.pager.on{background:var(--st-accent);border-color:var(--st-accent);color:#fff}.detail-line{display:flex;gap:18px;flex-wrap:wrap;font-size:11px;color:var(--st-muted);padding:8px 4px;background:#0b0b0b;border-radius:5px}
+.pager{min-width:24px;height:24px;display:grid;place-items:center;border:1px solid var(--st-border);border-radius:4px}.pager.on{background:var(--st-accent);border-color:var(--st-accent);color:#fff}.order-products{min-width:110px;max-width:240px;white-space:normal;line-height:1.5;color:#e8d3ad}.detail-line{display:flex;gap:18px;flex-wrap:wrap;font-size:11px;color:var(--st-muted);padding:8px 4px;background:#0b0b0b;border-radius:5px}
 </style>

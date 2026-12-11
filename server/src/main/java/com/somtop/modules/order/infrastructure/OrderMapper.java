@@ -16,6 +16,9 @@ public interface OrderMapper extends BaseMapper<OrderEntity> {
             "(SELECT COALESCE(SUM(pay.amount_cent),0) FROM pm_payment pay WHERE pay.tenant_id=o.tenant_id AND pay.store_id=o.store_id AND pay.biz_type='ORDER' AND pay.biz_id=o.id AND pay.status IN (1,3) AND pay.deleted_at IS NULL) AS paidCent," +
             "(SELECT COALESCE(SUM(r.amount_cent),0) FROM pm_refund r WHERE r.tenant_id=o.tenant_id AND r.store_id=o.store_id AND r.order_id=o.id AND r.status=1 AND r.deleted_at IS NULL) AS refundedCent," +
             "o.delivery_type AS deliveryType,o.delivery_position AS deliveryPosition,o.delivery_battle_id AS deliveryBattleId,o.delivery_table_id AS deliveryTableId,o.remark," +
+            "(SELECT GROUP_CONCAT(CONCAT(COALESCE(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(oi.snapshot_json,'$.name')),'null'),CONCAT('商品 #',oi.item_id))," +
+            "CASE WHEN oi.quantity>1 THEN CONCAT(' ×',oi.quantity) ELSE '' END) ORDER BY oi.id SEPARATOR '、') " +
+            "FROM od_order_item oi WHERE oi.tenant_id=o.tenant_id AND oi.store_id=o.store_id AND oi.order_id=o.id AND oi.deleted_at IS NULL) AS productSummary," +
             "(SELECT COUNT(1) FROM od_order_item oi WHERE oi.order_id=o.id AND oi.deleted_at IS NULL) AS itemCount,o.created_at AS createdAt,o.completed_at AS completedAt " +
             "FROM od_order o JOIN as_player p ON p.id=o.player_id ";
 
