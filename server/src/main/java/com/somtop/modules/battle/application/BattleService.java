@@ -870,11 +870,38 @@ public class BattleService {
         if (battle.status == 3 && !isManagerOrOwner()) {
             throw new BusinessException(ErrorCode.FORBIDDEN, "已结算比赛作废需店长/老板确认");
         }
+        int previousStatus = battle.status == null ? -1 : battle.status;
+        // 比赛未结算时作废，退回本场已扣的报名/Rebuy/Add-on 游戏卡；已结算比赛不自动冲销结算和奖励。
+        int refundedCards = previousStatus == 1 || previousStatus == 2 ? refundBattleGameCards(id) : 0;
         battle.status = 4; battle.voidReason = req.reason(); battle.endTime = LocalDateTime.now();
         battleMapper.updateById(battle);
-        action(id, null, "VOID", Map.of("reason", req.reason(), "confirm", Boolean.TRUE.equals(req.confirm())), idemKey);
-        auditService.record("BATTLE_VOID", "BATTLE", id, 2, Map.of("reason", req.reason()));
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("reason", req.reason()); payload.put("confirm", Boolean.TRUE.equals(req.confirm()));
+        payload.put("refundedCards", refundedCards);
+        action(id, null, "VOID", payload, idemKey);
+        auditService.record("BATTLE_VOID", "BATTLE", id, 2, Map.of("reason", req.reason(), "refundedCards", refundedCards));
         return detail(id);
+    }
+
+    /** Return all game cards consumed by this battle's join/rebuy/add-on operations. */
+    private int refundBattleGameCards(Long battleId) {
+        List<Map<String, Object>> logs = jdbc.queryForList(
+                "SELECT id,player_id AS playerId,item_id AS itemId,change_qty AS changeQty FROM as_item_log " +
+                        "WHERE tenant_id=? AND store_id=? AND biz_id=? AND biz_type IN ('BATTLE_JOIN','BATTLE_REBUY','BATTLE_ADD_ON') " +
+                        "AND change_qty<0 AND deleted_at IS NULL ORDER BY id",
+                TenantContext.tenantId(), TenantContext.storeId(), "BATTLE-" + battleId);
+        int refunded = 0;
+        for (Map<String, Object> log : logs) {
+            long qty = -((Number) log.get("changeQty")).longValue();
+            if (qty <= 0) continue;
+            assetService.grantItemForBiz(TenantContext.tenantId(), TenantContext.storeId(),
+                    ((Number) log.get("playerId")).longValue(), ((Number) log.get("itemId")).longValue(), qty,
+                    "BATTLE_REFUND", "BATTLE-" + battleId,
+                    "battle:" + battleId + ":void-refund:" + log.get("id"),
+                    "比赛作废退回游戏卡", null);
+            refunded += (int) qty;
+        }
+        return refunded;
     }
 
     public List<WorkLogVO> workLogs(Long battleId) {

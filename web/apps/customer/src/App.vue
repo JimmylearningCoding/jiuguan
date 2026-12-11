@@ -219,7 +219,7 @@ function specText(sku: any) {
 }
 function giftStatus(s: number) { return ({ 0: '可用', 1: '已核销', 2: '已过期', 3: '已作废' } as any)[s] || '—' }
 function battleStatus(s: number) { return ({ 0: '未开始', 1: '开放落座', 2: '进行中', 3: '已结算', 4: '已作废' } as any)[s] || '—' }
-function battleLogType(s: string) { return ({ BATTLE_JOIN: '比赛报名', BATTLE_REBUY: 'Rebuy', BATTLE_ADD_ON: 'Add-on', BATTLE_REWARD: '名次奖励' } as any)[s] || s }
+function battleLogType(s: string) { return ({ BATTLE_JOIN: '比赛报名', BATTLE_REBUY: 'Rebuy', BATTLE_ADD_ON: 'Add-on', BATTLE_REWARD: '名次奖励', BATTLE_REFUND: '比赛作废退回' } as any)[s] || s }
 function battleLogQty(log: any) {
   if (log.itemType === 'DRINK_CARD') return `${log.changeQty > 0 ? '+' : ''}${(Number(log.changeQty || 0) / 1000).toFixed(1)} 张酒卡`
   return `${log.changeQty > 0 ? '+' : ''}${log.changeQty} ${log.unit || '张'}`
