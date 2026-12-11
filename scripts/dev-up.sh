@@ -108,6 +108,7 @@ SOMTOP 本地环境已启动
 管理后台   somtop / hzmm / 34341234  （超级管理员）
             somtop / admin / admin123 （老板）
 平台运营   hzmm / 34341234 / MFA 123456
+店长       somtop / manager / manager123 （荷官 H5 总控入口）
 荷官       somtop / dealer / dealer123
 顾客       门店 11 / 13800000000 / 获取验证码后 123456
 
