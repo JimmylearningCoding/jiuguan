@@ -90,6 +90,7 @@ public class BattleTableAssignmentService {
             if (Objects.equals(number(active.get("dealer_id")), TenantContext.userId())) return board(battleId);
             throw new BusinessException(ErrorCode.FORBIDDEN, "该桌已有主荷官，请联系店长交接");
         }
+        requireNoOtherActiveBattle(TenantContext.userId(), battleId);
         insertAssignment(battle, table, TenantContext.userId(), "SELF_CLAIM");
         auditService.record("BATTLE_TABLE_CLAIM", "BATTLE", battleId, 1,
                 Map.of("tableId", table.id, "dealerId", TenantContext.userId(), "source", "SELF_CLAIM"));
@@ -106,6 +107,7 @@ public class BattleTableAssignmentService {
         BattleTableEntity table = lockTable(battleId, tableId);
         Map<String, Object> active = activeForUpdate(table.id);
         if (active != null && Objects.equals(number(active.get("dealer_id")), dealerId)) return board(battleId);
+        requireNoOtherActiveBattle(dealerId, battleId);
         if (active != null) {
             long previousDealer = number(active.get("dealer_id"));
             jdbc.update("UPDATE bt_dealer_table_assignment SET ended_at=NOW(3),ended_by=?,end_reason=? " +
@@ -185,6 +187,22 @@ public class BattleTableAssignmentService {
                 "WHERE tenant_id=? AND store_id=? AND table_id=? AND ended_at IS NULL FOR UPDATE",
                 TenantContext.tenantId(), TenantContext.storeId(), tableId);
         return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    /** Lock the dealer account so claims for different battles cannot pass the check together. */
+    private void requireNoOtherActiveBattle(Long dealerId, Long battleId) {
+        jdbc.queryForList("SELECT id FROM id_user WHERE tenant_id=? AND id=? FOR UPDATE",
+                TenantContext.tenantId(), dealerId);
+        List<Map<String, Object>> otherBattles = jdbc.queryForList(
+                "SELECT b.id,b.name FROM bt_dealer_table_assignment a " +
+                        "JOIN bt_battle b ON b.id=a.battle_id AND b.tenant_id=a.tenant_id AND b.store_id=a.store_id " +
+                        "WHERE a.tenant_id=? AND a.store_id=? AND a.dealer_id=? AND a.ended_at IS NULL " +
+                        "AND b.status<3 AND b.deleted_at IS NULL AND a.battle_id<>? LIMIT 1",
+                TenantContext.tenantId(), TenantContext.storeId(), dealerId, battleId);
+        if (!otherBattles.isEmpty()) {
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR,
+                    "该荷官已认领比赛「" + otherBattles.get(0).get("name") + "」，请先撤销或交接原比赛牌桌");
+        }
     }
 
     private BattleEntity lockBattle(Long id) {

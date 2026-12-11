@@ -908,8 +908,8 @@ onBeforeUnmount(() => {
         <div class="timeline"><div><span>开放</span><b>{{ fmt(selected.battle.openTime) || '—' }}</b></div><div><span>落座</span><b>{{ fmt(selected.battle.startTime) || '—' }}</b></div><div><span>玩家</span><b>{{ selected.players.length }} 人</b></div></div>
         <div class="quick-actions"><button v-if="selected.battle.status===0" @click="openSeating">开放落座</button><button v-if="selected.battle.status===1" @click="startBattle">开始比赛</button><button v-if="selected.battle.status===0||selected.battle.status===1" @click="joinOpen=true;loadPlayers().catch(fail)">代报名</button><button @click="reloadBattle">刷新现场</button><button v-if="selected.battle.status===2" class="gold" @click="openSettlement">结算</button><button v-if="selected.battle.status<3" class="danger" @click="voidBattle">作废比赛</button></div>
         <div class="st-h5-card assignment-panel">
-          <div class="st-h5-row"><h3>牌桌负责人</h3><span class="muted">自行认领、店长交接（暂定规则，待需求确认）</span></div>
-          <p class="muted">单桌与多桌均须先认领；玩家操作以服务端原桌和当前有效认领为准。记录不用于按桌工资或工时。</p>
+          <div class="st-h5-row"><h3>牌桌负责人</h3><span class="muted">自行认领、店长交接</span></div>
+          <p class="muted">荷官可创建多场比赛，同一时间只能认领一场进行中的比赛；同场可认领多桌。切换比赛前请店长撤销或交接原比赛牌桌。</p>
           <div class="assignment-row" v-for="t in selected.tables" :key="t.id">
             <div><b>{{ t.tableName }}</b><small>{{ activeAssignment(t.id) ? `主荷官：${activeAssignment(t.id).dealerName}` : '暂未认领' }}</small></div>
             <span v-if="activeAssignment(t.id)?.dealerId===currentUserId && isDealer" class="pill">我负责</span>
