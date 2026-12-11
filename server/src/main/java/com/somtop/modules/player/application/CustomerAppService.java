@@ -155,7 +155,7 @@ public class CustomerAppService {
                 "(SELECT COUNT(1) FROM bt_battle_player p WHERE p.battle_id=b.id AND p.deleted_at IS NULL) AS playerCount," +
                 "(SELECT COUNT(1) FROM bt_battle_table t WHERE t.battle_id=b.id AND t.deleted_at IS NULL) AS tableCount " +
                 "FROM bt_battle b WHERE b.tenant_id=? AND b.store_id=? AND b.status IN (0,1,2) AND b.deleted_at IS NULL " +
-                "AND JSON_EXTRACT(b.snapshot_json,'$.config.gameCard.itemId') IS NOT NULL ORDER BY b.id DESC", TenantContext.tenantId(), TenantContext.storeId());
+                "ORDER BY b.id DESC", TenantContext.tenantId(), TenantContext.storeId());
     }
 
     /** The current table code takes precedence over any previously scanned booth code. */

@@ -224,8 +224,8 @@ public class BattleTemplateService {
         cfg.put("battleType", "LEAGUE".equals(t.battleType) || "MTT".equals(t.battleType) ? 1 : ("HIGH_STAKES".equals(t.battleType) ? 4 : 3));
         cfg.put("tableMode", "MULTI".equals(t.tableMode) ? "multi" : "single");
         cfg.put("enabled", t.status == 1);
-        if ("SNG".equals(t.battleType) || "MTT".equals(t.battleType)) {
-            JsonNode card = cfg.path("gameCard");
+        JsonNode card = cfg.path("gameCard");
+        if (card.isObject() || "SNG".equals(t.battleType) || "MTT".equals(t.battleType)) {
             if (!card.isObject() || !card.path("itemId").isIntegralNumber() || card.path("itemId").asLong() <= 0
                     || card.path("entryQty").asInt() < 1 || card.path("rebuyQty").asInt() < 0
                     || card.path("addOnQty").asInt() < 0

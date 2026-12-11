@@ -26,11 +26,12 @@ const typeOptions = [
 const rows = computed(() => templates.value.filter(t => Number(t.status) === (tab.value === 'active' ? 1 : 0)))
 const ticketOptions = computed(() => items.value.filter(i => ['TICKET','DRINK_CARD','PRODUCT','PACKAGE'].includes(i.itemType)))
 const gameCardOptions = computed(() => items.value.filter(i => i.itemType === 'TICKET'))
+const defaultGameCardId = computed(() => gameCardOptions.value.find(i => i.name.includes('游戏卡'))?.id || gameCardOptions.value[0]?.id || 0)
 const packageOptions = computed(() => items.value.filter(i => i.itemType === 'PACKAGE'))
 const drinkCardOptions = computed(() => items.value.filter(i => i.itemType === 'DRINK_CARD'))
 const currentType = computed(() => typeOptions.find(t => t.value === form.value.battleType) || typeOptions[0])
 const canMulti = computed(() => ['LEAGUE','MTT'].includes(form.value.battleType))
-const isNewFormat = computed(() => ['SNG','MTT'].includes(form.value.battleType))
+const isNewFormat = computed(() => !!cfg.value.gameCard)
 const ranks = computed(() => {
   const n = Math.max(0, Math.min(50, Number(cfg.value.rewardRanks) || 0))
   return Array.from({ length:n }, (_,i)=>i+1)
@@ -76,7 +77,7 @@ function blankConfig(){
     battleType:1,tableMode:'single',enabled:true,settlementMode:'auto',rewardRanks:0,
     modularEnabled:true,
     entryTicket:{displayItemId:first,displayCount:1,deductOrder:first?[{itemId:first,count:1}]:[]},
-    gameCard:{itemId:gameCardOptions.value[0]?.id || 0,entryQty:1,rebuyQty:0,addOnQty:0},
+    gameCard:{itemId:defaultGameCardId.value,entryQty:1,rebuyQty:0,addOnQty:0},
     liveEventRules:{rebuyLimit:0,addOnLimit:0,rebuyCutoffMinutes:0,addOnCutoffMinutes:0,rebuyCutoffLevel:0,addOnCutoffLevel:0,rebuyCutoffReminderEnabled:false},
     rebuyOptions:[],rewardsByRank:[],
     chipConfig:{name:'标准筹码',initial:20000,rebuyChips:20000,addOnChips:20000,rebuyTiers:[],rebuyTip:''},
@@ -90,8 +91,8 @@ function normalize(t:any){
   const first = ticketOptions.value[0]?.id || 0
   c.entryTicket = c.entryTicket || { displayItemId:c.ticketItemId || first, displayCount:c.ticketQty || 1, deductOrder:c.ticketItemId ? [{itemId:c.ticketItemId,count:c.ticketQty || 1}] : [] }
   c.entryTicket.deductOrder = c.entryTicket.deductOrder || []
-  c.gameCard = c.gameCard || {itemId:c.entryTicket.displayItemId || gameCardOptions.value[0]?.id || 0,entryQty:c.entryTicket.displayCount || 1,rebuyQty:0,addOnQty:0}
-  c.liveEventRules = { rebuyLimit:0, addOnLimit:0, rebuyCutoffMinutes:0, addOnCutoffMinutes:0, ...(c.liveEventRules || {}) }
+  c.gameCard = c.gameCard || {itemId:defaultGameCardId.value,entryQty:c.ticketQty || 1,rebuyQty:c.rebuyQty || 0,addOnQty:0}
+  c.liveEventRules = { rebuyLimit:c.rebuyLimit || 0, addOnLimit:0, rebuyCutoffMinutes:0, addOnCutoffMinutes:0, ...(c.liveEventRules || {}) }
   c.rebuyOptions = c.rebuyOptions || []
   c.rewardsByRank = (c.rewardsByRank || []).map((r:any)=>({...r,score:Number(r.score||0),items:r.items||[]}))
   if (!c.rewardsByRank.length && Array.isArray(c.rankRewards)) {
@@ -155,7 +156,7 @@ async function save(){
     || !Number.isInteger(Number(cfg.value.gameCard?.addOnQty)) || Number(cfg.value.gameCard?.addOnQty) < 0
     || !['initial','rebuyChips','addOnChips'].every(k => Number.isInteger(Number(cfg.value.chipConfig?.[k])) && Number(cfg.value.chipConfig[k]) > 0)
     || !['rebuyLimit','addOnLimit','rebuyCutoffMinutes','addOnCutoffMinutes'].every(k => Number.isInteger(Number(cfg.value.liveEventRules?.[k])) && Number(cfg.value.liveEventRules[k]) >= 0))) {
-    err.value='请完整配置游戏卡、筹码、现场事件次数和开局后截止分钟数'; return
+    err.value='请完整配置游戏卡、筹码和现场事件规则'; return
   }
   const c = cfg.value
   const rewardRows = c.rewardsByRank || []
