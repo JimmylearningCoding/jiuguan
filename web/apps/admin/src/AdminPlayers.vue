@@ -8,6 +8,8 @@ const filters = ref({ sid:'', name:'', phone:'' })
 const assets = ref<any>(null); const logs = ref<any[]>([]); const logType = ref<'wallet'|'item'>('wallet')
 const msg = ref(''); const err = ref(''); const loading = ref(false)
 const modal = ref(false); const form = ref({ name: '', phone: '' })
+const editOpen = ref(false); const editSaving = ref(false); const editErr = ref('')
+const editForm = ref<any>({ sid:'', name:'', phone:'', specialScore:0, specialDelta:0 })
 const searchSid = ref(''); const tab = ref('overview')
 const wallet = ref({ direction:'CREDIT', amount:0, principal:0, bonus:0, reason:'后台调整' })
 const item = ref({ direction:'CREDIT', quantity:1, reason:'后台调整' })
@@ -87,11 +89,21 @@ async function loadLogs(type: 'wallet'|'item') {
 async function create() {
   try { const r=await http.post<ApiResult<any>>('/v1/players',form.value); if(r.code!==0) throw new Error(r.message); modal.value=false; form.value={name:'',phone:''}; msg.value='玩家已创建'; await loadList(true) } catch(e){ err.value=e instanceof Error?e.message:'创建失败' }
 }
-async function editPlayer(p:any) {
-  const name=window.prompt('玩家名称',p.name); if(name===null) return
-  const phone=window.prompt('手机号',p.phone||'')||''
-  try { const r=await http.patch<ApiResult<any>>(`/v1/players/${p.sid}`,{name,phone}); if(r.code!==0) throw new Error(r.message); msg.value='玩家已更新'; await loadList() } catch(e){ err.value=e instanceof Error?e.message:'更新失败' }
+function openEdit(p:any) {
+  editForm.value={ sid:p.sid, name:p.name || '', phone:p.phone || '', specialScore:Number(p.specialScore || 0), specialDelta:0 }
+  editErr.value=''; editOpen.value=true
 }
+async function saveEdit() {
+  if(!editForm.value.name.trim()){ editErr.value='请输入玩家名称'; return }
+  editSaving.value=true; editErr.value=''
+  try {
+    const delta=Number(editForm.value.specialDelta || 0)
+    const r=await http.patch<ApiResult<any>>(`/v1/players/${editForm.value.sid}`,{name:editForm.value.name.trim(),phone:editForm.value.phone,specialScoreDelta:Number.isFinite(delta)?delta:0})
+    if(r.code!==0) throw new Error(r.message)
+    editOpen.value=false; msg.value='玩家已更新'; await loadList()
+  } catch(e){ editErr.value=e instanceof Error?e.message:'更新失败' } finally { editSaving.value=false }
+}
+function stepSpecial(step:number) { editForm.value.specialDelta = Number(editForm.value.specialDelta || 0) + step }
 function idem(p:string){return `${p}:${Date.now()}:${Math.random().toString(36).slice(2,8)}`}
 async function adjustWallet() {
   try {
@@ -143,7 +155,7 @@ onMounted(()=>{ loadCatalog(); if(isAssets.value && props.sid) loadAssets(props.
           <td>{{ p.champion ?? 0 }}</td><td>{{ p.runnerUp ?? 0 }}</td><td>{{ p.thirdPlace ?? 0 }}</td><td>{{ p.participation ?? 0 }}</td><td>{{ Number(p.itmRate || 0).toFixed(1) }}%</td>
           <td>{{ p.phone || '—' }}</td><td>{{ p.lastLoginAt ? time(p.lastLoginAt) : '—' }}</td>
           <td><span class="st-tag" :class="p.status===1?'green':'gray'">{{ p.status===1?'正常':'停用' }}</span></td>
-          <td><button class="st-btn link" @click="editPlayer(p)">编辑</button> <button class="st-btn link" @click="emit('open-assets', p.sid)">玩家资产</button></td></tr>
+          <td><button class="st-btn link" @click="openEdit(p)">编辑</button> <button class="st-btn link" @click="emit('open-assets', p.sid)">玩家资产</button></td></tr>
       </tbody></table><div v-if="!players.length" class="st-empty" style="margin:12px">暂无玩家</div></div>
       <div class="st-pagination"><span>共 {{ total }} 位 · 第 {{ listPage }} / {{ totalPages() }} 页</span><span>{{ pageSize }}/页</span><button class="st-btn link" :disabled="listPage<=1" @click="changePage(-1)">‹ 上一页</button><button class="st-btn link" :disabled="listPage>=totalPages()" @click="changePage(1)">下一页 ›</button></div>
     </div>
@@ -192,10 +204,22 @@ onMounted(()=>{ loadCatalog(); if(isAssets.value && props.sid) loadAssets(props.
       </div>
     </template>
 
+    <div v-if="editOpen" class="st-modal-bg" @click.self="!editSaving && (editOpen=false)">
+      <div class="st-modal player-edit-modal">
+        <div class="player-edit-head"><div><h2>编辑玩家</h2><p class="st-tiny">SID {{ editForm.sid }} · 当前特殊分 {{ editForm.specialScore }}</p></div><button class="player-edit-close" :disabled="editSaving" @click="editOpen=false">×</button></div>
+        <p v-if="editErr" class="st-notice red" style="margin-bottom:12px">{{ editErr }}</p>
+        <div class="player-edit-field"><label><i>*</i> 玩家名称</label><input v-model="editForm.name" class="st-input" maxlength="30" placeholder="请输入玩家名称"/></div>
+        <div class="player-edit-field"><label>手机号码 <em>请务必填写用户顾客真实有效手机号码，否则顾客将无法登录</em></label><input v-model="editForm.phone" class="st-input" maxlength="20" placeholder="请输入手机号码"/></div>
+        <div class="player-edit-special"><label>变更特殊分</label><div class="special-stepper"><button type="button" :disabled="editSaving" @click="stepSpecial(-1)">−</button><input v-model.number="editForm.specialDelta" type="number" step="1" :disabled="editSaving"/><button type="button" :disabled="editSaving" @click="stepSpecial(1)">+</button></div><span>正数增加、负数扣减，将同步当前赛季各榜。</span></div>
+        <div class="player-edit-actions"><button class="st-btn ghost" :disabled="editSaving" @click="editOpen=false">取消</button><button class="st-btn primary" :disabled="editSaving" @click="saveEdit">{{ editSaving ? '保存中…' : '保存' }}</button></div>
+      </div>
+    </div>
+
     <div v-if="modal" class="st-modal-bg" @click.self="modal=false"><div class="st-modal"><div class="st-panel-head"><h2>新增玩家</h2><button class="st-btn ghost sm" @click="modal=false">关闭</button></div><div class="st-filterbar"><input v-model="form.name" class="st-input" placeholder="玩家名称"/><input v-model="form.phone" class="st-input" placeholder="手机号（可选）"/></div><button class="st-btn primary" @click="create">创建玩家</button></div></div>
   </div>
 </template>
 
 <style scoped>
 .player-table{min-width:1180px}.player-table td{vertical-align:middle}.avatar{width:28px;height:28px;border-radius:50%;background:linear-gradient(135deg,#b52a32,#3a1518);display:grid;place-items:center;font-size:11px;color:#fff;overflow:hidden}.avatar img{width:100%;height:100%;object-fit:cover;border-radius:50%}.pager{min-width:24px;height:24px;display:grid;place-items:center;border:1px solid var(--st-border);border-radius:4px}.pager.on{background:var(--st-accent);border-color:var(--st-accent);color:#fff}.asset-metrics{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin:10px 0}.asset-tabs{overflow:auto;white-space:nowrap}.tx-summary{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:0 0 10px}.tx-summary div{background:#0b0b0b;border:1px solid #2b2b2f;border-radius:7px;padding:10px}.tx-summary small{display:block;color:#8f8880;font-size:10px}.tx-summary b{display:block;color:#e8c47a;font-size:16px;margin-top:4px}.rank-summary{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:10px 0}.rank-summary div{background:#0b0b0b;border:1px solid #2b2b2f;border-radius:7px;padding:10px}.rank-summary small{display:block;color:#8f8880;font-size:10px}.rank-summary b{display:block;color:#e8c47a;font-size:16px;margin-top:4px}.rank-summary span{display:block;color:#9a9288;font-size:9px;margin-top:3px}.rank-log{border-top:1px solid #2b2b2f;margin-top:8px;padding-top:6px}.rank-log .green,.st-table .green{color:#7fc79a}@media(max-width:900px){.rank-summary{grid-template-columns:repeat(2,1fr)}}.asset-tabs button{white-space:nowrap}.inner{padding:12px;background:#0b0b0b}.st-modal-bg{position:fixed;inset:0;background:#000000c9;backdrop-filter:blur(6px);z-index:50;display:flex;align-items:center;justify-content:center;padding:20px}.st-modal{width:min(480px,100%);background:#111;border:1px solid var(--st-border-2);border-radius:12px;padding:16px}@media(max-width:1100px){.asset-metrics{grid-template-columns:repeat(2,1fr)}}
+.player-edit-modal{width:min(620px,100%);padding:20px}.player-edit-head{display:flex;justify-content:space-between;gap:12px;margin-bottom:18px}.player-edit-head h2{margin:0;font-size:20px}.player-edit-head p{margin:5px 0 0;color:#9a9288}.player-edit-close{background:transparent;border:0;color:#aaa;font-size:24px;line-height:1;cursor:pointer}.player-edit-close:hover{color:#fff}.player-edit-field{margin-bottom:16px}.player-edit-field label,.player-edit-special label{display:block;color:#e8e2d8;font-size:13px;margin-bottom:7px}.player-edit-field label i{color:#e05a5a;font-style:normal;margin-right:4px}.player-edit-field label em{display:block;color:#e05a5a;font-size:11px;font-style:normal;line-height:1.6;margin-top:4px}.player-edit-field .st-input{width:100%;height:40px;box-sizing:border-box}.player-edit-special{margin:4px 0 22px}.special-stepper{display:inline-flex;height:36px;border:1px solid #3a3a3f;border-radius:5px;overflow:hidden;vertical-align:middle}.special-stepper button{width:42px;border:0;background:#18181b;color:#ddd;font-size:18px;cursor:pointer}.special-stepper button:hover{background:#252529}.special-stepper input{width:100px;border:0;border-left:1px solid #3a3a3f;border-right:1px solid #3a3a3f;background:#111;color:#f1cf78;text-align:center;font-size:15px;outline:none}.player-edit-special span{color:#9a9288;font-size:11px;margin-left:12px}.player-edit-actions{display:flex;justify-content:flex-end;gap:10px;border-top:1px solid #29292d;padding-top:16px}.player-edit-actions .st-btn{min-width:86px;height:36px}.player-edit-actions .st-btn.ghost{background:#111;border:1px solid #3a3a3f;color:#ddd}@media(max-width:600px){.player-edit-special span{display:block;margin:8px 0 0}}
 </style>

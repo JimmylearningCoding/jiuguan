@@ -58,7 +58,7 @@ public class PlayerController {
     @PatchMapping("/{sid}")
     @PreAuthorize("@perm.has('player:update')")
     public ApiResult<Void> update(@PathVariable String sid, @RequestBody UpdatePlayerRequest request) {
-        playerService.update(sid, request.name(), request.phone(), request.avatarUrl(), request.status());
+        playerService.update(sid, request.name(), request.phone(), request.avatarUrl(), request.status(), request.specialScoreDelta());
         return ApiResult.ok(null);
     }
 

@@ -248,7 +248,7 @@ public class PlayerService {
     }
 
     @Transactional
-    public void update(String sid, String name, String phone, String avatarUrl, Integer status) {
+    public void update(String sid, String name, String phone, String avatarUrl, Integer status, Integer specialScoreDelta) {
         PlayerEntity player = playerMapper.findEntityBySid(TenantContext.tenantId(), TenantContext.storeId(), sid);
         if (player == null) throw new BusinessException(ErrorCode.NOT_FOUND, "玩家不存在");
         if (name != null && !name.isBlank()) player.name = name;
@@ -258,8 +258,29 @@ public class PlayerService {
             if (status != 0 && status != 1) throw new BusinessException(ErrorCode.BAD_REQUEST, "非法状态");
             player.status = status;
         }
+        if (specialScoreDelta != null && specialScoreDelta != 0) {
+            player.specialScore = (player.specialScore == null ? 0 : player.specialScore) + specialScoreDelta;
+            adjustSeasonScore(player, specialScoreDelta);
+        }
         playerMapper.updateById(player);
-        auditService.record("PLAYER_UPDATE", "PLAYER", player.id, 1, Map.of("sid", sid));
+        auditService.record("PLAYER_UPDATE", "PLAYER", player.id, 1, Map.of("sid", sid,
+                "specialScoreDelta", specialScoreDelta == null ? 0 : specialScoreDelta));
+    }
+
+    /** Special score is part of the current season's visible score boards. */
+    private void adjustSeasonScore(PlayerEntity player, int delta) {
+        Long tenantId = TenantContext.tenantId(), storeId = TenantContext.storeId();
+        List<Long> seasons = jdbc.queryForList("SELECT id FROM rk_season WHERE tenant_id=? AND store_id=? AND status=1 " +
+                "AND deleted_at IS NULL ORDER BY id DESC LIMIT 1", Long.class, tenantId, storeId);
+        if (seasons.isEmpty()) return;
+        long seasonId = seasons.get(0);
+        jdbc.update("INSERT INTO as_points_account(tenant_id,store_id,player_id,season_id,score) VALUES(?,?,?,?,?) " +
+                        "ON DUPLICATE KEY UPDATE score=score+VALUES(score)", tenantId, storeId, player.id, seasonId, delta);
+        for (String table : List.of("as_points_log", "rk_score_log")) {
+            jdbc.update("INSERT INTO " + table + "(tenant_id,store_id,player_id,season_id,source,score,biz_id) " +
+                            "VALUES(?,?,?,?,?,?,?)", tenantId, storeId, player.id, seasonId, "SPECIAL", delta,
+                    "ADMIN-" + player.sid);
+        }
     }
 
     public PlayerEntity findEntity(String sid) {
