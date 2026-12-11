@@ -775,7 +775,7 @@ public class BattleService {
                         rewardKey, "比赛第 " + in.rank() + " 名奖励", reward.expireDays());
             }
         }
-        if (auto) creditSettlementPoints(id, req, rankedPlayers);
+        creditSettlementPoints(id, req, rankedPlayers);
         rankRewardService.grantForSids(req.players().stream().map(RankInput::sid).toList());
         battle.status = 3; battle.endTime = LocalDateTime.now(); battle.settledAt = LocalDateTime.now();
         battleMapper.updateById(battle);
@@ -790,7 +790,7 @@ public class BattleService {
         List<Long> seasons = jdbc.queryForList("SELECT id FROM rk_season WHERE tenant_id=? AND store_id=? " +
                 "AND status=1 AND deleted_at IS NULL ORDER BY id DESC LIMIT 1", Long.class,
                 TenantContext.tenantId(), TenantContext.storeId());
-        if (seasons.isEmpty()) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "当前门店没有启用赛季，无法发放名次积分");
+        if (seasons.isEmpty()) return;
         Long seasonId = seasons.get(0);
         for (int i = 0; i < req.players().size(); i++) {
             int score = req.players().get(i).score() == null ? 0 : req.players().get(i).score();

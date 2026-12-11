@@ -278,7 +278,7 @@ public class CustomerAppService {
                     "WHERE l.tenant_id=? AND l.store_id=? AND l.season_id=? AND l.deleted_at IS NULL AND p.deleted_at IS NULL AND l.created_at>=? GROUP BY p.id,p.customer_id,p.sid,p.name ORDER BY score DESC,p.id", tenantId, storeId, seasonId, range);
         } else {
             rows = jdbc.queryForList("SELECT p.customer_id AS customerId,p.sid,p.name,a.score FROM as_points_account a JOIN as_player p ON p.id=a.player_id AND p.tenant_id=a.tenant_id AND p.store_id=a.store_id " +
-                    "WHERE a.tenant_id=? AND a.store_id=? AND a.season_id=? AND p.deleted_at IS NULL ORDER BY a.score DESC,p.id", tenantId, storeId, seasonId);
+                    "WHERE a.tenant_id=? AND a.store_id=? AND a.season_id=? AND p.deleted_at IS NULL AND p.status=1 AND p.customer_id IS NOT NULL ORDER BY a.score DESC,p.id", tenantId, storeId, seasonId);
         }
         List<Map<String, Object>> result = new ArrayList<>();
         List<Map<String, Object>> tiers = jdbc.queryForList("SELECT name,min_score AS minScore FROM rk_tier WHERE tenant_id=? AND store_id=? AND season_id=? AND deleted_at IS NULL ORDER BY min_score", tenantId, storeId, seasonId);

@@ -96,8 +96,10 @@ public class RankSystemService {
             else if (nextTier == null) nextTier = t;
         }
         List<Map<String, Object>> ranking = jdbc.queryForList(
-                "SELECT player_id AS playerId,score FROM as_points_account WHERE tenant_id=? AND store_id=? AND season_id=? " +
-                        "ORDER BY score DESC,player_id", tid(), sid(), seasonId);
+                "SELECT a.player_id AS playerId,a.score FROM as_points_account a JOIN as_player p ON p.id=a.player_id " +
+                        "AND p.tenant_id=a.tenant_id AND p.store_id=a.store_id WHERE a.tenant_id=? AND a.store_id=? " +
+                        "AND a.season_id=? AND a.deleted_at IS NULL AND p.deleted_at IS NULL AND p.status=1 " +
+                        "AND p.customer_id IS NOT NULL ORDER BY a.score DESC,a.player_id", tid(), sid(), seasonId);
         Integer position = null;
         for (int i = 0; i < ranking.size(); i++) {
             if (((Number) ranking.get(i).get("playerId")).longValue() == playerId) { position = i + 1; break; }

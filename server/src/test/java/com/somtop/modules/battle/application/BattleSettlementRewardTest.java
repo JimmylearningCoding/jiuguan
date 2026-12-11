@@ -20,6 +20,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -31,6 +32,7 @@ class BattleSettlementRewardTest {
     private BattleActionMapper actions;
     private PlayerMapper players;
     private AssetService assets;
+    private JdbcTemplate jdbc;
     private BattleService service;
     private BattleEntity battle;
 
@@ -42,10 +44,11 @@ class BattleSettlementRewardTest {
         actions = mock(BattleActionMapper.class);
         players = mock(PlayerMapper.class);
         assets = mock(AssetService.class);
+        jdbc = mock(JdbcTemplate.class);
         TemplateMapper templates = mock(TemplateMapper.class);
         service = new BattleService(battles, tables, entrants, actions, mock(WorkLogMapper.class), templates,
                 mock(RoomMapper.class), players, assets, mock(MembershipMapper.class), new ObjectMapper(),
-                mock(AuditService.class), mock(RankRewardService.class), mock(BattleTableAssignmentService.class), mock(JdbcTemplate.class));
+                mock(AuditService.class), mock(RankRewardService.class), mock(BattleTableAssignmentService.class), jdbc);
         battle = new BattleEntity(); battle.id = 88L; battle.tenantId = 1L; battle.storeId = 11L;
         battle.templateId = 7L; battle.status = 2;
         battle.snapshotJson = "{\"config\":{\"rankRewards\":[" +
@@ -81,6 +84,14 @@ class BattleSettlementRewardTest {
         verify(assets).grantItemForBiz(1L, 11L, 302L, 1006L, 1L, "BATTLE_REWARD", "BATTLE-88",
                 "battle:88:reward:302:2:2", "比赛第 2 名奖励", 0);
         assertEquals(3, battle.status);
+    }
+
+    @Test void manualSettlementAlsoCreditsSeasonPoints() {
+        when(jdbc.queryForList(contains("FROM rk_season"), eq(Long.class), eq(1L), eq(11L))).thenReturn(List.of(1L));
+        service.settle(88L, new SettlementRequest(List.of(new RankInput("A", 1, 10), new RankInput("B", 2, 5))), "manual-points");
+        verify(jdbc).update(contains("INSERT INTO as_points_account"), eq(1L), eq(11L), eq(301L), eq(1L), eq(10));
+        verify(jdbc).update(contains("INSERT INTO as_points_account"), eq(1L), eq(11L), eq(302L), eq(1L), eq(5));
+        verify(jdbc).update(contains("INSERT INTO rk_score_log"), eq(1L), eq(11L), eq(301L), eq(1L), eq("RANK"), eq(10), eq("BATTLE-88"));
     }
 
     @Test void sameSettlementReplayDoesNotGrantAgainAndChangedListConflicts() {

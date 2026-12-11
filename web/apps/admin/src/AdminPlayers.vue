@@ -145,7 +145,7 @@ onMounted(()=>{ loadCatalog(); if(isAssets.value && props.sid) loadAssets(props.
           <div class="asset-metrics">
             <div class="st-metric"><div class="k">游戏卡</div><div class="v">{{ gameCards }} <small>张</small></div><div class="s">{{ gameCardBatches.length }} 个有效批次 · 最早 {{ expiryText(gameCardExpiry) }} · 比赛入场</div></div>
             <div class="st-metric"><div class="k">酒卡</div><div class="v">{{ drinkCards.toFixed(1) }} <small>张</small></div><div class="s">{{ drinkCardBatches.length }} 个有效批次 · 最早 {{ expiryText(drinkCardExpiry) }} · 兑换饮品/食物</div></div>
-            <div class="st-metric"><div class="k">排位</div><div class="v">{{ rankInfo?.tier?.name || '未定级' }} <small>{{ rankInfo?.score ?? 0 }} 分</small></div><div class="s">{{ rankInfo?.season?.name || '当前赛季' }} · 第 {{ rankInfo?.position ?? '—' }} / {{ rankInfo?.totalPlayers ?? 0 }} 名 · 特殊分 {{ assets?.player?.specialScore ?? 0 }}</div></div>
+            <div class="st-metric"><div class="k">排位</div><div class="v">{{ rankInfo?.tier?.name || '未定级' }} <small>{{ rankInfo?.score ?? 0 }} 分</small></div><div class="s">{{ rankInfo?.season?.name || '当前赛季' }} · {{ rankInfo?.position ? `第 ${rankInfo.position} / ${rankInfo.totalPlayers} 名` : '本赛季未上榜' }} · 特殊分 {{ assets?.player?.specialScore ?? 0 }}</div></div>
           </div>
           <div class="st-tabs asset-tabs"><button v-for="t in tabs" :key="t" :class="{on:(t==='资产概览'&&tab==='overview')||(t==='游戏卡批次'&&tab==='gameBatches')||(t==='游戏卡流水'&&tab==='gameLogs')||(t==='酒卡批次'&&tab==='drinkBatches')||(t==='酒卡流水'&&tab==='drinkLogs')||(t==='排位流水'&&tab==='rankLogs')||(t==='消费与收款'&&tab==='transactions')}" @click="tab=t==='资产概览'?'overview':t==='消费与收款'?'transactions':t==='游戏卡批次'?'gameBatches':t==='游戏卡流水'?'gameLogs':t==='酒卡批次'?'drinkBatches':t==='酒卡流水'?'drinkLogs':'rankLogs'">{{ t }}</button></div>
 
@@ -156,8 +156,8 @@ onMounted(()=>{ loadCatalog(); if(isAssets.value && props.sid) loadAssets(props.
             </div>
             <div class="st-panel inner" style="margin-top:10px">
               <div class="st-panel-head"><h2>排位积分与段位</h2><span class="st-tag green">{{ rankInfo?.season?.name || '当前赛季' }}</span></div>
-              <div class="rank-summary"><div><small>当前段位</small><b>{{ rankInfo?.tier?.name || '未定级' }}</b></div><div><small>积分</small><b>{{ rankInfo?.score ?? 0 }}</b></div><div><small>排名</small><b>{{ rankInfo?.position ?? '—' }} / {{ rankInfo?.totalPlayers ?? 0 }}</b></div><div><small>下一段位</small><b>{{ rankInfo?.nextTier?.name || '已达最高段位' }}</b><span v-if="rankInfo?.nextTier">还差 {{ rankInfo?.pointsToNext }} 分</span></div></div>
-              <div class="rank-log"><div v-for="l in rankInfo?.logs || []" :key="l.createdAt + l.source" class="st-h5-row"><span>{{ l.source }} · {{ time(l.createdAt) }}</span><b :class="{green:Number(l.score)>0}">{{ Number(l.score)>0?'+':'' }}{{ l.score }}</b></div><div v-if="!(rankInfo?.logs || []).length" class="st-empty">暂无排位流水</div></div>
+              <div class="rank-summary"><div><small>当前段位</small><b>{{ rankInfo?.tier?.name || '未定级' }}</b></div><div><small>积分</small><b>{{ rankInfo?.score ?? 0 }}</b></div><div><small>排名</small><b>{{ rankInfo?.position ?? '未上榜' }}</b><span>{{ rankInfo?.totalPlayers ?? 0 }} 人上榜</span></div><div><small>下一段位</small><b>{{ rankInfo?.nextTier?.name || '已达最高段位' }}</b><span v-if="rankInfo?.nextTier">还差 {{ rankInfo?.pointsToNext }} 分</span></div></div>
+              <div class="st-tiny" style="margin-top:8px">排名范围：有顾客账号且本赛季已有积分记录的玩家</div><div class="rank-log"><div v-for="l in rankInfo?.logs || []" :key="l.createdAt + l.source" class="st-h5-row"><span>{{ l.source }} · {{ time(l.createdAt) }}</span><b :class="{green:Number(l.score)>0}">{{ Number(l.score)>0?'+':'' }}{{ l.score }}</b></div><div v-if="!(rankInfo?.logs || []).length" class="st-empty">暂无排位流水</div></div>
             </div>
           </div>
 
