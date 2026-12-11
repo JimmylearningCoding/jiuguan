@@ -62,6 +62,7 @@ public class AdminDashboardService {
                 "AND deleted_at IS NULL AND (expire_at IS NULL OR expire_at>NOW(3))", tenantId, storeId);
         long giftExpiring7 = query("SELECT COUNT(1) FROM mk_gift_voucher WHERE tenant_id=? AND store_id=? AND status=0 " +
                 "AND deleted_at IS NULL AND expire_at>=NOW(3) AND expire_at<NOW(3)+INTERVAL 7 DAY", tenantId, storeId);
+        long giftRemaining = validGifts;
         long unrefundedClosedOrders = query("SELECT COUNT(1) FROM od_order WHERE tenant_id=? AND store_id=? AND status=3 AND deleted_at IS NULL", tenantId, storeId);
         Map<String, Object> store = new LinkedHashMap<>(jdbc.queryForMap("SELECT id,name,address,logo_url AS logoUrl,banner_url AS bannerUrl,settings_json AS settingsJson FROM tn_store WHERE id=? AND tenant_id=? AND deleted_at IS NULL", storeId, tenantId));
         Map<String, Object> settings = readSettings(String.valueOf(store.remove("settingsJson")));
@@ -83,6 +84,7 @@ public class AdminDashboardService {
         result.put("currentParticipants", currentParticipants);
         result.put("drinkCardStock", drinkCardStock);
         result.put("validGifts", validGifts);
+        result.put("giftRemaining", giftRemaining);
         result.put("giftExpiring7", giftExpiring7);
         result.put("unrefundedClosedOrders", unrefundedClosedOrders);
         result.put("store", store);
