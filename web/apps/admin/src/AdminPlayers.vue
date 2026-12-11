@@ -12,7 +12,7 @@ const wallet = ref({ direction:'CREDIT', amount:0, principal:0, bonus:0, reason:
 const item = ref({ direction:'CREDIT', quantity:1, reason:'后台调整' })
 const catalogItems = ref<any[]>([])
 const rankInfo = ref<any>(null)
-const tabs = ['资产概览','游戏卡批次','游戏卡流水','酒卡批次','酒卡流水']
+const tabs = ['资产概览','游戏卡批次','游戏卡流水','酒卡批次','酒卡流水','排位流水']
 const isAssets = computed(() => props.mode === 'assets')
 const gameCardItemId = computed(() => catalogItems.value.find(i=>i.itemType==='GAME_CARD')?.id || 1201)
 const drinkCardItemId = computed(() => catalogItems.value.find(i=>i.itemType==='DRINK_CARD')?.id || 1003)
@@ -24,6 +24,10 @@ const gameCards = computed(() => gameCardBatches.value.reduce((s:number,b:any)=>
 const drinkCards = computed(() => drinkCardBatches.value.reduce((s:number,b:any)=>s+(b.remaining||0),0)/1000)
 const gameCardLogs = computed(() => logs.value.filter((l:any)=>gameCardIds.value.has(Number(l.itemId))))
 const drinkCardLogs = computed(() => logs.value.filter((l:any)=>drinkCardIds.value.has(Number(l.itemId))))
+function earliestExpiry(batches:any[]) { const dates=batches.map(b=>b.expireAt).filter(Boolean).map(x=>new Date(String(x).replace(' ','T')).getTime()).filter(Number.isFinite); return dates.length?new Date(Math.min(...dates)).toISOString():null }
+const gameCardExpiry = computed(() => earliestExpiry(gameCardBatches.value))
+const drinkCardExpiry = computed(() => earliestExpiry(drinkCardBatches.value))
+function expiryText(value:any) { if(!value) return '长期有效'; return String(value).replace('T',' ').slice(0,10) }
 const debt = computed(() => (assets.value?.debts || []).filter((d:any)=>d.status===0).reduce((s:number,d:any)=>s+d.amountCent-d.paidCent,0))
 const playerName = computed(() => assets.value?.player?.name || '—')
 const playerSid = computed(() => assets.value?.player?.sid || '')
@@ -125,11 +129,11 @@ onMounted(()=>{ loadCatalog(); if(isAssets.value && props.sid) loadAssets(props.
         <div v-if="!assets" class="st-empty" style="padding:60px 20px"><b>按玩家加载完整资产</b><br/>输入 SID（如 1005204）后点击「加载」，查看游戏卡、酒卡、欠费与流水。</div>
         <template v-else>
           <div class="asset-metrics">
-            <div class="st-metric"><div class="k">游戏卡</div><div class="v">{{ gameCards }} <small>张</small></div><div class="s">{{ gameCardBatches.length }} 个批次 · 仅用于比赛入场与现场操作</div></div>
-            <div class="st-metric"><div class="k">酒卡</div><div class="v">{{ drinkCards.toFixed(1) }} <small>张</small></div><div class="s">{{ drinkCardBatches.length }} 个批次 · 用于兑换饮品和食物</div></div>
-            <div class="st-metric"><div class="k">排位</div><div class="v">{{ rankInfo?.tier?.name || '未定级' }} <small>{{ rankInfo?.score ?? 0 }} 分</small></div><div class="s">{{ rankInfo?.season?.name || '当前赛季' }} · 第 {{ rankInfo?.position ?? '—' }} / {{ rankInfo?.totalPlayers ?? 0 }} 名</div></div>
+            <div class="st-metric"><div class="k">游戏卡</div><div class="v">{{ gameCards }} <small>张</small></div><div class="s">{{ gameCardBatches.length }} 个有效批次 · 最早 {{ expiryText(gameCardExpiry) }} · 比赛入场</div></div>
+            <div class="st-metric"><div class="k">酒卡</div><div class="v">{{ drinkCards.toFixed(1) }} <small>张</small></div><div class="s">{{ drinkCardBatches.length }} 个有效批次 · 最早 {{ expiryText(drinkCardExpiry) }} · 兑换饮品/食物</div></div>
+            <div class="st-metric"><div class="k">排位</div><div class="v">{{ rankInfo?.tier?.name || '未定级' }} <small>{{ rankInfo?.score ?? 0 }} 分</small></div><div class="s">{{ rankInfo?.season?.name || '当前赛季' }} · 第 {{ rankInfo?.position ?? '—' }} / {{ rankInfo?.totalPlayers ?? 0 }} 名 · 特殊分 {{ assets?.player?.specialScore ?? 0 }}</div></div>
           </div>
-          <div class="st-tabs asset-tabs"><button v-for="t in tabs" :key="t" :class="{on:(t==='资产概览'&&tab==='overview')||(t==='游戏卡批次'&&tab==='gameBatches')||(t==='游戏卡流水'&&tab==='gameLogs')||(t==='酒卡批次'&&tab==='drinkBatches')||(t==='酒卡流水'&&tab==='drinkLogs')}" @click="tab=t==='资产概览'?'overview':t==='游戏卡批次'?'gameBatches':t==='游戏卡流水'?'gameLogs':t==='酒卡批次'?'drinkBatches':'drinkLogs'">{{ t }}</button></div>
+          <div class="st-tabs asset-tabs"><button v-for="t in tabs" :key="t" :class="{on:(t==='资产概览'&&tab==='overview')||(t==='游戏卡批次'&&tab==='gameBatches')||(t==='游戏卡流水'&&tab==='gameLogs')||(t==='酒卡批次'&&tab==='drinkBatches')||(t==='酒卡流水'&&tab==='drinkLogs')||(t==='排位流水'&&tab==='rankLogs')}" @click="tab=t==='资产概览'?'overview':t==='游戏卡批次'?'gameBatches':t==='游戏卡流水'?'gameLogs':t==='酒卡批次'?'drinkBatches':t==='酒卡流水'?'drinkLogs':'rankLogs'">{{ t }}</button></div>
 
           <div v-if="tab==='overview'" class="asset-overview">
             <div class="st-grid-2">
@@ -147,6 +151,7 @@ onMounted(()=>{ loadCatalog(); if(isAssets.value && props.sid) loadAssets(props.
           <div v-if="tab==='drinkBatches'"><div class="st-table-wrap"><table class="st-table"><thead><tr><th>ID</th><th>道具</th><th>剩余</th><th>批次</th><th>到期</th></tr></thead><tbody><tr v-for="b in drinkCardBatches" :key="b.id"><td>{{ b.id }}</td><td>{{ b.itemName }}</td><td>{{ (b.remaining/1000).toFixed(3) }} 张</td><td>{{ b.batchNo }}</td><td>{{ time(b.expireAt) }}</td></tr></tbody></table><div v-if="!drinkCardBatches.length" class="st-empty">无酒卡批次</div></div></div>
           <div v-if="tab==='gameLogs'"><div class="st-table-wrap"><table class="st-table"><thead><tr><th>ID</th><th>道具</th><th>变动</th><th>业务</th><th>时间</th></tr></thead><tbody><tr v-for="l in gameCardLogs" :key="l.id"><td>{{ l.id }}</td><td>{{ l.itemId }}</td><td>{{ l.changeQty }}</td><td>{{ l.bizType }}</td><td>{{ time(l.createdAt) }}</td></tr></tbody></table><div v-if="!gameCardLogs.length" class="st-empty">暂无游戏卡流水</div></div></div>
           <div v-if="tab==='drinkLogs'"><div class="st-table-wrap"><table class="st-table"><thead><tr><th>ID</th><th>道具</th><th>变动</th><th>业务</th><th>时间</th></tr></thead><tbody><tr v-for="l in drinkCardLogs" :key="l.id"><td>{{ l.id }}</td><td>{{ l.itemId }}</td><td>{{ (l.changeQty/1000).toFixed(3) }} 张</td><td>{{ l.bizType }}</td><td>{{ time(l.createdAt) }}</td></tr></tbody></table><div v-if="!drinkCardLogs.length" class="st-empty">暂无酒卡流水</div></div></div>
+          <div v-if="tab==='rankLogs'"><div class="st-table-wrap"><table class="st-table"><thead><tr><th>赛季</th><th>来源</th><th>积分变动</th><th>时间</th></tr></thead><tbody><tr v-for="l in rankInfo?.logs || []" :key="l.createdAt + '-' + l.source"><td>{{ rankInfo?.season?.name || '—' }}</td><td>{{ l.source }}</td><td :class="{green:Number(l.score)>0}">{{ Number(l.score)>0?'+':'' }}{{ l.score }}</td><td>{{ time(l.createdAt) }}</td></tr></tbody></table><div v-if="!(rankInfo?.logs || []).length" class="st-empty">暂无排位流水</div></div></div>
 
         </template>
       </div>
