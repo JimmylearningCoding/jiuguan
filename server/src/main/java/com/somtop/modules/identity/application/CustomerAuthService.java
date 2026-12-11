@@ -186,22 +186,29 @@ public class CustomerAuthService {
         if (session == null || !"customer".equals(session.audience())) {
             throw new BusinessException(ErrorCode.UNAUTHORIZED, "顾客刷新令牌无效或已过期");
         }
-        CustomerEntity customer = customerMapper.selectById(Long.parseLong(session.subject()));
-        if (customer == null || customer.status == null || customer.status != 1
-                || !customer.tenantId.equals(session.tenantId())) {
-            throw new BusinessException(ErrorCode.UNAUTHORIZED, "顾客账号不存在或已停用");
+        TenantInfo previous = TenantContext.get();
+        try {
+            Long customerId = Long.parseLong(session.subject());
+            TenantContext.set(new TenantInfo(session.tenantId(), session.storeId(), customerId, "customer", null));
+            CustomerEntity customer = customerMapper.selectById(customerId);
+            if (customer == null || customer.status == null || customer.status != 1
+                    || !customer.tenantId.equals(session.tenantId())) {
+                throw new BusinessException(ErrorCode.UNAUTHORIZED, "顾客账号不存在或已停用");
+            }
+            StoreEntity store = requireStore(session.storeId());
+            if (!store.tenantId.equals(customer.tenantId)) {
+                throw new BusinessException(ErrorCode.FORBIDDEN, "门店不属于当前顾客租户");
+            }
+            bindPlayerWithContext(store, customer);
+            String access = jwtService.issue(customer.id.toString(), store.tenantId, store.id,
+                    "customer", Set.of("customer:self"), null, 1800);
+            String nextRefresh = refreshTokenService.issue(customer.id.toString(), store.tenantId, store.id,
+                    "customer", Duration.ofDays(30));
+            return new SessionResult(access, 1800, nextRefresh,
+                    new CustomerVO(customer.id, customer.phone, customer.nickname, customer.avatarUrl));
+        } finally {
+            if (previous == null) TenantContext.clear(); else TenantContext.set(previous);
         }
-        StoreEntity store = requireStore(session.storeId());
-        if (!store.tenantId.equals(customer.tenantId)) {
-            throw new BusinessException(ErrorCode.FORBIDDEN, "门店不属于当前顾客租户");
-        }
-        bindPlayerWithContext(store, customer);
-        String access = jwtService.issue(customer.id.toString(), store.tenantId, store.id,
-                "customer", Set.of("customer:self"), null, 1800);
-        String nextRefresh = refreshTokenService.issue(customer.id.toString(), store.tenantId, store.id,
-                "customer", Duration.ofDays(30));
-        return new SessionResult(access, 1800, nextRefresh,
-                new CustomerVO(customer.id, customer.phone, customer.nickname, customer.avatarUrl));
     }
 
     public Map<String, Object> me(JwtUser principal) {

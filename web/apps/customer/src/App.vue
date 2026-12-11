@@ -499,9 +499,25 @@ async function refreshCards() {
   } catch(e) { fail(e) }
 }
 async function joinBattle() {
-  if (joining.value || !battleDetail.value?.battle?.id || (myBattlePlayer.value && myBattlePlayer.value.status !== 5)) return
+  if (joining.value || !battleDetail.value?.battle?.id) return
+  if (myBattlePlayer.value && myBattlePlayer.value.status !== 5) {
+    ok(myBattlePlayer.value.status === 0 ? '你已报名，正在等待落座' : myBattlePlayer.value.status === 1 ? '你已落座，无需重复报名' : '当前参赛状态不能重复报名')
+    return
+  }
+  if (!battleDetail.value.battle.gameCard) { error.value = '本场尚未配置游戏卡报名'; return }
   joining.value = true
   try {
+    const entryQty = Number(battleDetail.value.battle.gameCard.entryQty || 0)
+    if ((battleDetail.value.battle.entryCardBalance || 0) < entryQty) {
+      // POS 收款后资产可能刚入账，先拉取服务端最新余额，避免按钮因旧数据被禁用/误报。
+      const latest = await get<any>(`/v1/customer/battles/${battleDetail.value.battle.id}`)
+      battleDetail.value = latest
+      await loadHome()
+      if ((battleDetail.value.battle.entryCardBalance || 0) < entryQty) {
+        error.value = `游戏卡不足：需要 ${entryQty} 张，可用 ${battleDetail.value.battle.entryCardBalance || 0} 张。若刚到账，请点击“已付款？刷新资产”后再试。`
+        return
+      }
+    }
     battleDetail.value = await post<any>(`/v1/customer/battles/${battleDetail.value.battle.id}/join`)
     await loadHome()
     const intent = seatIntent.value
@@ -896,12 +912,23 @@ async function handleOnline() {
     else notice.value = ''
   } catch (e) { notice.value = ''; fail(e) } finally { reconnecting = false }
 }
+async function refreshBattleCardBalance() {
+  if (!token.value || !battleOpen.value || !battleDetail.value?.battle?.id) return
+  const id = battleDetail.value.battle.id
+  try {
+    const latest = await get<any>(`/v1/customer/battles/${id}`)
+    if (battleDetail.value?.battle?.id === id) {
+      battleDetail.value = { ...battleDetail.value, battle: { ...battleDetail.value.battle, entryCardBalance: latest.battle?.entryCardBalance ?? 0 } }
+    }
+  } catch { /* Keep current battle snapshot; the explicit refresh button remains available. */ }
+}
 onMounted(async () => {
   seatClockTimer = setInterval(() => { seatClock.value = Date.now() }, 1000)
   currentSeatTimer = setInterval(() => {
     if (!token.value || document.hidden) return
     const pendingSeat = currentSeat.value?.status === 5 ? { ...currentSeat.value } : null
     loadCurrentSeat().then(async () => {
+      await refreshBattleCardBalance()
       if (pendingSeat && !currentSeat.value) {
         let reason: 'DEALER_CANCELLED' | 'EXPIRED' = 'EXPIRED'
         try {
@@ -988,7 +1015,7 @@ onBeforeUnmount(() => {
             <button type="button" class="battle-menu-button" @click="openPackageMenu">选择查看菜单 <span>›</span></button>
             <p class="battle-muted">{{ selectedBattlePackage ? `已选择「${selectedBattlePackage.name}」，请向荷官报套餐名称并由荷官 POS 收款。` : '想购买游戏卡时，点开菜单选套餐，再向荷官报套餐名称。' }}</p>
             <p class="battle-muted">本场可用游戏卡 {{ battleDetail.battle.entryCardBalance || 0 }} 张 · 报名需 {{ battleDetail.battle.gameCard?.entryQty || 0 }} 张</p>
-            <div class="battle-links"><button class="battle-link-btn" @click="refreshCards">已付款？刷新资产</button><button class="battle-link-btn" :disabled="joining || !battleDetail.battle.gameCard || (battleDetail.battle.entryCardBalance || 0) < battleDetail.battle.gameCard.entryQty" @click="joinBattle">{{ joining ? '报名中…' : '消耗游戏卡报名' }}</button></div>
+            <div class="battle-links"><button class="battle-link-btn" @click="refreshCards">已付款？刷新资产</button><button class="battle-link-btn" :disabled="joining || !battleDetail.battle.gameCard" @click="joinBattle">{{ joining ? '报名中…' : '消耗游戏卡报名' }}</button></div>
           </div>
           <div v-if="myBattlePlayer" class="battle-logs"><div class="c-row"><b>本场卡与奖励流水</b><button class="privacy-link" @click="refreshBattle">刷新</button></div><div class="c-row battle-log" v-for="l in battleDetail.myItemLogs || []" :key="l.id"><span>{{ battleLogType(l.bizType) }} · {{ l.itemName }}</span><b>{{ battleLogQty(l) }}</b></div><div v-if="!(battleDetail.myItemLogs || []).length" class="c-empty">暂无流水</div></div>
         </div>
