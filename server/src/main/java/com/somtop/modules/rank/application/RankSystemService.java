@@ -60,6 +60,59 @@ public class RankSystemService {
         return r;
     }
 
+    /** Staff view: current season points/tier/position for one player. */
+    public Map<String, Object> playerRank(String sid) {
+        List<Map<String, Object>> players = jdbc.queryForList(
+                "SELECT id,sid,name FROM as_player WHERE tenant_id=? AND store_id=? AND sid=? AND deleted_at IS NULL",
+                tid(), sid(), sid);
+        if (players.isEmpty()) throw new BusinessException(ErrorCode.NOT_FOUND, "玩家不存在");
+        long playerId = ((Number) players.get(0).get("id")).longValue();
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("playerId", playerId);
+        out.put("sid", sid);
+        out.put("name", players.get(0).get("name"));
+        List<Map<String, Object>> seasons = jdbc.queryForList(
+                "SELECT id,name,start_at AS startAt,end_at AS endAt FROM rk_season WHERE tenant_id=? AND store_id=? " +
+                        "AND status=1 AND deleted_at IS NULL ORDER BY id DESC LIMIT 1", tid(), sid());
+        if (seasons.isEmpty()) {
+            out.put("season", null); out.put("score", 0); out.put("tier", null); out.put("nextTier", null);
+            out.put("position", null); out.put("totalPlayers", 0); out.put("pointsToNext", null); out.put("logs", List.of());
+            return out;
+        }
+        Map<String, Object> season = seasons.get(0);
+        long seasonId = ((Number) season.get("id")).longValue();
+        List<Map<String, Object>> points = jdbc.queryForList(
+                "SELECT score FROM as_points_account WHERE tenant_id=? AND store_id=? AND player_id=? AND season_id=?",
+                tid(), sid(), playerId, seasonId);
+        int score = points.isEmpty() ? 0 : ((Number) points.get(0).get("score")).intValue();
+        List<Map<String, Object>> tiers = jdbc.queryForList(
+                "SELECT id,tier_code AS tierCode,name,icon_url AS iconUrl,frame_url AS avatarFrameUrl,min_score AS minScore,sort " +
+                        "FROM rk_tier WHERE tenant_id=? AND store_id=? AND season_id=? AND deleted_at IS NULL ORDER BY min_score,sort,id",
+                tid(), sid(), seasonId);
+        Map<String, Object> tier = null, nextTier = null;
+        for (Map<String, Object> t : tiers) {
+            int min = ((Number) t.get("minScore")).intValue();
+            if (min <= score) tier = t;
+            else if (nextTier == null) nextTier = t;
+        }
+        List<Map<String, Object>> ranking = jdbc.queryForList(
+                "SELECT player_id AS playerId,score FROM as_points_account WHERE tenant_id=? AND store_id=? AND season_id=? " +
+                        "ORDER BY score DESC,player_id", tid(), sid(), seasonId);
+        Integer position = null;
+        for (int i = 0; i < ranking.size(); i++) {
+            if (((Number) ranking.get(i).get("playerId")).longValue() == playerId) { position = i + 1; break; }
+        }
+        Integer nextGap = nextTier == null ? null : Math.max(0, ((Number) nextTier.get("minScore")).intValue() - score);
+        List<Map<String, Object>> logs = jdbc.queryForList(
+                "SELECT source,score,created_at AS createdAt FROM rk_score_log WHERE tenant_id=? AND store_id=? " +
+                        "AND player_id=? AND season_id=? AND deleted_at IS NULL ORDER BY id DESC LIMIT 20",
+                tid(), sid(), playerId, seasonId);
+        out.put("season", season); out.put("score", score); out.put("tier", tier);
+        out.put("nextTier", nextTier); out.put("pointsToNext", nextGap);
+        out.put("position", position); out.put("totalPlayers", ranking.size()); out.put("logs", logs);
+        return out;
+    }
+
     private Map<String, Object> season(Map<String, Object> s) {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("id", s.get("id")); out.put("seasonName", s.get("name")); out.put("startAt", s.get("start_at")); out.put("endAt", s.get("end_at"));

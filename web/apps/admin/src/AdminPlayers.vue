@@ -11,6 +11,7 @@ const searchSid = ref(''); const tab = ref('overview')
 const wallet = ref({ direction:'CREDIT', amount:0, principal:0, bonus:0, reason:'后台调整' })
 const item = ref({ direction:'CREDIT', quantity:1, reason:'后台调整' })
 const catalogItems = ref<any[]>([])
+const rankInfo = ref<any>(null)
 const tabs = ['资产概览','游戏卡批次','游戏卡流水','酒卡批次','酒卡流水']
 const isAssets = computed(() => props.mode === 'assets')
 const gameCardItemId = computed(() => catalogItems.value.find(i=>i.itemType==='GAME_CARD')?.id || 1201)
@@ -42,7 +43,15 @@ async function loadCatalog() {
 async function loadAssets(sid: string) {
   if (!sid) return
   err.value=''; loading.value=true; searchSid.value=sid
-  try { const r=await http.get<ApiResult<any>>(`/v1/players/${sid}/assets`); if(r.code!==0) throw new Error(r.message); assets.value=r.data; await loadLogs('item') } catch(e){ err.value=e instanceof Error?e.message:'加载失败'; assets.value=null } finally { loading.value=false }
+  try {
+    const [r, rank] = await Promise.all([
+      http.get<ApiResult<any>>(`/v1/players/${sid}/assets`),
+      http.get<ApiResult<any>>(`/v1/players/${sid}/rank`)
+    ])
+    if(r.code!==0) throw new Error(r.message)
+    assets.value=r.data; rankInfo.value=rank.code===0 ? rank.data : null
+    await loadLogs('item')
+  } catch(e){ err.value=e instanceof Error?e.message:'加载失败'; assets.value=null; rankInfo.value=null } finally { loading.value=false }
 }
 async function loadLogs(type: 'wallet'|'item') {
   logType.value=type
@@ -118,6 +127,7 @@ onMounted(()=>{ loadCatalog(); if(isAssets.value && props.sid) loadAssets(props.
           <div class="asset-metrics">
             <div class="st-metric"><div class="k">游戏卡</div><div class="v">{{ gameCards }} <small>张</small></div><div class="s">{{ gameCardBatches.length }} 个批次 · 仅用于比赛入场与现场操作</div></div>
             <div class="st-metric"><div class="k">酒卡</div><div class="v">{{ drinkCards.toFixed(1) }} <small>张</small></div><div class="s">{{ drinkCardBatches.length }} 个批次 · 用于兑换饮品和食物</div></div>
+            <div class="st-metric"><div class="k">排位</div><div class="v">{{ rankInfo?.tier?.name || '未定级' }} <small>{{ rankInfo?.score ?? 0 }} 分</small></div><div class="s">{{ rankInfo?.season?.name || '当前赛季' }} · 第 {{ rankInfo?.position ?? '—' }} / {{ rankInfo?.totalPlayers ?? 0 }} 名</div></div>
           </div>
           <div class="st-tabs asset-tabs"><button v-for="t in tabs" :key="t" :class="{on:(t==='资产概览'&&tab==='overview')||(t==='游戏卡批次'&&tab==='gameBatches')||(t==='游戏卡流水'&&tab==='gameLogs')||(t==='酒卡批次'&&tab==='drinkBatches')||(t==='酒卡流水'&&tab==='drinkLogs')}" @click="tab=t==='资产概览'?'overview':t==='游戏卡批次'?'gameBatches':t==='游戏卡流水'?'gameLogs':t==='酒卡批次'?'drinkBatches':'drinkLogs'">{{ t }}</button></div>
 
@@ -125,6 +135,11 @@ onMounted(()=>{ loadCatalog(); if(isAssets.value && props.sid) loadAssets(props.
             <div class="st-grid-2">
               <div class="st-panel inner"><div class="st-panel-head"><h2>游戏卡调整</h2><button class="st-btn primary sm" @click="adjustItem('game')">调整游戏卡</button></div><div class="st-tiny">当前 {{ gameCards }} 张 · 道具 #{{ gameCardItemId }}</div><div class="st-filterbar" style="margin-top:8px"><select v-model="item.direction" class="st-select"><option>CREDIT</option><option>DEBIT</option></select><input v-model.number="item.quantity" class="st-input" type="number" min="1" placeholder="张数"/><input v-model="item.reason" class="st-input" placeholder="原因"/></div></div>
               <div class="st-panel inner"><div class="st-panel-head"><h2>酒卡调整</h2><button class="st-btn primary sm" @click="adjustItem('drink')">调整酒卡</button></div><div class="st-tiny">当前 {{ drinkCards.toFixed(1) }} 张 · 道具 #{{ drinkCardItemId }} · 输入张数</div><div class="st-filterbar" style="margin-top:8px"><select v-model="item.direction" class="st-select"><option>CREDIT</option><option>DEBIT</option></select><input v-model.number="item.quantity" class="st-input" type="number" min="0.001" step="0.001" placeholder="张数"/><input v-model="item.reason" class="st-input" placeholder="原因"/></div></div>
+            </div>
+            <div class="st-panel inner" style="margin-top:10px">
+              <div class="st-panel-head"><h2>排位积分与段位</h2><span class="st-tag green">{{ rankInfo?.season?.name || '当前赛季' }}</span></div>
+              <div class="rank-summary"><div><small>当前段位</small><b>{{ rankInfo?.tier?.name || '未定级' }}</b></div><div><small>积分</small><b>{{ rankInfo?.score ?? 0 }}</b></div><div><small>排名</small><b>{{ rankInfo?.position ?? '—' }} / {{ rankInfo?.totalPlayers ?? 0 }}</b></div><div><small>下一段位</small><b>{{ rankInfo?.nextTier?.name || '已达最高段位' }}</b><span v-if="rankInfo?.nextTier">还差 {{ rankInfo?.pointsToNext }} 分</span></div></div>
+              <div class="rank-log"><div v-for="l in rankInfo?.logs || []" :key="l.createdAt + l.source" class="st-h5-row"><span>{{ l.source }} · {{ time(l.createdAt) }}</span><b :class="{green:Number(l.score)>0}">{{ Number(l.score)>0?'+':'' }}{{ l.score }}</b></div><div v-if="!(rankInfo?.logs || []).length" class="st-empty">暂无排位流水</div></div>
             </div>
           </div>
 
@@ -142,5 +157,5 @@ onMounted(()=>{ loadCatalog(); if(isAssets.value && props.sid) loadAssets(props.
 </template>
 
 <style scoped>
-.avatar{width:28px;height:28px;border-radius:50%;background:linear-gradient(135deg,#b52a32,#3a1518);display:grid;place-items:center;font-size:11px;color:#fff;overflow:hidden}.avatar img{width:100%;height:100%;object-fit:cover;border-radius:50%}.pager{min-width:24px;height:24px;display:grid;place-items:center;border:1px solid var(--st-border);border-radius:4px}.pager.on{background:var(--st-accent);border-color:var(--st-accent);color:#fff}.asset-metrics{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin:10px 0}.asset-tabs{overflow:auto;white-space:nowrap}.asset-tabs button{white-space:nowrap}.inner{padding:12px;background:#0b0b0b}.st-modal-bg{position:fixed;inset:0;background:#000000c9;backdrop-filter:blur(6px);z-index:50;display:flex;align-items:center;justify-content:center;padding:20px}.st-modal{width:min(480px,100%);background:#111;border:1px solid var(--st-border-2);border-radius:12px;padding:16px}@media(max-width:1100px){.asset-metrics{grid-template-columns:repeat(2,1fr)}}
+.avatar{width:28px;height:28px;border-radius:50%;background:linear-gradient(135deg,#b52a32,#3a1518);display:grid;place-items:center;font-size:11px;color:#fff;overflow:hidden}.avatar img{width:100%;height:100%;object-fit:cover;border-radius:50%}.pager{min-width:24px;height:24px;display:grid;place-items:center;border:1px solid var(--st-border);border-radius:4px}.pager.on{background:var(--st-accent);border-color:var(--st-accent);color:#fff}.asset-metrics{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin:10px 0}.asset-tabs{overflow:auto;white-space:nowrap}.rank-summary{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:10px 0}.rank-summary div{background:#0b0b0b;border:1px solid #2b2b2f;border-radius:7px;padding:10px}.rank-summary small{display:block;color:#8f8880;font-size:10px}.rank-summary b{display:block;color:#e8c47a;font-size:16px;margin-top:4px}.rank-summary span{display:block;color:#9a9288;font-size:9px;margin-top:3px}.rank-log{border-top:1px solid #2b2b2f;margin-top:8px;padding-top:6px}.rank-log .green{color:#7fc79a}@media(max-width:900px){.rank-summary{grid-template-columns:repeat(2,1fr)}}.asset-tabs button{white-space:nowrap}.inner{padding:12px;background:#0b0b0b}.st-modal-bg{position:fixed;inset:0;background:#000000c9;backdrop-filter:blur(6px);z-index:50;display:flex;align-items:center;justify-content:center;padding:20px}.st-modal{width:min(480px,100%);background:#111;border:1px solid var(--st-border-2);border-radius:12px;padding:16px}@media(max-width:1100px){.asset-metrics{grid-template-columns:repeat(2,1fr)}}
 </style>

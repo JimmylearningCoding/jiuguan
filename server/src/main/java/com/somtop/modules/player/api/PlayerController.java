@@ -4,6 +4,7 @@ import com.somtop.common.api.ApiResult;
 import com.somtop.modules.asset.application.AssetService;
 import com.somtop.modules.player.api.dto.PlayerDtos.*;
 import com.somtop.modules.player.application.PlayerService;
+import com.somtop.modules.rank.application.RankSystemService;
 import jakarta.validation.Valid;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
@@ -16,10 +17,12 @@ import java.util.Map;
 public class PlayerController {
     private final PlayerService playerService;
     private final AssetService assetService;
+    private final RankSystemService rankSystemService;
 
-    public PlayerController(PlayerService playerService, AssetService assetService) {
+    public PlayerController(PlayerService playerService, AssetService assetService, RankSystemService rankSystemService) {
         this.playerService = playerService;
         this.assetService = assetService;
+        this.rankSystemService = rankSystemService;
     }
 
     @GetMapping
@@ -53,6 +56,12 @@ public class PlayerController {
     @PreAuthorize("@perm.has('player:view')")
     public ApiResult<AssetSummary> assets(@PathVariable String sid) {
         return ApiResult.ok(assetService.summary(sid));
+    }
+
+    @GetMapping("/{sid}/rank")
+    @PreAuthorize("@perm.has('player:view')")
+    public ApiResult<Map<String, Object>> rank(@PathVariable String sid) {
+        return ApiResult.ok(rankSystemService.playerRank(sid));
     }
 
     @GetMapping("/{sid}/assets/logs")
