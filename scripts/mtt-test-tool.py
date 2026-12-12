@@ -158,29 +158,95 @@ def move(cur, battle, tables, targets):
         raise ValueError("请先在店长端开赛，再执行虚拟玩家迁座")
     rows = players(cur, battle, True)
     groups = active_by_table(rows, tables)
-    if [len(g) for g in groups] != [4, 4, 4]:
-        raise ValueError("迁座前应为 4/4/4；请先让两名手操玩家进入三号桌")
+    counts = [len(g) for g in groups]
+    if counts not in ([4, 4, 4], [5, 5, 2]):
+        raise ValueError("需要 4/4/4，或手操玩家已迁走后的 5/5/2；请刷新核对桌位")
     source = [p for p in groups[2] if synthetic(p, battle)]
-    if len(source) != 2 or len([p for p in groups[2] if not synthetic(p, battle)]) != 2:
-        raise ValueError("三号桌需要恰好两名虚拟玩家和两名手操玩家")
+    if len(source) != 2:
+        raise ValueError("三号桌需要保留 mtt-test-9 和 mtt-test-10 两名虚拟玩家")
     real = [p for p in groups[2] if not synthetic(p, battle)]
-    if not isinstance(targets, dict) or {str(p["seat_no"]) for p in real} != set(targets) \
-            or sorted(targets.values()) != [1, 2]:
-        raise ValueError("请分别为两名手操玩家选择一号桌和二号桌")
-    source.sort(key=lambda p: p["name"])
-    for player, target in zip(source, tables[:2]):
-        cur.execute("UPDATE bt_battle_player SET table_id=%s,seat_no=5,updated_at=NOW(3),version=version+1 "
-                    "WHERE id=%s AND status=1", (target["id"], player["id"]))
-        action(cur, battle, player["player_id"], "TEST_MOVE",
-               {"fromTableId": tables[2]["id"], "toTableId": target["id"], "seatNo": 5})
-    for player in real:
-        target = tables[targets[str(player["seat_no"])] - 1]
-        cur.execute("INSERT INTO bt_mtt_move_plan(tenant_id,store_id,battle_id,player_id,from_table_id,"
-                    "from_seat_no,to_table_id,status) VALUES(%s,%s,%s,%s,%s,%s,%s,'PENDING')",
-                    (battle["tenant_id"], battle["store_id"], battle["id"], player["player_id"],
-                     tables[2]["id"], player["seat_no"], target["id"]))
-        action(cur, battle, player["player_id"], "MTT_MOVE_PLANNED",
-               {"fromTableId": tables[2]["id"], "toTableId": target["id"]})
+    if counts == [4, 4, 4]:
+        if len(real) != 2 or not isinstance(targets, dict) \
+                or {str(p["seat_no"]) for p in real} != set(targets) \
+                or sorted(targets.values()) != [1, 2]:
+            raise ValueError("请分别为两名手操玩家选择一号桌和二号桌")
+    elif real:
+        raise ValueError("手操玩家尚未全部迁走，请先完成扫码")
+    if any(t["closed_at"] is not None for t in tables):
+        raise ValueError("有牌桌已关闭，不能继续迁座")
+
+    cur.execute("SELECT id,player_id,from_table_id,from_seat_no,to_table_id,status FROM bt_mtt_move_plan "
+                "WHERE tenant_id=%s AND store_id=%s AND battle_id=%s AND player_id IN (%s,%s) "
+                "ORDER BY id DESC FOR UPDATE",
+                (battle["tenant_id"], battle["store_id"], battle["id"],
+                 source[0]["player_id"], source[1]["player_id"]))
+    plans = {}
+    for plan in cur.fetchall():
+        plans.setdefault(plan["player_id"], plan)
+    source.sort(key=lambda p: int(p["name"].removeprefix("mtt-test-")))
+    planned_targets = []
+    for player, default_target in zip(source, tables[:2]):
+        plan = plans.get(player["player_id"])
+        if plan:
+            if plan["status"] != "PENDING" or plan["from_table_id"] != tables[2]["id"] \
+                    or plan["from_seat_no"] != player["seat_no"]:
+                raise ValueError(f"{player['name']} 的迁座计划与当前座位不一致")
+            target = next((t for t in tables[:2] if t["id"] == plan["to_table_id"]), None)
+            if target is None:
+                raise ValueError(f"{player['name']} 的目标桌不是一号桌或二号桌")
+        else:
+            target = default_target
+        planned_targets.append(target)
+    if planned_targets[0]["id"] == planned_targets[1]["id"]:
+        raise ValueError("两名虚拟玩家必须分别迁到一号桌和二号桌")
+
+    for player, target in zip(source, planned_targets):
+        occupied = {p["seat_no"] for p in groups[tables.index(target)]}
+        seat = next((n for n in range(1, target["seat_count"] + 1) if n not in occupied), None)
+        if seat is None:
+            raise ValueError(f"{target['table_name']} 已无空座")
+        plan = plans.get(player["player_id"])
+        if not plan:
+            cur.execute("INSERT INTO bt_mtt_move_plan(tenant_id,store_id,battle_id,player_id,from_table_id,"
+                        "from_seat_no,to_table_id,status) VALUES(%s,%s,%s,%s,%s,%s,%s,'PENDING')",
+                        (battle["tenant_id"], battle["store_id"], battle["id"], player["player_id"],
+                         tables[2]["id"], player["seat_no"], target["id"]))
+            plan = {"id": cur.lastrowid}
+            action(cur, battle, player["player_id"], "MTT_MOVE_PLANNED",
+                   {"fromTableId": tables[2]["id"], "fromSeatNo": player["seat_no"],
+                    "toTableId": target["id"], "testFixture": True})
+        cur.execute("UPDATE bt_battle_player SET table_id=%s,seat_no=%s,seated_at=NOW(3),"
+                    "updated_at=NOW(3),version=version+1 WHERE id=%s AND status=1 AND table_id=%s",
+                    (target["id"], seat, player["id"], tables[2]["id"]))
+        if cur.rowcount != 1:
+            raise ValueError(f"{player['name']} 的来源座位已变化，请刷新后重试")
+        cur.execute("UPDATE bt_mtt_move_plan SET status='COMPLETED',completed_at=NOW(3) "
+                    "WHERE id=%s AND status='PENDING'", (plan["id"],))
+        if cur.rowcount != 1:
+            raise ValueError(f"{player['name']} 的迁座计划已变化，请刷新后重试")
+        action(cur, battle, player["player_id"], "MTT_MOVE",
+               {"fromTableId": tables[2]["id"], "fromSeatNo": player["seat_no"],
+                "toTableId": target["id"], "toSeatNo": seat, "testFixture": True})
+        groups[tables.index(target)].append({**player, "table_id": target["id"], "seat_no": seat})
+
+    if counts == [4, 4, 4]:
+        for player in real:
+            target = tables[targets[str(player["seat_no"])] - 1]
+            cur.execute("SELECT id,to_table_id,status FROM bt_mtt_move_plan WHERE tenant_id=%s AND store_id=%s "
+                        "AND battle_id=%s AND player_id=%s ORDER BY id DESC LIMIT 1 FOR UPDATE",
+                        (battle["tenant_id"], battle["store_id"], battle["id"], player["player_id"]))
+            existing = cur.fetchone()
+            if existing:
+                if existing["status"] != "PENDING" or existing["to_table_id"] != target["id"]:
+                    raise ValueError(f"{player['name']} 已有不同的迁座计划")
+                continue
+            cur.execute("INSERT INTO bt_mtt_move_plan(tenant_id,store_id,battle_id,player_id,from_table_id,"
+                        "from_seat_no,to_table_id,status) VALUES(%s,%s,%s,%s,%s,%s,%s,'PENDING')",
+                        (battle["tenant_id"], battle["store_id"], battle["id"], player["player_id"],
+                         tables[2]["id"], player["seat_no"], target["id"]))
+            action(cur, battle, player["player_id"], "MTT_MOVE_PLANNED",
+                   {"fromTableId": tables[2]["id"], "fromSeatNo": player["seat_no"],
+                    "toTableId": target["id"], "testFixture": True})
 
 
 def prepare_settlement(cur, battle, tables):

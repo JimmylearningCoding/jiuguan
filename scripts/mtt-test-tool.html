@@ -26,7 +26,7 @@
   <p id="message"></p><div id="tables" class="tables"></div>
   <section class="step"><h2>测试荷官 · 一键认领</h2><p>创建 mtt-dealer-1、2、3 三个本地测试账号，分别认领一、二、三号桌。密码均为 dealer123；已被其他荷官认领的桌不会被覆盖。</p><button data-action="claim" disabled>三名测试荷官一键认领</button></section>
   <section class="step"><h2>1 · 填充 4 / 4 / 2</h2><p>一号桌放 mtt-test-1～4，二号桌放 5～8，三号桌放 9～10。之后你用两个真实账号扫码进入三号桌，形成 4 / 4 / 4，再由店长开赛。</p><button data-action="seed" disabled>填充虚拟玩家</button></section>
-  <section class="step"><h2>2 · 迁座计划</h2><p>开赛后，两名虚拟玩家分别迁到一号桌、二号桌的 5 号位。请给两名手操玩家各选一张目标桌；之后各自扫描目标桌任意空座的原二维码，形成 6 / 6 / 0。</p><div id="targets"></div><button data-action="move" disabled>迁走虚拟玩家并安排手操玩家</button></section>
+  <section class="step"><h2>2 · 迁座计划</h2><p>两名虚拟玩家分别迁到一号桌、二号桌的空座；手操玩家按店长计划扫描目标桌空座码。手操玩家先迁走也可以，再点此按钮完成剩下两名虚拟玩家。</p><div id="targets"></div><button data-action="move" disabled>迁走虚拟玩家并安排手操玩家</button></section>
   <section class="step"><h2>3 · 准备结算局面</h2><p>确认 6 / 6 / 0 后，按座位顺序让二号桌全员掉落，再让一号桌除 mtt-test-1 和手操玩家外的虚拟玩家掉落。最后你可手动操作 mtt-test-1 并由店长结算。</p><button data-action="prepare" disabled>按顺序掉落，保留一号桌两人</button></section>
 </main><script>
   const input=document.querySelector('#name'), message=document.querySelector('#message'), match=document.querySelector('#match');
@@ -35,11 +35,12 @@
   function render(data){match.innerHTML=`<span class="tag">场次 #${data.battleId} · ${['未开始','开放落座','进行中'][data.status]}</span>`;
     document.querySelector('#tables').innerHTML=data.tables.map(t=>`<div class="table"><strong>${escapeHtml(t.name)} · ${t.players.length}/${t.seatCount}</strong><small>荷官：${escapeHtml(t.dealer||'未认领')}<br>${t.players.length?t.players.map(p=>`${p.seat}号 ${escapeHtml(p.name)}`).join('<br>'):'暂无玩家'}</small></div>`).join('');
     const real=data.tables[2].players.filter(p=>!p.synthetic);
-    document.querySelector('#targets').innerHTML=real.length===2?real.map(p=>`<label>${p.seat}号座 · ${escapeHtml(p.name)}<select data-seat="${p.seat}"><option value="">选择目标桌</option><option value="1">一号桌</option><option value="2">二号桌</option></select></label>`).join(''):'<p class="hint">两名手操玩家进入三号桌后，刷新比赛以选择目标桌。</p>';
+    document.querySelector('#targets').innerHTML=real.length===2?real.map(p=>`<label>${p.seat}号座 · ${escapeHtml(p.name)}<select data-seat="${p.seat}"><option value="">选择目标桌</option><option value="1">一号桌</option><option value="2">二号桌</option></select></label>`).join(''):data.tables[2].players.length===2?'<p class="hint">两名手操玩家已迁走；点击按钮完成剩余虚拟玩家迁座。</p>':'<p class="hint">两名手操玩家进入三号桌后，刷新比赛以选择目标桌。</p>';
+    document.querySelector('[data-action="move"]').textContent=real.length===0&&data.tables[2].players.length===2?'完成剩余两名虚拟玩家迁座':'迁走虚拟玩家并安排手操玩家';
     document.querySelectorAll('[data-action]').forEach(b=>b.disabled=false)}
   function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
   async function call(action){const name=action==='status'?input.value.trim():selected;if(!name)return show('请先填写比赛名称',true);
-    const targets={};if(action==='move'){document.querySelectorAll('#targets select').forEach(s=>{targets[s.dataset.seat]=Number(s.value)});if(Object.keys(targets).length!==2||Object.values(targets).sort().join(',')!=='1,2')return show('请为两名手操玩家分别选择一号桌和二号桌',true)}
+    const targets={};if(action==='move'){document.querySelectorAll('#targets select').forEach(s=>{targets[s.dataset.seat]=Number(s.value)});if(document.querySelectorAll('#targets select').length&&(Object.keys(targets).length!==2||Object.values(targets).sort().join(',')!=='1,2'))return show('请为两名手操玩家分别选择一号桌和二号桌',true)}
     document.querySelectorAll('button').forEach(b=>b.disabled=true);show('正在读取…');
     try{const res=await fetch('/api/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,targets})});const data=await res.json();
       if(!res.ok)throw Error(data.error||'操作失败');if(action==='status')selected=name;render(data);show(action==='status'?'已确认比赛。请检查桌位和人数。':'已完成，桌位状态已更新。');
