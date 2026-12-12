@@ -62,6 +62,22 @@ public class QrCodeService {
     @EventListener(ApplicationReadyEvent.class)
     public void refreshLocalTestSeatUrls(ApplicationReadyEvent event) {
         if (!event.getApplicationContext().getEnvironment().acceptsProfiles(Profiles.of("local"))) return;
+        List<Map<String, Object>> demoRooms = jdbc.queryForList(
+                "SELECT id,tenant_id,store_id,seat_count FROM bt_room WHERE store_id=11 " +
+                        "AND name IN ('1号桌','2号桌','3号桌','4号桌') AND status=1 AND deleted_at IS NULL");
+        for (Map<String, Object> room : demoRooms) {
+            long roomId = ((Number) room.get("id")).longValue();
+            long tenantId = ((Number) room.get("tenant_id")).longValue();
+            long storeId = ((Number) room.get("store_id")).longValue();
+            int seatCount = ((Number) room.get("seat_count")).intValue();
+            for (int seat = 1; seat <= seatCount; seat++) {
+                jdbc.update("INSERT INTO bt_seat_qrcode(tenant_id,store_id,room_id,seat_no,env,qr_url) " +
+                                "VALUES(?,?,?,?, 'develop', ?) ON DUPLICATE KEY UPDATE " +
+                                "qr_url=VALUES(qr_url),deleted_at=NULL,updated_at=NOW(3)",
+                        tenantId, storeId, roomId, seat,
+                        h5BaseUrl + "/?storeId=" + storeId + "&roomId=" + roomId + "&seatNo=" + seat);
+            }
+        }
         jdbc.update("UPDATE bt_seat_qrcode q JOIN bt_room r ON r.id=q.room_id AND r.tenant_id=q.tenant_id " +
                         "AND r.store_id=q.store_id SET q.qr_url=CONCAT(?, '/?storeId=', q.store_id, " +
                         "'&roomId=', q.room_id, '&seatNo=', q.seat_no) " +
