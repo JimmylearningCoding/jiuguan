@@ -85,6 +85,7 @@ public class BattleTableAssignmentService {
         BattleEntity battle = lockBattle(battleId);
         if (battle.status == null || battle.status >= 3) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "已结束比赛不能认领牌桌");
         BattleTableEntity table = lockTable(battleId, tableId);
+        if (table.closedAt != null) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "该牌桌已在拼桌后关闭");
         Map<String, Object> active = activeForUpdate(table.id);
         if (active != null) {
             if (Objects.equals(number(active.get("dealer_id")), TenantContext.userId())) return board(battleId);
@@ -105,6 +106,7 @@ public class BattleTableAssignmentService {
         BattleEntity battle = lockBattle(battleId);
         if (battle.status == null || battle.status >= 3) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "已结束比赛不能交接牌桌");
         BattleTableEntity table = lockTable(battleId, tableId);
+        if (table.closedAt != null) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "该牌桌已在拼桌后关闭");
         Map<String, Object> active = activeForUpdate(table.id);
         if (active != null && Objects.equals(number(active.get("dealer_id")), dealerId)) return board(battleId);
         requireNoOtherActiveBattle(dealerId, battleId);

@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>MTT 本地测试工具</title>
+  <style>
+    :root{font-family:system-ui,-apple-system,sans-serif;color:#eee7dc;background:#090807}
+    *{box-sizing:border-box}body{margin:0;padding:28px 16px 64px}.wrap{max-width:740px;margin:auto}
+    h1{font-size:26px;margin:4px 0 6px}.hint{color:#a69a8c;line-height:1.6;margin:0 0 24px}
+    .panel,.step,.table{background:#1a1715;border:1px solid #47382b;border-radius:14px;padding:18px;margin:12px 0}
+    label{display:block;font-weight:600;margin-bottom:10px}input,select{width:100%;background:#0d0c0b;border:1px solid #68523b;border-radius:8px;color:#fff;padding:13px;font:inherit}select{margin:8px 0 12px}
+    button{border:1px solid #a98650;border-radius:9px;padding:12px 18px;background:#d0ac70;color:#21170e;font:inherit;font-weight:700;cursor:pointer}
+    button:disabled{opacity:.45;cursor:default}.secondary{background:#211d19;color:#e7d2ad}.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:13px}
+    .step h2{font-size:18px;margin:0 0 8px}.step p{color:#b8aa99;line-height:1.6;margin:0 0 13px}.step button{width:100%}
+    .tables{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}.table{margin:0;min-width:0}.table strong{display:block;margin-bottom:8px}.table small{color:#c7b8a4;line-height:1.8}
+    #message{white-space:pre-wrap;line-height:1.5;min-height:28px}.error{color:#ff9585}.ok{color:#96d5a5}
+    .tag{display:inline-block;border:1px solid #80663f;color:#e2c184;border-radius:100px;padding:3px 9px;font-size:12px}
+    @media(max-width:600px){.tables{grid-template-columns:1fr}}
+  </style>
+</head>
+<body><main class="wrap">
+  <h1>MTT 本地测试工具</h1>
+  <p class="hint">只连接本机测试数据库。先输入比赛名称并确认，再按顺序执行。操作仅作用于这场未结算的多桌比赛。</p>
+  <section class="panel"><label for="name">比赛名称</label><input id="name" placeholder="例如 mtt test" autocomplete="off">
+    <div class="row"><button id="select">确定并读取比赛</button><span id="match"></span></div></section>
+  <p id="message"></p><div id="tables" class="tables"></div>
+  <section class="step"><h2>测试荷官 · 一键认领</h2><p>创建 mtt-dealer-1、2、3 三个本地测试账号，分别认领一、二、三号桌。密码均为 dealer123；已被其他荷官认领的桌不会被覆盖。</p><button data-action="claim" disabled>三名测试荷官一键认领</button></section>
+  <section class="step"><h2>1 · 填充 4 / 4 / 2</h2><p>一号桌放 mtt-test-1～4，二号桌放 5～8，三号桌放 9～10。之后你用两个真实账号扫码进入三号桌，形成 4 / 4 / 4，再由店长开赛。</p><button data-action="seed" disabled>填充虚拟玩家</button></section>
+  <section class="step"><h2>2 · 迁座计划</h2><p>开赛后，两名虚拟玩家分别迁到一号桌、二号桌的 5 号位。请给两名手操玩家各选一张目标桌；之后各自扫描目标桌任意空座的原二维码，形成 6 / 6 / 0。</p><div id="targets"></div><button data-action="move" disabled>迁走虚拟玩家并安排手操玩家</button></section>
+  <section class="step"><h2>3 · 准备结算局面</h2><p>确认 6 / 6 / 0 后，按座位顺序让二号桌全员掉落，再让一号桌除 mtt-test-1 和手操玩家外的虚拟玩家掉落。最后你可手动操作 mtt-test-1 并由店长结算。</p><button data-action="prepare" disabled>按顺序掉落，保留一号桌两人</button></section>
+</main><script>
+  const input=document.querySelector('#name'), message=document.querySelector('#message'), match=document.querySelector('#match');
+  let selected='';
+  function show(s,err=false){message.textContent=s;message.className=err?'error':'ok'}
+  function render(data){match.innerHTML=`<span class="tag">场次 #${data.battleId} · ${['未开始','开放落座','进行中'][data.status]}</span>`;
+    document.querySelector('#tables').innerHTML=data.tables.map(t=>`<div class="table"><strong>${escapeHtml(t.name)} · ${t.players.length}/${t.seatCount}</strong><small>荷官：${escapeHtml(t.dealer||'未认领')}<br>${t.players.length?t.players.map(p=>`${p.seat}号 ${escapeHtml(p.name)}`).join('<br>'):'暂无玩家'}</small></div>`).join('');
+    const real=data.tables[2].players.filter(p=>!p.synthetic);
+    document.querySelector('#targets').innerHTML=real.length===2?real.map(p=>`<label>${p.seat}号座 · ${escapeHtml(p.name)}<select data-seat="${p.seat}"><option value="">选择目标桌</option><option value="1">一号桌</option><option value="2">二号桌</option></select></label>`).join(''):'<p class="hint">两名手操玩家进入三号桌后，刷新比赛以选择目标桌。</p>';
+    document.querySelectorAll('[data-action]').forEach(b=>b.disabled=false)}
+  function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+  async function call(action){const name=action==='status'?input.value.trim():selected;if(!name)return show('请先填写比赛名称',true);
+    const targets={};if(action==='move'){document.querySelectorAll('#targets select').forEach(s=>{targets[s.dataset.seat]=Number(s.value)});if(Object.keys(targets).length!==2||Object.values(targets).sort().join(',')!=='1,2')return show('请为两名手操玩家分别选择一号桌和二号桌',true)}
+    document.querySelectorAll('button').forEach(b=>b.disabled=true);show('正在读取…');
+    try{const res=await fetch('/api/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,targets})});const data=await res.json();
+      if(!res.ok)throw Error(data.error||'操作失败');if(action==='status')selected=name;render(data);show(action==='status'?'已确认比赛。请检查桌位和人数。':'已完成，桌位状态已更新。');
+    }catch(e){show(e.message,true)}finally{document.querySelector('#select').disabled=false;if(selected)document.querySelectorAll('[data-action]').forEach(b=>b.disabled=false)}}
+  document.querySelector('#select').onclick=()=>{selected='';document.querySelectorAll('[data-action]').forEach(b=>b.disabled=true);call('status')};
+  input.oninput=()=>{selected='';match.textContent='';document.querySelector('#tables').innerHTML='';document.querySelector('#targets').innerHTML='';document.querySelectorAll('[data-action]').forEach(b=>b.disabled=true)};
+  document.querySelectorAll('[data-action]').forEach(b=>b.onclick=()=>{if(confirm(`确认对「${selected}」执行此步骤？`))call(b.dataset.action)});
+</script></body></html>

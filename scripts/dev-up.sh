@@ -90,6 +90,13 @@ start_web admin 5273
 start_web platform 5274
 start_web dealer 5275
 start_web customer 5276
+if ! python3 -c 'import pymysql' >/dev/null 2>&1; then
+  echo "MTT 测试工具需要 PyMySQL：python3 -m pip install pymysql"
+elif ! curl -fsS --max-time 2 http://127.0.0.1:5277/ >/dev/null 2>&1; then
+  DB_NAME="$DB_NAME" MYSQL_PORT="$MYSQL_PORT" DB_PASSWORD="$DB_PASSWORD" \
+    nohup python3 "$ROOT/scripts/mtt-test-tool.py" > "$RUN/mtt-test-tool.log" 2>&1 &
+  echo $! > "$RUN/mtt-test-tool.pid"
+fi
 sleep 3
 
 cat <<EOF
@@ -101,6 +108,7 @@ SOMTOP 本地环境已启动
 平台运营   http://localhost:5274/
 荷官 H5    http://localhost:5275/
 顾客 H5    http://localhost:5276/
+MTT 测试   http://localhost:5277/
 手机顾客端 $H5_BASE_URL/
 后端健康   http://localhost:8080/actuator/health
 本地数据库 $DB_NAME

@@ -13,4 +13,6 @@ public class BattleTableEntity {
     public Long roomId;
     public String tableName;
     public Integer seatCount;
+    public java.time.LocalDateTime closedAt;
+    public Long closedBy;
 }
