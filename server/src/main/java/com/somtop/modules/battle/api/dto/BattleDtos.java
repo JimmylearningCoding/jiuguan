@@ -2,6 +2,7 @@ package com.somtop.modules.battle.api.dto;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.databind.JsonNode;
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
@@ -33,15 +34,17 @@ public final class BattleDtos {
                            LocalDateTime expectedStartAt, LocalDateTime createdAt, LocalDateTime settledAt,
                            LocalDateTime endTime, String createdByName, Integer pendingCount,
                            Integer confirmedCount, String remark) {}
-    public record BattleTableVO(Long id, Long roomId, String tableName, Integer seatCount) {}
+    public record BattleTableVO(Long id, Long roomId, String tableName, Integer seatCount, LocalDateTime closedAt) {}
     public record PlayerVO(Long id, Long playerId, String sid, String name, String phone, String avatarUrl,
                            Long tableId, Integer seatNo, Integer status, Integer rebuyCount,
                            Integer rankNo, Integer score, String ticketStatus,
                            Long chips, Integer addOnCount, Long gameCardBalance, Long pendingSeconds) {}
     public record BattleDetailVO(BattleVO battle, List<BattleTableVO> tables, List<PlayerVO> players,
-                                 JsonNode config, List<Long> roomIds) {}
+                                 JsonNode config, List<Long> roomIds, Long controllerUserId) {}
     public record JoinRequest(@NotBlank String sid, Long tableId, Integer seatNo) {}
     public record SeatRequest(@NotNull Long tableId, @NotNull Integer seatNo) {}
+    public record MttMoveTarget(@NotNull Long playerId, @NotNull Long tableId) {}
+    public record MttMovePlanRequest(@NotNull Long sourceTableId, @NotEmpty List<@Valid MttMoveTarget> targets) {}
     public record LiveEventRequest(@NotNull Long tableId) {}
     public record DropRequest(Long tableId, String reason) {}
     public record WithdrawRequest(Long tableId, String reason) {}

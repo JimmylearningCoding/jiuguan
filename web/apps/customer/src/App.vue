@@ -721,7 +721,7 @@ async function querySeat(roomId: number, seatNo: number, targetStoreId = storeId
     seatResult.value = { ...r, roomId, seatNo, gameCardItemId: detail?.battle?.gameCard?.itemId,
       myPlayer: detail?.players?.find((p:any) => p.isMe) }
     if (!packages.value.some((p:any) => p.id === selectedPackageId.value && p.gameCardItemId === seatResult.value.gameCardItemId)) selectedPackageId.value = 0
-    if (!r.found) error.value = '未找到当前门店可落座的比赛'
+    if (!r.found) error.value = r.moveHint || '未找到当前门店可落座的比赛'
     return true
   } catch (e) { fail(e); return false }
 }
@@ -736,7 +736,9 @@ async function openSeatBattle() {
   try {
     const alreadySeated = currentSeat.value?.battleId === intent.battleId
       && currentSeat.value?.tableId === intent.tableId && currentSeat.value?.seatNo === intent.seatNo
-    if (currentSeat.value?.status === 1 && !alreadySeated) {
+    const moving = currentSeat.value?.status === 1 && intent.battleId === currentSeat.value?.battleId
+      && seatResult.value?.moveAllowed
+    if (currentSeat.value?.status === 1 && !alreadySeated && !moving) {
       error.value = '你正在其他座位游戏中，不能更换座位'
       return
     }
@@ -750,7 +752,7 @@ async function openSeatBattle() {
     await loadBattleRooms(intent.battleId, targetTableId)
     await loadCurrentSeat()
     history.pushState({ battlePage:true }, '', `${location.pathname}?storeId=${storeId.value}#/battle/${intent.battleId}/table/${targetTableId}`)
-    ok(alreadySeated ? `已进入 ${targetSeatNo} 号座` : `${intent.seatNo} 号座已为你保留，待付游戏卡`)
+    ok(alreadySeated ? `已进入 ${targetSeatNo} 号座` : moving ? `已迁至 ${intent.seatNo} 号座` : `${intent.seatNo} 号座已为你保留，待付游戏卡`)
   } catch (e) { fail(e) } finally { seating.value = false }
 }
 async function confirmSeat(): Promise<boolean> {
@@ -775,7 +777,7 @@ async function chooseRoomSeat(seatNo: number) {
   if (!token.value) { await loginFromBattle(); return }
   if (myBattlePlayer.value?.status === 1 && myBattlePlayer.value?.seatNo) {
     if (isMySeat(seatNo)) battleStatusOpen.value = true
-    else error.value = '你正在游戏中，不能更换座位'
+    else await querySeat(room.roomId, seatNo)
     return
   }
   if (myBattlePlayer.value?.status === 5 && isMySeat(seatNo)) { battleStatusOpen.value = true; return }
@@ -1204,12 +1206,13 @@ onBeforeUnmount(() => {
         <p class="seat-place">{{ seatResult.battleName }}</p><p class="muted">{{ seatResult.tableName }} · {{ seatResult.seatNo }} 号座</p>
         <p :class="seatResult.occupied && !seatResultIsCurrent ? 'error' : 'debug'">{{ seatResultIsCurrent && currentSeat?.status===5 ? '座位已为你保留，待付游戏卡' : seatResult.occupied && !seatResultIsCurrent ? `座位已占用：${seatResult.name}` : seatResultIsCurrent ? '这是你当前的座位' : '目标座位当前空闲' }}</p>
         <template v-if="seatResult.occupied && !seatResultIsCurrent"><p class="error">请选择其他空座，或联系店长协助。</p></template>
+        <template v-else-if="currentSeat?.status===1 && !seatResultIsCurrent && seatResult.moveAllowed && currentSeat.battleId===seatResult.battleId"><p class="muted">店长安排你迁到 {{ seatResult.tableName }}。确认后原座位会自动释放，游戏卡不会再次扣除。</p><button class="c-primary" :disabled="seating" @click="openSeatBattle">{{ seating ? '迁座中…' : '确认迁座' }}</button></template>
         <template v-else-if="currentSeat?.status===1 && !seatResultIsCurrent"><p class="muted">你正在 {{ currentSeat.tableName }} {{ currentSeat.seatNo }} 号座游戏中，不能更换座位。</p><button class="c-primary ghost" @click="seatResult=null;returnToCurrentBattle()">返回当前比赛</button></template>
         <template v-else-if="seatResultIsCurrent"><p class="muted">{{ currentSeat?.status===5 ? '这是你的待付座位，重复选择不会再次占座。' : '这是你已确认的座位。' }}</p><button class="c-primary ghost" @click="openSeatBattle">查看我的座位</button></template>
         <template v-else-if="currentSeat?.status===5"><p class="muted">换到这里后，原待付座位会自动释放，新座位重新开始五分钟待付倒计时。</p><button class="c-primary ghost" :disabled="seating" @click="openSeatBattle">{{ seating ? '换座中…' : '换到此座位' }}</button></template>
         <template v-else-if="seatResult.myPlayer?.status===0"><p class="muted">请核对桌号、座号后确认。提交时会重新检查座位。</p><button class="c-primary" :disabled="seating" @click="confirmSeat">{{ seating ? '确认中…' : '确认落座' }}</button></template>
         <template v-else><p class="muted">先保留这个座位，进入比赛后显示待付游戏卡；此步不会扣卡。</p><button class="c-primary ghost" :disabled="seating" @click="openSeatBattle">{{ seating ? '占座中…' : '查看比赛并报名' }}</button></template>
-      </template><p v-else class="error">未找到当前门店开放落座的有效桌位，请联系工作人员。</p>
+      </template><p v-else class="error">{{ seatResult.moveHint || '未找到当前门店开放落座的有效桌位，请联系工作人员。' }}</p>
     </div></div>
     <div v-if="drinkCardShortageOpen" class="c-modal-bg prompt-overlay" role="alertdialog" aria-modal="true" aria-labelledby="drink-card-shortage-title"><div class="c-modal prompt-modal">
       <h3 id="drink-card-shortage-title">酒卡余额不足</h3>
