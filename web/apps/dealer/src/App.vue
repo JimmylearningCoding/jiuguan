@@ -423,10 +423,14 @@ function dealerSeatClick(table: any, n: number) {
 }
 
 function activeAssignment(tableId: number) {
-  return (assignmentBoard.value.assignments || []).find((a: any) => a.tableId === tableId && a.active)
+  return (assignmentBoard.value.assignments || []).find((a: any) =>
+    Number(a.tableId) === Number(tableId) && a.active)
 }
 function canOperatePlayer(p: any) {
-  return isDealer.value && activeAssignment(p?.tableId)?.dealerId === currentUserId.value
+  const assignment = activeAssignment(p?.tableId)
+  return currentUserId.value > 0
+    && Number(assignment?.battleId) === Number(selected.value?.battle?.id)
+    && Number(assignment?.dealerId) === currentUserId.value
 }
 async function loadAssignmentBoard() {
   if (!selected.value) return
@@ -572,6 +576,7 @@ function actionKey(action: string) {
 }
 function openPlayerActions(p: any) {
   playerAction.value = p
+  loadAssignmentBoard().catch(fail)
   playerPackageConfirm.value = null
   playerPackageKey.value = ''
   eventKeys.value = { zero: newUuid(), rebuy: newUuid(), addon: newUuid(), drop: newUuid(), withdraw: newUuid(), cancelPending: newUuid() }
