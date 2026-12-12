@@ -127,6 +127,9 @@ cat <<EOF
 ============================================================
 SOMTOP 本地环境已启动
 
+项目目录   $ROOT
+当前分支   $(git -C "$ROOT" branch --show-current 2>/dev/null || echo unknown)
+
 管理后台   http://localhost:5273/
 平台运营   http://localhost:5274/
 荷官 H5    http://localhost:5275/

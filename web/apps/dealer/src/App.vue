@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { http, login, logout, me, newUuid, switchStore, type ApiResult } from '@somtop/api-client'
 import DateTimePicker from '@somtop/ui/src/DateTimePicker.vue'
 const token = ref(sessionStorage.getItem('somtop.accessToken') || '')
@@ -38,6 +38,7 @@ const movePlans = ref<any[]>([])
 const planSourceId = ref(0)
 const planTargets = ref<Record<number, number>>({})
 const planSubmitting = ref(false)
+const movePlanPanel = ref<HTMLDetailsElement | null>(null)
 const pendingMovePlans = computed(() => movePlans.value.filter(p => p.status === 'PENDING'))
 const planSourcePlayers = computed(() => (selected.value?.players || []).filter((p:any) => p.status === 1 && p.tableId === planSourceId.value))
 const planCapacity = computed(() => (selected.value?.tables || []).map((t:any) => ({ ...t,
@@ -469,6 +470,13 @@ async function finishMoveSource(table:any) {
   if (!window.confirm(`确认关闭「${table.tableName}」？本桌荷官认领将结束，座位码不再用于本场比赛。公共盲注时钟请你稍后手动继续。`)) return
   try { applyBattleDetail(await apiPost(`/v1/battles/${selected.value.battle.id}/tables/${table.id}/close-move`, {})); await loadAssignmentBoard(); ok('来源桌已关闭；请在盲注时钟页手动继续时钟') }
   catch (e) { fail(e); await reloadBattle().catch(() => {}) }
+}
+async function showMovePlan() {
+  clockPage.value = false
+  await nextTick()
+  if (!movePlanPanel.value) return
+  movePlanPanel.value.open = true
+  movePlanPanel.value.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 async function openBattle(b: any) {
   try {
@@ -957,6 +965,7 @@ onBeforeUnmount(() => {
           <button v-if="selected.battle.status===0" @click="openSeating">开放落座</button>
           <button v-if="selected.battle.status===1" @click="startBattle">开始比赛</button>
           <button v-if="selected.battle.status===2" @click="openSettlement">按全场掉落顺序结算</button>
+          <button v-if="selected.battle.status===2" @click="showMovePlan">拼桌 / 迁座</button>
           <button v-if="clockPage && selected.battle.status===2 && clockState?.phase==='RUNNING'" @click="controlClock('PAUSE')">暂停时钟</button>
           <button v-if="clockPage && selected.battle.status===2 && clockState?.phase==='PAUSED'" @click="controlClock('RESUME')">继续时钟</button>
         </div>
@@ -987,7 +996,7 @@ onBeforeUnmount(() => {
         <template v-else>
         <div class="timeline"><div><span>开放</span><b>{{ fmt(selected.battle.openTime) || '—' }}</b></div><div><span>落座</span><b>{{ fmt(selected.battle.startTime) || '—' }}</b></div><div><span>玩家</span><b>{{ selected.players.length }} 人</b></div></div>
         <div class="quick-actions"><button v-if="selected.battle.status===0 && canRunBattle" @click="openSeating">开放落座</button><button v-if="selected.battle.status===1 && canRunBattle" @click="startBattle">开始比赛</button><button v-if="(selected.battle.status===0||selected.battle.status===1) && canRunBattle" @click="joinOpen=true;loadPlayers().catch(fail)">代报名</button><button @click="reloadBattle">刷新现场</button><button v-if="selected.battle.status===2 && canRunBattle" class="gold" @click="openSettlement">结算</button><button v-if="selected.battle.status<3 && canRunBattle" class="danger" @click="voidBattle">作废比赛</button></div>
-        <details v-if="isMultiBattle && selected.battle.status===2" class="st-h5-card mtt-plan-panel">
+        <details v-if="isMultiBattle && selected.battle.status===2" ref="movePlanPanel" class="st-h5-card mtt-plan-panel">
           <summary>手动拼桌 <span v-if="pendingMovePlans.length" class="tag-gold">{{ pendingMovePlans.length }} 人待扫码</span></summary>
           <p class="muted">店长选择要腾空的桌，为该桌每位玩家指定目标桌；玩家扫描目标桌任意空座的原二维码后，才会迁座并释放原座。</p>
           <div v-if="pendingMovePlans.length" class="mtt-plan-list">
