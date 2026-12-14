@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { http, login, logout, me, newUuid, switchStore, type ApiResult } from '@somtop/api-client'
 import DateTimePicker from '@somtop/ui/src/DateTimePicker.vue'
 const token = ref(sessionStorage.getItem('somtop.accessToken') || '')
@@ -25,12 +25,30 @@ const posReceived = ref(false)
 const confirmingPackage = ref(false)
 const packageKey = ref('')
 const selected = ref<any>(null)
+const selectedTableId = ref<number>(0)
+const visibleBattleTables = computed(() => selected.value?.tables?.length > 1
+  ? selected.value.tables.filter((t: any) => t.id === selectedTableId.value) : (selected.value?.tables || []))
 const clockPage = ref(false)
 const clockState = ref<any>(null)
 const clockFetchedAt = ref(0)
 const clockSubmitting = ref(false)
 let battleTouchStart: { x: number; y: number } | null = null
 const assignmentBoard = ref<any>({ assignments: [], operations: [], audits: [] })
+const movePlans = ref<any[]>([])
+const planSourceId = ref(0)
+const planTargets = ref<Record<number, number>>({})
+const planSubmitting = ref(false)
+const movePlanPanel = ref<HTMLDetailsElement | null>(null)
+const pendingMovePlans = computed(() => movePlans.value.filter(p => p.status === 'PENDING'))
+const planSourcePlayers = computed(() => (selected.value?.players || []).filter((p:any) => p.status === 1 && p.tableId === planSourceId.value))
+const planCapacity = computed(() => (selected.value?.tables || []).map((t:any) => ({ ...t,
+  occupied: (selected.value?.players || []).filter((p:any) => p.status === 1 && p.tableId === t.id).length,
+  incoming: planSourcePlayers.value.filter((p:any) => Number(planTargets.value[p.playerId]) === t.id).length
+})))
+const planReady = computed(() => planSourcePlayers.value.length > 0 && pendingMovePlans.value.length === 0
+  && planSourcePlayers.value.every((p:any) => Number(planTargets.value[p.playerId]) > 0)
+  && planCapacity.value.every((t:any) => t.occupied + t.incoming <= t.seatCount))
+function pendingPlanFor(p:any) { return pendingMovePlans.value.find(x => Number(x.playerId) === Number(p?.playerId)) }
 const staffDealers = ref<any[]>([])
 const transferTargets = ref<Record<number, number>>({})
 const assignmentSubmitting = ref(0)
@@ -74,8 +92,14 @@ const settleKey = ref('')
 const settlePrompt = ref(false)
 const promptedSettlements = new Set<number>()
 const singleTableSettlement = computed(() => selected.value?.tables?.length === 1)
+const isMultiBattle = computed(() => (selected.value?.tables?.length || 0) > 1)
+const isMttBattle = computed(() => isMultiBattle.value && String(selected.value?.battle?.battleType).toUpperCase() === 'MTT')
+const automaticSettlement = computed(() => singleTableSettlement.value || isMttBattle.value)
+const isBattleController = computed(() => isManager.value && currentUserId.value === Number(selected.value?.controllerUserId || 0))
+const canRunBattle = computed(() => !isMultiBattle.value || isBattleController.value)
 const canControlClock = computed(() => !!selected.value && selected.value.battle.status === 2
-  && (isManager.value || (isDealer.value && String(selected.value.battle?.battleType || '').toUpperCase() !== 'MTT'
+  && ((isMultiBattle.value && isBattleController.value) || (!isMultiBattle.value && isManager.value)
+    || (isDealer.value && !isMultiBattle.value
     && activeAssignment(selected.value.tables?.[0]?.id)?.dealerId === currentUserId.value)))
 const clockSeconds = computed(() => clockState.value?.phase === 'RUNNING'
   ? Math.max(0, Number(clockState.value.remainingSeconds || 0) - Math.floor((seatClock.value - clockFetchedAt.value) / 1000))
@@ -84,19 +108,19 @@ function clockTime(seconds: number) { return `${pad2(Math.floor(seconds / 60))}:
 function clockStage(stage: any) { return !stage ? '无' : stage.kind === 'BREAK' ? '休息' : `第 ${stage.level} 级` }
 function clockPhase(phase: string) { return ({ UNCONFIGURED: '未配置盲注表', VOID: '已作废', NOT_STARTED: '等待开赛', RUNNING: '运行中', PAUSED: '已暂停', FINISHED: '盲注表已结束' } as Record<string,string>)[phase] || '读取中' }
 async function loadClock() {
-  if (!selected.value || selected.value.tables?.length !== 1) return
+  if (!selected.value) return
   const battleId = selected.value.battle.id
   const state = await apiGet<any>(`/v1/battles/${battleId}/clock`)
   if (selected.value?.battle.id === battleId) { clockState.value = state; clockFetchedAt.value = Date.now() }
 }
 function showClockPage() {
-  if (selected.value?.tables?.length !== 1) return
+  if (!selected.value) return
   clockPage.value = true
   loadClock().catch(fail)
 }
 function onBattleTouchStart(event: TouchEvent) {
   const target = event.target as HTMLElement
-  battleTouchStart = tab.value === 'matches' && selected.value?.tables?.length === 1
+  battleTouchStart = tab.value === 'matches' && !!selected.value
     && !target.closest('.modal-bg,.bottom,.return-table,input,select,textarea')
     ? { x: event.changedTouches[0].clientX, y: event.changedTouches[0].clientY } : null
 }
@@ -247,6 +271,7 @@ function resetBusinessData() {
   gifts.value = []; workLogs.value = []; overview.value = {}; selected.value = null; assets.value = null
   clockPage.value = false; clockState.value = null
   assignmentBoard.value = { assignments: [], operations: [], audits: [] }; staffDealers.value = []; transferTargets.value = {}
+  movePlans.value = []; planSourceId.value = 0; planTargets.value = {}
   redeemResult.value = null; voucherPreview.value = null; redeemCode.value = ''; keyword.value = ''; createOpen.value = false
   playerAction.value = null; eventKeys.value = {}; settleOpen.value = false; settleRows.value = []
   packages.value = []; chosenPackage.value = 0; posReceived.value = false; packageKey.value = ''
@@ -279,7 +304,8 @@ async function boot() {
 }
 async function loadCreateOptions() {
   const [templatesResponse, roomsResponse] = await Promise.all([apiGet<any[]>('/v1/battle-templates'), apiGet<any[]>('/v1/rooms')])
-  templates.value = templatesResponse.filter(x => x.status === 1)
+  templates.value = templatesResponse.filter(x => x.status === 1 && (isManager.value
+    || (String(x.tableMode).toUpperCase() !== 'MULTI' && String(x.battleType).toUpperCase() !== 'MTT')))
   rooms.value = roomsResponse.filter(x => x.status === 1)
 }
 
@@ -397,21 +423,73 @@ function dealerSeatClick(table: any, n: number) {
 }
 
 function activeAssignment(tableId: number) {
-  return (assignmentBoard.value.assignments || []).find((a: any) => a.tableId === tableId && a.active)
+  return (assignmentBoard.value.assignments || []).find((a: any) =>
+    Number(a.tableId) === Number(tableId) && a.active)
 }
 function canOperatePlayer(p: any) {
-  return isDealer.value && activeAssignment(p?.tableId)?.dealerId === currentUserId.value
+  const assignment = activeAssignment(p?.tableId)
+  return currentUserId.value > 0
+    && Number(assignment?.battleId) === Number(selected.value?.battle?.id)
+    && Number(assignment?.dealerId) === currentUserId.value
 }
 async function loadAssignmentBoard() {
   if (!selected.value) return
   assignmentBoard.value = await apiGet<any>(`/v1/battles/${selected.value.battle.id}/table-assignments`)
 }
+async function loadMovePlans() {
+  if (!selected.value || !isMultiBattle.value) { movePlans.value = []; return }
+  movePlans.value = await apiGet<any[]>(`/v1/battles/${selected.value.battle.id}/move-plans`)
+}
+function choosePlanSource(tableId:number) { planSourceId.value = tableId; planTargets.value = {} }
+async function submitMovePlan() {
+  if (!selected.value || !isBattleController.value || !planReady.value || planSubmitting.value) return
+  const source = selected.value.tables.find((t:any) => t.id === planSourceId.value)
+  const lines = planSourcePlayers.value.map((p:any) => `${p.name}（${p.seatNo}号座）→ ${selected.value.tables.find((t:any) => t.id === Number(planTargets.value[p.playerId]))?.tableName}`)
+  if (!window.confirm(`确认腾空「${source?.tableName}」并安排以下玩家扫码迁座？\n${lines.join('\n')}\n\n提交后玩家需扫目标桌的空座码，原座会在扫码成功时释放。`)) return
+  planSubmitting.value = true
+  try {
+    movePlans.value = await apiPost<any[]>(`/v1/battles/${selected.value.battle.id}/move-plans`, {
+      sourceTableId:planSourceId.value,
+      targets:planSourcePlayers.value.map((p:any) => ({ playerId:p.playerId, tableId:Number(planTargets.value[p.playerId]) }))
+    })
+    ok('拼桌计划已保存，请通知玩家扫码目标桌空座')
+  } catch (e) { fail(e); await reloadBattle().catch(() => {}) }
+  finally { planSubmitting.value = false }
+}
+async function cancelMovePlan(plan:any) {
+  if (!isBattleController.value) return
+  const reason = window.prompt(`取消 ${plan.name} 前往 ${plan.toTableName} 的迁座安排，请填写原因`)
+  if (!reason?.trim()) return
+  try { movePlans.value = await apiPost<any[]>(`/v1/battles/${selected.value.battle.id}/move-plans/${plan.id}/cancel`, { reason:reason.trim() }); ok('该玩家迁座计划已取消') }
+  catch (e) { fail(e); await reloadBattle().catch(() => {}) }
+}
+function sourceMoveState(table:any) {
+  const plans = movePlans.value.filter(p => Number(p.fromTableId) === Number(table.id))
+  return { total:plans.length, pending:plans.filter(p => p.status === 'PENDING').length,
+    remaining:(selected.value?.players || []).filter((p:any) => p.tableId === table.id && [1,5].includes(p.status)).length }
+}
+async function finishMoveSource(table:any) {
+  if (!isBattleController.value || table.closedAt || !sourceMoveState(table).total
+      || sourceMoveState(table).pending || sourceMoveState(table).remaining) return
+  if (!window.confirm(`确认关闭「${table.tableName}」？本桌荷官认领将结束，座位码不再用于本场比赛。公共盲注时钟请你稍后手动继续。`)) return
+  try { applyBattleDetail(await apiPost(`/v1/battles/${selected.value.battle.id}/tables/${table.id}/close-move`, {})); await loadAssignmentBoard(); ok('来源桌已关闭；请在盲注时钟页手动继续时钟') }
+  catch (e) { fail(e); await reloadBattle().catch(() => {}) }
+}
+async function showMovePlan() {
+  clockPage.value = false
+  await nextTick()
+  if (!movePlanPanel.value) return
+  movePlanPanel.value.open = true
+  movePlanPanel.value.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
 async function openBattle(b: any) {
   try {
     clockPage.value = false; clockState.value = null
     selected.value = await apiGet<any>(`/v1/battles/${b.id}`)
+    selectedTableId.value = selected.value.tables?.[0]?.id || 0
     updatePendingDeadlines(selected.value)
     await loadAssignmentBoard()
+    await loadMovePlans()
     if (isManager.value && permitted('user:view')) {
       const users = await apiGet<any[]>('/v1/users')
       staffDealers.value = users.filter((u: any) => u.roleKey === 'DEALER' && u.status === 1)
@@ -424,12 +502,14 @@ async function reloadBattle() {
   if (!selected.value) return
   applyBattleDetail(await apiGet<any>(`/v1/battles/${selected.value.battle.id}`))
   await loadAssignmentBoard()
+  await loadMovePlans()
   if (clockPage.value) await loadClock()
   offerSingleTableSettlement()
 }
 function offerSingleTableSettlement() {
   const battle = selected.value?.battle
-  if (!battle || !singleTableSettlement.value || battle.status !== 2 || !permitted('battle:settle')
+  if (!battle || !automaticSettlement.value || (isMttBattle.value && !isBattleController.value)
+      || (isMttBattle.value && pendingMovePlans.value.length) || battle.status !== 2 || !permitted('battle:settle')
       || promptedSettlements.has(battle.id) || settlePrompt.value || settleOpen.value || playerAction.value) return
   const players = selected.value.players || []
   if (players.length < 2 || players.filter((p:any) => p.status === 1).length !== 1
@@ -496,6 +576,7 @@ function actionKey(action: string) {
 }
 function openPlayerActions(p: any) {
   playerAction.value = p
+  loadAssignmentBoard().catch(fail)
   playerPackageConfirm.value = null
   playerPackageKey.value = ''
   eventKeys.value = { zero: newUuid(), rebuy: newUuid(), addon: newUuid(), drop: newUuid(), withdraw: newUuid(), cancelPending: newUuid() }
@@ -533,6 +614,7 @@ async function confirmPlayerPackage() {
 }
 function applyBattleDetail(detail: any) {
   selected.value = detail
+  if (!detail.tables?.some((t: any) => t.id === selectedTableId.value)) selectedTableId.value = detail.tables?.[0]?.id || 0
   updatePendingDeadlines(detail)
   if (playerAction.value) playerAction.value = detail.players.find((p:any) => p.id === playerAction.value.id) || null
 }
@@ -620,9 +702,9 @@ async function withdrawPlayer() {
 }
 async function openSettlement() {
   settlePrompt.value = false
-  if (singleTableSettlement.value) {
+  if (automaticSettlement.value) {
     try {
-      const preview = await apiGet<any>(`/v1/battles/${selected.value.battle.id}/settlement/preview`)
+      const preview = await apiGet<any>(`/v1/battles/${selected.value.battle.id}/settlement/${isMttBattle.value ? 'mtt-preview' : 'preview'}`)
       settleRows.value = preview.players
     } catch (e) { fail(e); return }
   } else {
@@ -632,11 +714,11 @@ async function openSettlement() {
 }
 async function submitSettlement() {
   if (settleSubmitting.value) return
-  if (singleTableSettlement.value) {
+  if (automaticSettlement.value) {
     if (!window.confirm(`确认按掉落顺序结算 ${settleRows.value.length} 名玩家？名次积分与奖品按本场比赛模板发放。`)) return
     settleSubmitting.value = true
     try {
-      const detail = await apiPost(`/v1/battles/${selected.value.battle.id}/settlement/auto`, {}, settleKey.value)
+      const detail = await apiPost(`/v1/battles/${selected.value.battle.id}/settlement/${isMttBattle.value ? 'mtt-auto' : 'auto'}`, {}, settleKey.value)
       applyBattleDetail(detail); settleOpen.value = false; ok('比赛已按掉落顺序结算')
     } catch (e) { fail(e); await reloadBattle().catch(() => {}) } finally { settleSubmitting.value = false }
     return
@@ -852,7 +934,7 @@ onBeforeUnmount(() => {
   <div v-else class="h5" @touchstart.passive="onBattleTouchStart" @touchend.passive="onBattleTouchEnd">
     <div class="wm">{{ storeName }} · {{ profile?.user?.displayName || '荷官' }} · {{ profile?.user?.username || '' }}</div>
     <header class="h5-head">
-      <div><h1>{{ tab==='matches' && !selected ? storeName : tabTitle }}</h1><p v-if="tab==='matches' && !selected">管理未开始、开放落座和进行中的比赛</p><p v-else>{{ storeName }}</p></div>
+      <div><h1>{{ tab==='matches' ? (selected?.battle?.name || storeName) : tabTitle }}</h1><p v-if="tab==='matches' && !selected">管理未开始、开放落座和进行中的比赛</p><p v-else>{{ storeName }}</p></div>
       <button class="head-btn" @click="doLogout">退出</button>
     </header>
     <p v-if="!online" class="offline-banner" role="status">网络已断开：当前数据可能过期；写操作已暂停且不会离线排队，恢复后自动刷新。</p>
@@ -876,12 +958,24 @@ onBeforeUnmount(() => {
 
       <template v-else>
         <button class="back" @click="selected=null;clockPage=false;clockState=null">‹ 返回比赛列表</button>
-        <div v-if="singleTableSettlement" class="battle-pages" aria-label="比赛详情页面">
+        <div class="battle-head"><div><h2>{{ selected.battle.name }}</h2><p>{{ selected.battle.templateName }} · {{ selected.battle.roomName }}</p><div class="chips"><span class="pill" :class="'s'+selected.battle.status">{{ statusText(selected.battle.status) }}</span><span class="tag-gold">现场赛</span><span v-if="isMttBattle && isBattleController" class="tag-gold">本场总控</span></div></div></div>
+        <div v-if="isMultiBattle" class="mtt-room-tabs" aria-label="本场牌桌">
+          <button v-for="t in selected.tables" :key="t.id" :class="{on:selectedTableId===t.id}" @click="selectedTableId=t.id"><b>{{ t.tableName }}</b><small>{{ t.closedAt ? '已关闭' : `${selected.players.filter((p:any)=>p.tableId===t.id && [1,5].includes(p.status)).length} 人 · ${activeAssignment(t.id)?.dealerName || '暂未认领'}` }}</small></button>
+        </div>
+        <div v-if="selected.tables?.length" class="battle-pages" aria-label="比赛详情页面">
           <button :class="{on:!clockPage}" @click="clockPage=false">桌位</button>
           <button :class="{on:clockPage}" @click="showClockPage">盲注时钟</button>
         </div>
-        <div v-if="clockPage && singleTableSettlement" class="clock-page">
-          <div class="clock-top"><span>{{ selected.battle.name }} · {{ selected.tables[0]?.tableName }}</span><button @click="loadClock().catch(fail)">刷新</button></div>
+        <div v-if="isMttBattle && isBattleController" class="mtt-controller-actions">
+          <button v-if="selected.battle.status===0" @click="openSeating">开放落座</button>
+          <button v-if="selected.battle.status===1" @click="startBattle">开始比赛</button>
+          <button v-if="selected.battle.status===2" @click="openSettlement">按全场掉落顺序结算</button>
+          <button v-if="selected.battle.status===2" @click="showMovePlan">拼桌 / 迁座</button>
+          <button v-if="clockPage && selected.battle.status===2 && clockState?.phase==='RUNNING'" @click="controlClock('PAUSE')">暂停时钟</button>
+          <button v-if="clockPage && selected.battle.status===2 && clockState?.phase==='PAUSED'" @click="controlClock('RESUME')">继续时钟</button>
+        </div>
+        <div v-if="clockPage && selected.tables?.length" class="clock-page">
+          <div class="clock-top"><span>{{ selected.battle.name }} · {{ isMultiBattle ? '公共时钟' : selected.tables[0]?.tableName }}</span><button @click="loadClock().catch(fail)">刷新</button></div>
           <div v-if="clockState" class="clock-card">
             <div class="clock-status"><span>{{ clockPhase(clockState.phase) }}</span><span>{{ clockStage(clockState.current) }} / {{ clockState.totalStages }} 阶段</span></div>
             <div class="clock-main"><small>{{ clockStage(clockState.current) }}</small><strong>{{ clockTime(clockSeconds) }}</strong><span>本级剩余时间</span></div>
@@ -901,22 +995,50 @@ onBeforeUnmount(() => {
             <p>人工调整需填写原因，操作会记录在服务端。</p>
           </div>
           <p v-else-if="clockState?.phase === 'UNCONFIGURED'" class="muted">请先在后台配置本场比赛的盲注表。</p>
-          <p v-else-if="clockState && !canControlClock && clockState.phase === 'RUNNING'" class="muted">只有本桌主荷官或店长可以控制时钟。</p>
+          <p v-else-if="clockState && !canControlClock && clockState.phase === 'RUNNING'" class="muted">{{ isMultiBattle ? '只有本场总控店长可以控制公共时钟。' : '只有本桌主荷官或店长可以控制时钟。' }}</p>
           <p class="clock-swipe-hint">向右滑动返回桌位</p>
         </div>
         <template v-else>
-        <div class="battle-head"><div><h2>{{ selected.battle.name }}</h2><p>{{ selected.battle.templateName }} · {{ selected.battle.roomName }}</p><div class="chips"><span class="pill" :class="'s'+selected.battle.status">{{ statusText(selected.battle.status) }}</span><span class="tag-gold">现场赛</span></div></div></div>
         <div class="timeline"><div><span>开放</span><b>{{ fmt(selected.battle.openTime) || '—' }}</b></div><div><span>落座</span><b>{{ fmt(selected.battle.startTime) || '—' }}</b></div><div><span>玩家</span><b>{{ selected.players.length }} 人</b></div></div>
-        <div class="quick-actions"><button v-if="selected.battle.status===0" @click="openSeating">开放落座</button><button v-if="selected.battle.status===1" @click="startBattle">开始比赛</button><button v-if="selected.battle.status===0||selected.battle.status===1" @click="joinOpen=true;loadPlayers().catch(fail)">代报名</button><button @click="reloadBattle">刷新现场</button><button v-if="selected.battle.status===2" class="gold" @click="openSettlement">结算</button><button v-if="selected.battle.status<3" class="danger" @click="voidBattle">作废比赛</button></div>
+        <div class="quick-actions"><button v-if="selected.battle.status===0 && canRunBattle" @click="openSeating">开放落座</button><button v-if="selected.battle.status===1 && canRunBattle" @click="startBattle">开始比赛</button><button v-if="(selected.battle.status===0||selected.battle.status===1) && canRunBattle" @click="joinOpen=true;loadPlayers().catch(fail)">代报名</button><button @click="reloadBattle">刷新现场</button><button v-if="selected.battle.status===2 && canRunBattle" class="gold" @click="openSettlement">结算</button><button v-if="selected.battle.status<3 && canRunBattle" class="danger" @click="voidBattle">作废比赛</button></div>
+        <details v-if="isMultiBattle && selected.battle.status===2" ref="movePlanPanel" class="st-h5-card mtt-plan-panel">
+          <summary>手动拼桌 <span v-if="pendingMovePlans.length" class="tag-gold">{{ pendingMovePlans.length }} 人待扫码</span></summary>
+          <p class="muted">店长选择要腾空的桌，为该桌每位玩家指定目标桌；玩家扫描目标桌任意空座的原二维码后，才会迁座并释放原座。</p>
+          <div v-if="pendingMovePlans.length" class="mtt-plan-list">
+            <b>当前迁座计划</b>
+            <div v-for="p in pendingMovePlans" :key="p.id">{{ p.name }} · {{ p.fromTableName }} {{ p.fromSeatNo }} 号座 → {{ p.toTableName }} <span>待玩家扫码</span><button v-if="isBattleController" class="h5-btn ghost sm" @click="cancelMovePlan(p)">取消安排</button></div>
+          </div>
+          <div v-for="t in selected.tables.filter((t:any)=>sourceMoveState(t).total && !t.closedAt)" :key="'close'+t.id" class="mtt-close-row">
+            <span><b>{{ t.tableName }}</b><small>待扫码 {{ sourceMoveState(t).pending }} 人 · 原桌仍有 {{ sourceMoveState(t).remaining }} 人</small></span>
+            <button v-if="isBattleController" class="h5-btn gold sm" :disabled="sourceMoveState(t).pending>0 || sourceMoveState(t).remaining>0" @click="finishMoveSource(t)">完成拼桌</button>
+          </div>
+          <p v-if="isBattleController && selected.tables.some((t:any)=>t.closedAt)" class="muted">来源桌已关闭。请到“盲注时钟”页自行点击继续时钟。</p>
+          <template v-if="isBattleController && !pendingMovePlans.length">
+            <label class="muted" for="mtt-source">腾空牌桌</label>
+            <select id="mtt-source" class="st-select" :value="planSourceId" @change="choosePlanSource(Number(($event.target as HTMLSelectElement).value))">
+              <option :value="0">选择来源桌</option>
+              <option v-for="t in selected.tables" :key="t.id" :value="t.id" :disabled="!selected.players.some((p:any)=>p.status===1 && p.tableId===t.id)">{{ t.tableName }} · {{ selected.players.filter((p:any)=>p.status===1 && p.tableId===t.id).length }} 人</option>
+            </select>
+            <div v-for="p in planSourcePlayers" :key="p.playerId" class="mtt-plan-player">
+              <span><b>{{ p.name }}</b><small>{{ p.seatNo }} 号座 · {{ p.sid }}</small></span>
+              <select v-model.number="planTargets[p.playerId]" class="st-select">
+                <option :value="0">目标桌</option><option v-for="t in selected.tables.filter((t:any)=>t.id!==planSourceId)" :key="t.id" :value="t.id">{{ t.tableName }}</option>
+              </select>
+            </div>
+            <p v-if="planSourcePlayers.length" class="muted">目标桌容量：<span v-for="t in planCapacity.filter((t:any)=>t.id!==planSourceId)" :key="t.id" :class="{'error':t.occupied+t.incoming>t.seatCount}">{{ t.tableName }} {{ t.occupied }}＋{{ t.incoming }} / {{ t.seatCount }}　</span></p>
+            <button class="h5-btn gold" :disabled="!planReady || planSubmitting" @click="submitMovePlan">{{ planSubmitting ? '提交中…' : '确认拼桌计划' }}</button>
+          </template>
+          <p v-else-if="!isBattleController && !pendingMovePlans.length" class="muted">由本场总控店长安排拼桌。</p>
+        </details>
         <div class="st-h5-card assignment-panel">
           <div class="st-h5-row"><h3>牌桌负责人</h3><span class="muted">自行认领、店长交接</span></div>
-          <p class="muted">荷官可创建多场比赛，同一时间只能认领一场进行中的比赛；同场可认领多桌。切换比赛前请店长撤销或交接原比赛牌桌。</p>
-          <div class="assignment-row" v-for="t in selected.tables" :key="t.id">
+          <p class="muted">每名荷官同一时间只负责一张进行中的牌桌。未认领的牌桌可自行认领；切换前请店长撤销或交接。</p>
+          <div class="assignment-row" v-for="t in visibleBattleTables" :key="t.id">
             <div><b>{{ t.tableName }}</b><small>{{ activeAssignment(t.id) ? `主荷官：${activeAssignment(t.id).dealerName}` : '暂未认领' }}</small></div>
             <span v-if="activeAssignment(t.id)?.dealerId===currentUserId && isDealer" class="pill">我负责</span>
-            <button v-else-if="isDealer && !activeAssignment(t.id) && selected.battle.status<3" class="h5-btn gold sm" :disabled="assignmentSubmitting===t.id" @click="claimTable(t)">认领本桌</button>
+            <button v-else-if="isDealer && !activeAssignment(t.id) && selected.battle.status<3 && !t.closedAt" class="h5-btn gold sm" :disabled="assignmentSubmitting===t.id" @click="claimTable(t)">认领本桌</button>
             <span v-else-if="!isManager" class="muted">仅当前主荷官可写</span>
-            <div v-if="isManager" class="assignment-manager">
+            <div v-if="isManager && !t.closedAt" class="assignment-manager">
               <select v-model.number="transferTargets[t.id]" class="st-select"><option :value="0">选择接任荷官</option><option v-for="d in staffDealers" :key="d.id" :value="d.id">{{ d.displayName || d.nickname }} · {{ d.username }}</option></select>
               <button class="h5-btn gold sm" :disabled="assignmentSubmitting===t.id || selected.battle.status>=3" @click="transferTable(t)">交接</button>
               <button v-if="activeAssignment(t.id)" class="h5-btn danger sm" :disabled="assignmentSubmitting===t.id" @click="revokeTable(t)">撤销</button>
@@ -931,8 +1053,8 @@ onBeforeUnmount(() => {
         <div v-if="selected.battle.status===2" class="st-h5-card live-rules"><b>现场事件按本场快照执行</b><p class="muted">Rebuy：{{ liveRule('rebuy').qty }} 张游戏卡 / {{ liveRule('rebuy').chips }} 码 · 每人 {{ liveRule('rebuy').limit || '不限' }} 次 · {{ liveCutoffText('rebuy') }}</p><p class="muted">Add-on：{{ liveRule('addon').qty }} 张游戏卡 / {{ liveRule('addon').chips }} 码 · 每人 {{ liveRule('addon').limit || '不限' }} 次 · {{ liveCutoffText('addon') }}</p><p class="muted">筹码归零先询问；拒绝后才掉落。两类事件均不另收现金。</p></div>
         <h3 class="sub">桌位视图 <span class="muted" style="font-weight:400">· 每 8 秒自动刷新</span></h3>
         <div class="dealer-tables">
-          <div class="dealer-table-card" v-for="t in selected.tables" :key="t.id">
-            <div class="dealer-table-head"><b>{{ t.tableName }}</b><span>{{ t.seatCount }} 人桌</span></div>
+          <div class="dealer-table-card" v-for="t in visibleBattleTables" :key="t.id">
+            <div class="dealer-table-head"><b>{{ t.tableName }}</b><span>{{ t.closedAt ? '已关闭' : `${t.seatCount} 人桌` }}</span></div>
             <div class="dealer-table-stage" :class="{ten:Number(t.seatCount)===10,six:Number(t.seatCount)===6}">
               <div class="dealer-oval"><span>ST</span></div>
               <div class="dealer-pos">DEALER</div>
@@ -944,13 +1066,14 @@ onBeforeUnmount(() => {
                 <b>{{ seatOf(t.id,n)?.name || '空座' }}</b>
                 <small v-if="seatOf(t.id,n)?.status===5">待付游戏卡 {{ pendingCountdown(seatOf(t.id,n)) }}</small>
                 <small v-else-if="seatOf(t.id,n)?.status===1" class="dealer-seat-playing-text">正在游戏中</small>
+                <small v-if="pendingPlanFor(seatOf(t.id,n))" class="dealer-seat-move-text">待迁至 {{ pendingPlanFor(seatOf(t.id,n)).toTableName }}</small>
                 <small v-if="seatOf(t.id,n)?.status===1" class="dealer-seat-event-counts">Rebuy {{ seatOf(t.id,n).rebuyCount || 0 }} 次<br />Add-on {{ seatOf(t.id,n).addOnCount || 0 }} 次</small>
               </button>
             </div>
           </div>
         </div>
         <div v-if="selected.battle.status===1" class="st-h5-card"><p class="muted">点击空座可代落座；顾客也可扫描该座位码自行确认。开赛前请核对各桌人数。</p></div>
-        <p v-if="singleTableSettlement" class="clock-swipe-hint">向左滑动查看盲注时钟 →</p>
+        <p class="clock-swipe-hint">向左滑动查看盲注时钟 →</p>
         </template>
       </template>
     </template>
@@ -1037,14 +1160,14 @@ onBeforeUnmount(() => {
       <div class="modal-actions"><button :disabled="playerPackageSubmitting" @click="playerPackageConfirm=null">取消</button><button class="primary" :disabled="playerPackageSubmitting" @click="confirmPlayerPackage">{{ playerPackageSubmitting ? '入账中…' : '确认已收款并发卡' }}</button></div>
     </div></div>
     <div v-if="settlePrompt" class="modal-bg"><div class="modal">
-      <div class="modal-head"><b>本桌仅剩一名玩家</b></div>
-      <p class="muted">其他玩家已掉落，是否现在结算？排名将按掉落顺序自动计算。</p>
+      <div class="modal-head"><b>{{ isMttBattle ? '全场仅剩一名玩家' : '本桌仅剩一名玩家' }}</b></div>
+      <p class="muted">其他玩家已掉落，是否现在结算？排名将按{{ isMttBattle ? '全场' : '本桌' }}掉落顺序自动计算。</p>
       <div class="modal-actions"><button @click="settlePrompt=false">稍后结算</button><button class="primary" @click="openSettlement">现在结算</button></div>
     </div></div>
     <div v-if="settleOpen" class="modal-bg" @click.self="!settleSubmitting && (settleOpen=false)"><div class="modal">
-      <div class="modal-head"><b>{{ singleTableSettlement ? '单桌自动排名预览' : '按最新玩家名单结算' }}</b><button class="ghost" :disabled="settleSubmitting" @click="settleOpen=false">关闭</button></div>
-      <p class="muted">{{ singleTableSettlement ? '名次由服务端按掉落记录计算；积分和奖品来自本场模板。确认时服务端会重新核对。' : '填写需要记录的名次和得分；留空名次的玩家不参与本次排名，名次不可重复。' }}</p>
-      <div class="settle-row" v-for="r in settleRows" :key="r.sid"><b>{{ r.name }}</b><template v-if="singleTableSettlement"><span>第 {{ r.rank }} 名</span><span>{{ r.score }} 积分</span></template><template v-else><input v-model.number="r.rank" type="number" min="1" step="1" placeholder="名次" /><input v-model.number="r.score" type="number" min="0" step="1" placeholder="得分" /></template></div>
+      <div class="modal-head"><b>{{ isMttBattle ? 'MTT 全场自动排名预览' : singleTableSettlement ? '单桌自动排名预览' : '按最新玩家名单结算' }}</b><button class="ghost" :disabled="settleSubmitting" @click="settleOpen=false">关闭</button></div>
+      <p class="muted">{{ automaticSettlement ? '名次由服务端按掉落记录计算；积分和奖品来自本场模板。确认时服务端会重新核对。' : '填写需要记录的名次和得分；留空名次的玩家不参与本次排名，名次不可重复。' }}</p>
+      <div class="settle-row" v-for="r in settleRows" :key="r.sid"><b>{{ r.name }}</b><template v-if="automaticSettlement"><span>第 {{ r.rank }} 名</span><span>{{ r.score }} 积分</span></template><template v-else><input v-model.number="r.rank" type="number" min="1" step="1" placeholder="名次" /><input v-model.number="r.score" type="number" min="0" step="1" placeholder="得分" /></template></div>
       <button class="primary" :disabled="settleSubmitting" @click="submitSettlement">{{ settleSubmitting ? '结算中…' : '确认结算，结算后只读' }}</button>
     </div></div>
 
@@ -1120,4 +1243,13 @@ h1{font-size:32px;margin:8px 0 4px}.login p{color:var(--st-muted);font-size:12px
 .player-package-section{border-top:1px solid #3a3024;margin-top:14px;padding-top:12px}.player-package-section h3{font-size:13px;color:#e8c47a;margin:0 0 8px}.player-package-choice{width:100%;min-height:62px;display:flex;align-items:center;justify-content:space-between;gap:10px;text-align:left;margin-top:10px;padding:10px 12px;border:1px solid #5a4a30;border-radius:8px;background:#211a12;color:#f4ede1}.player-package-choice b,.player-package-choice small{display:block}.player-package-choice b{font-size:12px}.player-package-choice small{font-size:10px;color:#b7a58d;margin-top:4px}.player-package-choice strong{font-size:12px;color:#f1cf78;white-space:nowrap}.package-confirm-bg{z-index:40}.package-confirm-bg .confirm{line-height:1.7;margin:14px 0}.package-confirm-bg .muted{line-height:1.7;margin-bottom:12px}
 .dealer-table-seat small.dealer-seat-event-counts{white-space:normal;line-height:1.15;color:#b5d8bd;text-overflow:clip}
 .battle-pages{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;margin:4px 0 14px;border:1px solid #3a3024;border-radius:10px;background:#100e0d}.battle-pages button{min-height:44px;border:0;border-radius:7px;background:transparent;color:#9c9489;font-size:12px}.battle-pages button.on{background:#2a2117;color:#f0d49b;font-weight:700}.clock-page{min-height:65dvh}.clock-top{display:flex;justify-content:space-between;align-items:center;gap:10px;color:#d9c49f;font-size:12px;margin-bottom:10px}.clock-top button{min-height:40px;padding:0 12px;background:#1b1916;color:#cfc7bb;border:1px solid #3d3d3d;border-radius:7px}.clock-card{padding:18px;border:1px solid #665032;border-radius:16px;background:radial-gradient(circle at 50% 30%,#302315 0%,#17120e 56%,#0e0c0b 100%);box-shadow:0 18px 40px #0007}.clock-status{display:flex;justify-content:space-between;gap:8px;color:#d5ad74;font-size:11px}.clock-status span:last-child{color:#a69b89}.clock-main{text-align:center;padding:34px 0 28px}.clock-main small{display:block;color:#e5c484;font-size:17px}.clock-main strong{display:block;color:#f5e6c4;font-size:clamp(58px,17vw,86px);font-variant-numeric:tabular-nums;font-family:var(--st-mono),monospace;letter-spacing:-.06em;line-height:1.2}.clock-main span{font-size:11px;color:#9c9489}.clock-blinds{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.clock-blinds div{padding:11px 5px;text-align:center;border:1px solid #4c3828;border-radius:9px;background:#0d0c0b}.clock-blinds small{display:block;color:#9c9489;font-size:10px}.clock-blinds b{display:block;margin-top:4px;color:#f2d49a;font-size:21px}.clock-break{text-align:center;font-size:19px;color:#e5c484}.clock-next{display:flex;justify-content:space-between;gap:10px;align-items:center;margin-top:16px;padding-top:14px;border-top:1px solid #4c3828;font-size:11px}.clock-next span{color:#9c9489}.clock-next b{color:#d7c5a2;text-align:right}.clock-controls{display:grid;gap:8px;margin-top:14px}.clock-controls>div{display:grid;grid-template-columns:1fr 1fr;gap:8px}.clock-controls button{min-height:48px;border:1px solid #5a4a30;border-radius:8px;background:#211a13;color:#e8d3ad;font-size:12px}.clock-controls button.clock-primary{background:#c9aa6e;color:#1b150b;font-weight:800}.clock-controls button:disabled{opacity:.5}.clock-controls p,.clock-swipe-hint{color:#8f8578;text-align:center;font-size:10px;line-height:1.5}.clock-swipe-hint{margin:18px 0}
+</style>
+<style>
+.mtt-room-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin:12px 0}
+.mtt-room-tabs button{min-width:0;text-align:left;min-height:64px;padding:9px;border:1px solid #49352a;border-radius:9px;background:#16110f;color:#f0dfc7}
+.mtt-room-tabs button.on{border-color:#cfaa69;background:#2b2116;box-shadow:inset 0 0 0 1px #a7834a}
+.mtt-room-tabs b,.mtt-room-tabs small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mtt-room-tabs b{font-size:12px}.mtt-room-tabs small{margin-top:6px;color:#a99b88;font-size:10px}
+.mtt-plan-panel{margin:8px 0}.mtt-plan-panel summary{cursor:pointer;font-size:13px;font-weight:700;color:#e8d3ad}.mtt-plan-panel summary .tag-gold{margin-left:7px}.mtt-plan-panel>p{line-height:1.6}.mtt-plan-panel .st-select{width:100%;margin:6px 0 10px}.mtt-plan-player{display:flex;align-items:center;gap:8px;padding:8px 0;border-top:1px solid #343438}.mtt-plan-player span{flex:1;min-width:0}.mtt-plan-player b,.mtt-plan-player small{display:block;overflow:hidden;text-overflow:ellipsis}.mtt-plan-player b{font-size:12px}.mtt-plan-player small{font-size:9px;color:#9c9489;margin-top:3px}.mtt-plan-player .st-select{width:130px;margin:0}.mtt-plan-list{border:1px solid #5a4a30;border-radius:8px;padding:9px;margin:10px 0}.mtt-plan-list>b{font-size:11px;color:#d5ad74}.mtt-plan-list div{font-size:10px;color:#cfc7bb;padding:6px 0;border-top:1px solid #343438}.mtt-plan-list span,.dealer-seat-move-text{color:#e8bd72}
+.mtt-controller-actions{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin:8px 0}.mtt-controller-actions button{min-height:44px;padding:7px;border:1px solid #ad8952;border-radius:8px;background:#2a2117;color:#e8d3ad;font-size:11px}.mtt-controller-actions button:first-child{background:#c9aa6e;color:#1b150b;font-weight:700}.mtt-close-row{display:flex;align-items:center;gap:8px;padding:9px 0;border-top:1px solid #343438}.mtt-close-row span{flex:1}.mtt-close-row b,.mtt-close-row small{display:block}.mtt-close-row b{font-size:12px}.mtt-close-row small{font-size:10px;color:#9c9489;margin-top:4px}.mtt-close-row button{min-width:96px}.mtt-plan-list button{margin-top:4px}
 </style>

@@ -20,7 +20,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
-/** One server-owned clock per single-table battle. Time is derived from persisted anchors, never written per second. */
+/** One server-owned clock per battle. Time is derived from persisted anchors, never written per second. */
 @Service
 public class BattleClockService {
     public record Stage(String kind, int level, int durationSeconds, long smallBlind, long bigBlind, long ante) {}
@@ -150,9 +150,14 @@ public class BattleClockService {
         List<MembershipView> roles = memberships.listByUser(TenantContext.tenantId(), TenantContext.userId());
         boolean manager = roles.stream().anyMatch(r -> Objects.equals(r.storeId, TenantContext.storeId())
                 && List.of("MANAGER", "OWNER").contains(r.roleKey));
-        if (manager) return;
+        if (manager) {
+            if (number(battle.get("tableCount")) > 1
+                    && !Objects.equals(((Number) battle.get("createdBy")).longValue(), TenantContext.userId()))
+                throw new BusinessException(ErrorCode.FORBIDDEN, "仅创建本场比赛的总控店长可控制时钟");
+            return;
+        }
         boolean dealer = roles.stream().anyMatch(r -> Objects.equals(r.storeId, TenantContext.storeId()) && "DEALER".equals(r.roleKey));
-        if (!dealer || "MTT".equalsIgnoreCase(String.valueOf(battle.get("battleType"))))
+        if (!dealer || number(battle.get("tableCount")) > 1)
             throw new BusinessException(ErrorCode.FORBIDDEN, "该比赛时钟只能由店长控制");
         Integer assigned = jdbc.queryForObject("SELECT COUNT(1) FROM bt_dealer_table_assignment " +
                         "WHERE tenant_id=? AND store_id=? AND battle_id=? AND table_id=? AND dealer_id=? AND ended_at IS NULL",
@@ -161,7 +166,7 @@ public class BattleClockService {
     }
 
     private Map<String, Object> battle(Long id, boolean lock) {
-        List<Map<String, Object>> rows = jdbc.queryForList("SELECT b.id,b.status,b.snapshot_json AS snapshotJson,b.start_time AS startTime," +
+        List<Map<String, Object>> rows = jdbc.queryForList("SELECT b.id,b.status,b.created_by AS createdBy,b.snapshot_json AS snapshotJson,b.start_time AS startTime," +
                         "b.end_time AS endTime,t.battle_type AS battleType," +
                         "(SELECT COUNT(1) FROM bt_battle_table x WHERE x.battle_id=b.id AND x.deleted_at IS NULL) AS tableCount," +
                         "(SELECT x.id FROM bt_battle_table x WHERE x.battle_id=b.id AND x.deleted_at IS NULL LIMIT 1) AS tableId " +
@@ -169,7 +174,6 @@ public class BattleClockService {
                         "AND b.deleted_at IS NULL" + (lock ? " FOR UPDATE" : ""), id, TenantContext.tenantId(), TenantContext.storeId());
         if (rows.isEmpty()) throw new BusinessException(ErrorCode.NOT_FOUND, "比赛不存在");
         Map<String, Object> battle = rows.get(0);
-        if (number(battle.get("tableCount")) != 1) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "本期仅支持单桌比赛时钟");
         return battle;
     }
 

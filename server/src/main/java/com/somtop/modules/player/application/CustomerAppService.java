@@ -96,7 +96,7 @@ public class CustomerAppService {
             List<Map<String, Object>> battleRows = jdbc.queryForList(
                     "SELECT b.id AS battleId,b.name AS battleName,b.status AS battleStatus,t.id AS tableId,t.table_name AS tableName " +
                             "FROM bt_battle_table t JOIN bt_battle b ON b.id=t.battle_id AND b.tenant_id=t.tenant_id AND b.store_id=t.store_id " +
-                            "WHERE t.room_id=? AND t.tenant_id=? AND t.store_id=? AND t.deleted_at IS NULL AND b.deleted_at IS NULL " +
+                            "WHERE t.room_id=? AND t.tenant_id=? AND t.store_id=? AND t.deleted_at IS NULL AND t.closed_at IS NULL AND b.deleted_at IS NULL " +
                             "AND b.status IN (0,1,2) ORDER BY b.id DESC LIMIT 1", roomId, tenantId, id);
             List<Map<String, Object>> seats = new ArrayList<>();
             if (battleRows.isEmpty()) {
@@ -203,7 +203,7 @@ public class CustomerAppService {
                 }
             } catch (Exception ignored) { /* Older battles may have no usable snapshot. */ }
         }
-        List<Map<String, Object>> tables = jdbc.queryForList("SELECT id,room_id AS roomId,table_name AS tableName,seat_count AS seatCount FROM bt_battle_table WHERE battle_id=? AND tenant_id=? AND store_id=? AND deleted_at IS NULL ORDER BY id", id, TenantContext.tenantId(), TenantContext.storeId());
+        List<Map<String, Object>> tables = jdbc.queryForList("SELECT id,room_id AS roomId,table_name AS tableName,seat_count AS seatCount,closed_at AS closedAt FROM bt_battle_table WHERE battle_id=? AND tenant_id=? AND store_id=? AND deleted_at IS NULL ORDER BY id", id, TenantContext.tenantId(), TenantContext.storeId());
         List<Map<String, Object>> players = jdbc.queryForList("SELECT p.name,bp.table_id AS tableId,bp.seat_no AS seatNo,bp.status,bp.ticket_status AS ticketStatus,(p.customer_id=?) AS isMe," +
                 "CASE WHEN p.customer_id=? THEN bp.chips END AS chips,CASE WHEN p.customer_id=? THEN bp.rebuy_count END AS rebuyCount," +
                 "CASE WHEN p.customer_id=? THEN bp.add_on_count END AS addOnCount,CASE WHEN p.customer_id=? THEN bp.rank_no END AS rankNo," +
@@ -225,14 +225,29 @@ public class CustomerAppService {
 
     public Map<String, Object> seat(Long roomId, Integer seatNo) {
         if (roomId == null || seatNo == null || roomId <= 0 || seatNo <= 0) throw new BusinessException(com.somtop.common.api.ErrorCode.BAD_REQUEST, "桌位码无效");
+        PlayerEntity me = playerMapper.findByCustomer(TenantContext.tenantId(), TenantContext.storeId(), TenantContext.userId());
+        long myPlayerId = me == null ? -1L : me.id;
+        List<Map<String, Object>> planned = jdbc.queryForList("SELECT dest.room_id AS roomId,dest.table_name AS tableName " +
+                        "FROM bt_mtt_move_plan mp JOIN bt_battle b ON b.id=mp.battle_id " +
+                        "JOIN bt_battle_table dest ON dest.id=mp.to_table_id " +
+                        "WHERE mp.tenant_id=? AND mp.store_id=? AND mp.player_id=? AND mp.status='PENDING' " +
+                        "AND b.status=2 AND b.deleted_at IS NULL AND dest.closed_at IS NULL " +
+                        "ORDER BY mp.id DESC LIMIT 1", TenantContext.tenantId(), TenantContext.storeId(), myPlayerId);
+        if (!planned.isEmpty() && !roomId.equals(((Number) planned.get(0).get("roomId")).longValue()))
+            return Map.of("found", false, "moveHint", "店长安排你前往" + planned.get(0).get("tableName") + "，请扫描该桌空座码");
         List<Map<String, Object>> rows = jdbc.queryForList("SELECT b.id AS battleId,b.name AS battleName,b.status,t.id AS tableId,t.table_name AS tableName,bp.seat_no AS seatNo,bp.id AS occupancyId,p.name " +
                 "FROM bt_battle_table t JOIN bt_battle b ON b.id=t.battle_id LEFT JOIN bt_battle_player bp ON bp.table_id=t.id AND bp.seat_no=? AND bp.status IN (1,5) AND bp.deleted_at IS NULL " +
-                "LEFT JOIN as_player p ON p.id=bp.player_id WHERE t.room_id=? AND t.tenant_id=? AND t.store_id=? AND t.deleted_at IS NULL AND t.seat_count>=? AND b.status=1 AND b.deleted_at IS NULL ORDER BY b.id DESC LIMIT 1", seatNo, roomId, TenantContext.tenantId(), TenantContext.storeId(), seatNo);
-        if (rows.isEmpty()) return Map.of("found", false);
+                "LEFT JOIN as_player p ON p.id=bp.player_id WHERE t.room_id=? AND t.tenant_id=? AND t.store_id=? AND t.deleted_at IS NULL AND t.closed_at IS NULL AND t.seat_count>=? " +
+                "AND (b.status=1 OR (b.status=2 AND EXISTS (SELECT 1 FROM bt_mtt_move_plan mp WHERE mp.tenant_id=b.tenant_id " +
+                "AND mp.store_id=b.store_id AND mp.battle_id=b.id AND mp.player_id=? AND mp.to_table_id=t.id AND mp.status='PENDING'))) " +
+                "AND b.deleted_at IS NULL ORDER BY b.status=2 DESC,b.id DESC LIMIT 1", seatNo, roomId, TenantContext.tenantId(), TenantContext.storeId(), seatNo, myPlayerId);
+        if (rows.isEmpty()) return planned.isEmpty() ? Map.of("found", false)
+                : Map.of("found", false, "moveHint", "请扫描" + planned.get(0).get("tableName") + "的有效空座码");
         Map<String, Object> row = new HashMap<>(rows.get(0));
         row.remove("occupancyId");
         row.put("found", true);
         row.put("occupied", rows.get(0).get("occupancyId") != null);
+        row.put("moveAllowed", ((Number) row.get("status")).intValue() == 2);
         return row;
     }
 

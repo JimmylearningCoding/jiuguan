@@ -47,6 +47,45 @@ public class BattleController {
     @PreAuthorize("@perm.has('battle:view')")
     public ApiResult<BattleDetailVO> detail(@PathVariable Long id) { return ApiResult.ok(service.detail(id)); }
 
+    @GetMapping("/{id}/move-plans")
+    @PreAuthorize("@perm.has('battle:view')")
+    public ApiResult<List<Map<String, Object>>> movePlans(@PathVariable Long id) {
+        return ApiResult.ok(service.movePlans(id));
+    }
+
+    @PostMapping("/{id}/move-plans")
+    @PreAuthorize("@perm.has('battle:create')")
+    public ApiResult<List<Map<String, Object>>> createMovePlan(@PathVariable Long id,
+            @Valid @RequestBody MttMovePlanRequest request) {
+        return ApiResult.ok(service.createMovePlan(id, request));
+    }
+
+    @PostMapping("/{id}/move-plans/{planId}/cancel")
+    @PreAuthorize("@perm.has('battle:create')")
+    public ApiResult<List<Map<String, Object>>> cancelMovePlan(@PathVariable Long id, @PathVariable Long planId,
+            @RequestBody Map<String, String> request) {
+        return ApiResult.ok(service.cancelMovePlan(id, planId, request.get("reason")));
+    }
+
+    @PostMapping("/{id}/tables/{tableId}/close-move")
+    @PreAuthorize("@perm.has('battle:create')")
+    public ApiResult<BattleDetailVO> closeMoveSource(@PathVariable Long id, @PathVariable Long tableId) {
+        return ApiResult.ok(service.closeMoveSource(id, tableId));
+    }
+
+    @GetMapping("/{id}/settlement/mtt-preview")
+    @PreAuthorize("@perm.has('battle:settle')")
+    public ApiResult<SingleTableSettlementPreview> mttSettlementPreview(@PathVariable Long id) {
+        return ApiResult.ok(service.previewMttSettlement(id));
+    }
+
+    @PostMapping("/{id}/settlement/mtt-auto")
+    @PreAuthorize("@perm.has('battle:settle')")
+    public ApiResult<BattleDetailVO> settleMttAuto(@PathVariable Long id,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idemKey) {
+        return ApiResult.ok(service.settleMttAuto(id, idemKey));
+    }
+
     @GetMapping("/{id}/table-assignments")
     @PreAuthorize("@perm.has('battle:view')")
     public ApiResult<TableAssignmentBoardVO> assignments(@PathVariable Long id) {

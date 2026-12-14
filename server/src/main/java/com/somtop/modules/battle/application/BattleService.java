@@ -96,7 +96,7 @@ public class BattleService {
         BattleEntity battle = battleMapper.findOne(id, TenantContext.tenantId(), TenantContext.storeId());
         if (battle == null) throw new BusinessException(ErrorCode.NOT_FOUND, "比赛不存在");
         List<BattleTableVO> tables = tableMapper.listByBattle(TenantContext.tenantId(), TenantContext.storeId(), id)
-                .stream().map(t -> new BattleTableVO(t.id, t.roomId, t.tableName, t.seatCount)).toList();
+                .stream().map(t -> new BattleTableVO(t.id, t.roomId, t.tableName, t.seatCount, t.closedAt)).toList();
         JsonNode snapshot = parse(battle.snapshotJson);
         JsonNode config = snapshot.path("config");
         List<BattlePlayerView> playerRows = playerMapper.listByBattle(TenantContext.tenantId(), TenantContext.storeId(), id);
@@ -107,7 +107,120 @@ public class BattleService {
                 balances.getOrDefault(p.playerId, 0L), pendingSeconds(p.status, p.seatedAt))).toList();
         List<Long> roomIds = new ArrayList<>();
         snapshot.path("roomIds").forEach(n -> roomIds.add(n.asLong()));
-        return new BattleDetailVO(toVO(battle), tables, players, config, roomIds);
+        return new BattleDetailVO(toVO(battle), tables, players, config, roomIds, battle.createdBy);
+    }
+
+    public List<Map<String, Object>> movePlans(Long id) {
+        BattleEntity battle = battleMapper.findOne(id, TenantContext.tenantId(), TenantContext.storeId());
+        if (battle == null) throw new BusinessException(ErrorCode.NOT_FOUND, "比赛不存在");
+        return jdbc.queryForList("SELECT mp.id,mp.player_id AS playerId,p.sid,p.name,mp.from_table_id AS fromTableId," +
+                        "src.table_name AS fromTableName,mp.from_seat_no AS fromSeatNo,mp.to_table_id AS toTableId," +
+                        "dest.table_name AS toTableName,mp.status,mp.created_at AS createdAt,mp.completed_at AS completedAt " +
+                        "FROM bt_mtt_move_plan mp JOIN as_player p ON p.id=mp.player_id " +
+                        "JOIN bt_battle_table src ON src.id=mp.from_table_id JOIN bt_battle_table dest ON dest.id=mp.to_table_id " +
+                        "WHERE mp.tenant_id=? AND mp.store_id=? AND mp.battle_id=? ORDER BY mp.id DESC LIMIT 100",
+                TenantContext.tenantId(), TenantContext.storeId(), id);
+    }
+
+    @Transactional
+    public List<Map<String, Object>> createMovePlan(Long id, MttMovePlanRequest request) {
+        BattleEntity battle = lock(id);
+        requireStatus(battle, 2, "只有进行中的 MTT 可安排迁座");
+        requireMultiController(battle);
+        List<BattleTableEntity> tables = tableMapper.listByBattle(battle.tenantId, battle.storeId, id);
+        if (tables.size() < 2 || !"multi".equalsIgnoreCase(parse(battle.snapshotJson).path("config").path("tableMode").asText()))
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "只有多桌比赛可安排拼桌");
+        Map<Long, BattleTableEntity> byId = tables.stream().collect(Collectors.toMap(t -> t.id, t -> t));
+        if (!byId.containsKey(request.sourceTableId()) || byId.get(request.sourceTableId()).closedAt != null)
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "来源桌不属于本场比赛");
+        Integer pending = jdbc.queryForObject("SELECT COUNT(*) FROM bt_mtt_move_plan WHERE tenant_id=? AND store_id=? " +
+                        "AND battle_id=? AND status='PENDING'", Integer.class, battle.tenantId, battle.storeId, id);
+        if (pending != null && pending > 0)
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "上一轮拼桌仍有人未迁座，请先完成或处理上一轮计划");
+        List<BattlePlayerView> seated = playerMapper.listByBattle(battle.tenantId, battle.storeId, id).stream()
+                .filter(p -> Objects.equals(p.status, 1) && p.tableId != null).toList();
+        List<BattlePlayerView> source = seated.stream().filter(p -> Objects.equals(p.tableId, request.sourceTableId())).toList();
+        if (source.isEmpty() || request.targets() == null || request.targets().size() != source.size())
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "必须为来源桌每位在场玩家指定目标桌");
+        Map<Long, BattlePlayerView> sourceByPlayer = source.stream().collect(Collectors.toMap(p -> p.playerId, p -> p));
+        Map<Long, Integer> counts = new HashMap<>();
+        for (BattlePlayerView p : seated) counts.merge(p.tableId, 1, Integer::sum);
+        Set<Long> assigned = new HashSet<>();
+        for (MttMoveTarget target : request.targets()) {
+            if (target == null || target.playerId() == null || !assigned.add(target.playerId())
+                    || !sourceByPlayer.containsKey(target.playerId()))
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "拼桌名单包含重复或非来源桌玩家");
+            BattleTableEntity table = byId.get(target.tableId());
+            if (table == null || table.closedAt != null || Objects.equals(table.id, request.sourceTableId()))
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "目标桌必须是本场其他牌桌");
+            int count = counts.merge(table.id, 1, Integer::sum);
+            if (count > table.seatCount)
+                throw new BusinessException(ErrorCode.BUSINESS_ERROR, table.tableName + "空座不足，无法容纳本次迁入玩家");
+        }
+        for (MttMoveTarget target : request.targets()) {
+            BattlePlayerView p = sourceByPlayer.get(target.playerId());
+            jdbc.update("INSERT INTO bt_mtt_move_plan(tenant_id,store_id,battle_id,player_id,from_table_id," +
+                            "from_seat_no,to_table_id,status) VALUES(?,?,?,?,?,?,?,'PENDING')",
+                    battle.tenantId, battle.storeId, id, p.playerId, request.sourceTableId(), p.seatNo, target.tableId());
+            action(id, p.playerId, "MTT_MOVE_PLANNED", Map.of("fromTableId", request.sourceTableId(),
+                    "fromSeatNo", p.seatNo, "toTableId", target.tableId()), null);
+        }
+        auditService.record("BATTLE_MTT_MOVE_PLAN", "BATTLE", id, 1,
+                Map.of("sourceTableId", request.sourceTableId(), "playerCount", source.size()));
+        return movePlans(id);
+    }
+
+    @Transactional
+    public BattleDetailVO closeMoveSource(Long id, Long sourceTableId) {
+        BattleEntity battle = lock(id);
+        requireStatus(battle, 2, "只有进行中的 MTT 可完成拼桌");
+        requireMultiController(battle);
+        BattleTableEntity source = tableMapper.lockOne(sourceTableId, battle.tenantId, battle.storeId, id);
+        if (source == null) throw new BusinessException(ErrorCode.NOT_FOUND, "来源桌不属于本场比赛");
+        if (source.closedAt != null) return detail(id);
+        Integer plans = jdbc.queryForObject("SELECT COUNT(*) FROM bt_mtt_move_plan WHERE tenant_id=? AND store_id=? " +
+                        "AND battle_id=? AND from_table_id=?", Integer.class,
+                battle.tenantId, battle.storeId, id, sourceTableId);
+        if (plans == null || plans == 0)
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "这张桌尚无拼桌计划");
+        Integer pending = jdbc.queryForObject("SELECT COUNT(*) FROM bt_mtt_move_plan WHERE tenant_id=? AND store_id=? " +
+                        "AND battle_id=? AND from_table_id=? AND status='PENDING'", Integer.class,
+                battle.tenantId, battle.storeId, id, sourceTableId);
+        if (pending != null && pending > 0)
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "仍有玩家未扫码到位，请先完成或处理迁座计划");
+        Integer occupied = jdbc.queryForObject("SELECT COUNT(*) FROM bt_battle_player WHERE tenant_id=? AND store_id=? " +
+                        "AND battle_id=? AND table_id=? AND status IN (1,5) AND deleted_at IS NULL", Integer.class,
+                battle.tenantId, battle.storeId, id, sourceTableId);
+        if (occupied != null && occupied > 0)
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "来源桌仍有玩家，请先迁座或按现场规则处理");
+        jdbc.update("UPDATE bt_battle_table SET closed_at=NOW(3),closed_by=?,version=version+1 " +
+                        "WHERE id=? AND tenant_id=? AND store_id=? AND battle_id=? AND closed_at IS NULL",
+                TenantContext.userId(), sourceTableId, battle.tenantId, battle.storeId, id);
+        jdbc.update("UPDATE bt_dealer_table_assignment SET ended_at=NOW(3),ended_by=?,end_reason='MTT_TABLE_CLOSED' " +
+                        "WHERE tenant_id=? AND store_id=? AND battle_id=? AND table_id=? AND ended_at IS NULL",
+                TenantContext.userId(), battle.tenantId, battle.storeId, id, sourceTableId);
+        action(id, null, "MTT_TABLE_CLOSED", Map.of("tableId", sourceTableId), null);
+        auditService.record("BATTLE_MTT_TABLE_CLOSED", "BATTLE", id, 1, Map.of("tableId", sourceTableId));
+        return detail(id);
+    }
+
+    @Transactional
+    public List<Map<String, Object>> cancelMovePlan(Long id, Long planId, String reason) {
+        BattleEntity battle = lock(id);
+        requireStatus(battle, 2, "只有进行中的 MTT 可处理迁座计划");
+        requireMultiController(battle);
+        if (reason == null || reason.isBlank() || reason.length() > 200)
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "请填写 1–200 字取消原因");
+        List<Map<String, Object>> plans = jdbc.queryForList("SELECT id,player_id,from_table_id FROM bt_mtt_move_plan " +
+                        "WHERE id=? AND tenant_id=? AND store_id=? AND battle_id=? AND status='PENDING' FOR UPDATE",
+                planId, battle.tenantId, battle.storeId, id);
+        if (plans.size() != 1) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "该迁座计划已完成或不存在");
+        jdbc.update("UPDATE bt_mtt_move_plan SET status='CANCELLED' WHERE id=? AND status='PENDING'", planId);
+        long playerId = ((Number) plans.get(0).get("player_id")).longValue();
+        action(id, playerId, "MTT_MOVE_CANCELLED", Map.of("planId", planId, "reason", reason.trim()), null);
+        auditService.record("BATTLE_MTT_MOVE_CANCELLED", "BATTLE", id, 1,
+                Map.of("planId", planId, "playerId", playerId, "reason", reason.trim()));
+        return movePlans(id);
     }
 
     private Map<Long, Long> gameCardBalances(List<BattlePlayerView> players, long itemId) {
@@ -154,6 +267,10 @@ public class BattleService {
         if (("SINGLE".equalsIgnoreCase(template.tableMode) && req.roomIds().size() != 1)
                 || ("MULTI".equalsIgnoreCase(template.tableMode) && req.roomIds().size() < 2)) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "牌桌数量与比赛模板不符");
+        }
+        if (("MULTI".equalsIgnoreCase(template.tableMode) || "MTT".equalsIgnoreCase(template.battleType))
+                && !isManagerOrOwner()) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "多桌比赛只能由店长或老板创建");
         }
         if (req.openTime() != null && req.startTime() != null && !req.startTime().isAfter(req.openTime())) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "开局时间必须晚于开放报名时间");
@@ -218,6 +335,7 @@ public class BattleService {
     @Transactional
     public BattleDetailVO open(Long id) {
         BattleEntity battle = lock(id);
+        requireMultiController(battle);
         requireStatus(battle, 0, "只有未开始比赛可开放落座");
         battle.status = 1;
         if (battle.openTime == null) battle.openTime = LocalDateTime.now();
@@ -229,6 +347,7 @@ public class BattleService {
     @Transactional
     public BattleDetailVO start(Long id) {
         BattleEntity battle = lock(id);
+        requireMultiController(battle);
         requireStatus(battle, 1, "只有开放落座中的比赛可开局");
         if (playerMapper.countPendingCard(TenantContext.tenantId(), TenantContext.storeId(), id) > 0) {
             throw new BusinessException(ErrorCode.BUSINESS_ERROR, "仍有待付游戏卡的占座玩家，请先处理后开赛");
@@ -260,6 +379,10 @@ public class BattleService {
     @Transactional
     public void reserveCustomerSeat(Long id, SeatRequest req, Long roomId) {
         BattleEntity battle = lock(id);
+        if (battle.status == 2) {
+            moveCustomerSeat(battle, req, roomId);
+            return;
+        }
         requireStatus(battle, 1, "只有开放落座中的比赛可扫码占座");
         if (battle.startTime != null && !LocalDateTime.now().isBefore(battle.startTime)) {
             throw new BusinessException(ErrorCode.BUSINESS_ERROR, "报名已截止");
@@ -325,6 +448,48 @@ public class BattleService {
         action(id, player.id, "SEAT_PENDING", Map.of("tableId", table.id, "seatNo", req.seatNo()), null);
         auditService.record("BATTLE_SEAT_PENDING", "BATTLE", id, 1,
                 Map.of("playerId", player.id, "tableId", table.id, "seatNo", req.seatNo()));
+    }
+
+    /** A running MTT move is completed only when the player scans a vacant seat on the planned table. */
+    private void moveCustomerSeat(BattleEntity battle, SeatRequest req, Long roomId) {
+        if (!"multi".equalsIgnoreCase(parse(battle.snapshotJson).path("config").path("tableMode").asText()))
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "进行中的单桌比赛不可扫码换座");
+        PlayerEntity player = appPlayerMapper.findByCustomer(TenantContext.tenantId(), TenantContext.storeId(), TenantContext.userId());
+        if (player == null) throw new BusinessException(ErrorCode.NOT_FOUND, "玩家资产尚未开通");
+        BattlePlayerEntity bp = playerMapper.lock(TenantContext.tenantId(), TenantContext.storeId(), battle.id, player.id);
+        if (bp == null || !Objects.equals(bp.status, 1) || bp.tableId == null)
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "只有本场正在游戏中的玩家可迁座");
+        BattleTableEntity target = tableMapper.lockOne(req.tableId(), TenantContext.tenantId(), TenantContext.storeId(), battle.id);
+        if (target == null || target.closedAt != null || !Objects.equals(target.roomId, roomId))
+            throw new BusinessException(ErrorCode.NOT_FOUND, "目标牌桌不属于本场比赛");
+        if (req.seatNo() == null || req.seatNo() < 1 || req.seatNo() > target.seatCount)
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "座位号越界");
+        if (Objects.equals(bp.tableId, target.id) && Objects.equals(bp.seatNo, req.seatNo())) return;
+        List<Map<String, Object>> plans = jdbc.queryForList("SELECT id,from_table_id,from_seat_no,to_table_id,status " +
+                        "FROM bt_mtt_move_plan WHERE tenant_id=? AND store_id=? AND battle_id=? AND player_id=? " +
+                        "AND status='PENDING' ORDER BY id DESC LIMIT 1 FOR UPDATE",
+                TenantContext.tenantId(), TenantContext.storeId(), battle.id, player.id);
+        if (plans.size() != 1 || !"PENDING".equals(plans.get(0).get("status")))
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "店长尚未安排迁座，请先确认目标牌桌");
+        Map<String, Object> plan = plans.get(0);
+        long sourceTableId = ((Number) plan.get("from_table_id")).longValue();
+        int sourceSeatNo = ((Number) plan.get("from_seat_no")).intValue();
+        if (!Objects.equals(bp.tableId, sourceTableId) || !Objects.equals(bp.seatNo, sourceSeatNo)
+                || !Objects.equals(target.id, ((Number) plan.get("to_table_id")).longValue()))
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "迁座计划与当前座位或目标牌桌不一致");
+        if (!playerMapper.lockOccupiedSeat(TenantContext.tenantId(), TenantContext.storeId(), battle.id,
+                target.id, req.seatNo()).isEmpty())
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "目标座位已占用，请扫描同桌其他空座");
+        bp.tableId = target.id;
+        bp.seatNo = req.seatNo();
+        bp.seatedAt = LocalDateTime.now();
+        playerMapper.updateById(bp);
+        jdbc.update("UPDATE bt_mtt_move_plan SET status='COMPLETED',completed_at=NOW(3) WHERE id=? AND status='PENDING'",
+                plan.get("id"));
+        action(battle.id, player.id, "MTT_MOVE", Map.of("fromTableId", sourceTableId,
+                "fromSeatNo", sourceSeatNo, "toTableId", target.id, "toSeatNo", req.seatNo()), null);
+        auditService.record("BATTLE_MTT_MOVE", "BATTLE", battle.id, 1, Map.of("playerId", player.id,
+                "fromTableId", sourceTableId, "toTableId", target.id, "toSeatNo", req.seatNo()));
     }
 
     private BattleDetailVO joinPlayer(Long id, PlayerEntity player, boolean selfService) {
@@ -671,6 +836,46 @@ public class BattleService {
         return singleTableSettlement(battle);
     }
 
+    public SingleTableSettlementPreview previewMttSettlement(Long id) {
+        BattleEntity battle = battleMapper.findOne(id, TenantContext.tenantId(), TenantContext.storeId());
+        if (battle == null) throw new BusinessException(ErrorCode.NOT_FOUND, "比赛不存在");
+        requireMultiController(battle);
+        return mttSettlement(battle);
+    }
+
+    @Transactional
+    public BattleDetailVO settleMttAuto(Long id, String idemKey) {
+        requireIdemKey(idemKey);
+        BattleEntity battle = lock(id);
+        requireMultiController(battle);
+        BattleActionEntity previous = actionMapper.findByIdem(idemKey);
+        if (previous != null) {
+            if (!Objects.equals(previous.tenantId, TenantContext.tenantId())
+                    || !Objects.equals(previous.storeId, TenantContext.storeId())
+                    || !Objects.equals(previous.battleId, id) || !"SETTLE".equals(previous.actionType)
+                    || !parse(previous.payloadJson).path("auto").asBoolean(false))
+                throw new BusinessException(ErrorCode.IDEMPOTENT_CONFLICT, "幂等键已被其他操作使用");
+            return detail(id);
+        }
+        SingleTableSettlementPreview preview = mttSettlement(battle);
+        SettlementRequest req = new SettlementRequest(preview.players().stream()
+                .map(row -> new RankInput(row.sid(), row.rank(), row.score())).toList());
+        return settleValidated(id, battle, req, idemKey, true);
+    }
+
+    private SingleTableSettlementPreview mttSettlement(BattleEntity battle) {
+        requireStatus(battle, 2, "只有进行中的比赛可结算");
+        if (tableMapper.listByBattle(TenantContext.tenantId(), TenantContext.storeId(), battle.id).size() < 2
+                || !"multi".equalsIgnoreCase(parse(battle.snapshotJson).path("config").path("tableMode").asText()))
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "此操作只适用于多桌比赛");
+        Integer pending = jdbc.queryForObject("SELECT COUNT(*) FROM bt_mtt_move_plan WHERE tenant_id=? AND store_id=? " +
+                        "AND battle_id=? AND status='PENDING'", Integer.class,
+                TenantContext.tenantId(), TenantContext.storeId(), battle.id);
+        if (pending != null && pending > 0)
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "仍有未完成的迁座计划，请先处理");
+        return automaticSettlement(battle);
+    }
+
     @Transactional
     public BattleDetailVO settleSingleTable(Long id, String idemKey) {
         requireIdemKey(idemKey);
@@ -694,6 +899,10 @@ public class BattleService {
         requireStatus(battle, 2, "只有进行中的比赛可结算");
         if (tableMapper.listByBattle(TenantContext.tenantId(), TenantContext.storeId(), battle.id).size() != 1)
             throw new BusinessException(ErrorCode.BUSINESS_ERROR, "自动排名仅支持单桌比赛");
+        return automaticSettlement(battle);
+    }
+
+    private SingleTableSettlementPreview automaticSettlement(BattleEntity battle) {
         List<BattlePlayerView> players = playerMapper.listByBattle(TenantContext.tenantId(), TenantContext.storeId(), battle.id);
         List<BattlePlayerView> live = players.stream().filter(p -> Objects.equals(p.status, 1)).toList();
         List<BattlePlayerView> dropped = players.stream().filter(p -> Objects.equals(p.status, 2)).toList();
@@ -732,9 +941,10 @@ public class BattleService {
     public BattleDetailVO settle(Long id, SettlementRequest req, String idemKey) {
         requireIdemKey(idemKey);
         String fingerprint = settlementFingerprint(req);
+        BattleEntity battle = lock(id);
+        requireMultiController(battle);
         BattleActionEntity previous = actionMapper.findByIdem(idemKey);
         if (previous != null) return priorSettlement(previous, id, fingerprint);
-        BattleEntity battle = lock(id);
         if (tableMapper.listByBattle(TenantContext.tenantId(), TenantContext.storeId(), id).size() == 1)
             throw new BusinessException(ErrorCode.BUSINESS_ERROR, "单桌比赛请按掉落顺序自动结算");
         return settleValidated(id, battle, req, idemKey, false);
@@ -992,6 +1202,13 @@ public class BattleService {
         List<MembershipView> roles = membershipMapper.listByUser(TenantContext.tenantId(), TenantContext.userId());
         return roles.stream().anyMatch(r -> Objects.equals(r.storeId, TenantContext.storeId())
                 && ("MANAGER".equals(r.roleKey) || "OWNER".equals(r.roleKey)));
+    }
+
+    private void requireMultiController(BattleEntity battle) {
+        if (tableMapper.listByBattle(TenantContext.tenantId(), TenantContext.storeId(), battle.id).size() < 2) return;
+        if (!isManagerOrOwner() || !Objects.equals(battle.createdBy, TenantContext.userId())) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "仅创建本场比赛的总控店长可操作");
+        }
     }
 
     private BattleVO toVO(BattleEntity b) {

@@ -1,0 +1,3 @@
+ALTER TABLE bt_battle_table
+  ADD COLUMN closed_at DATETIME(3) DEFAULT NULL COMMENT 'MTT 拼桌后关闭时间',
+  ADD COLUMN closed_by BIGINT UNSIGNED DEFAULT NULL COMMENT '关闭来源桌的总控';

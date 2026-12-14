@@ -85,6 +85,7 @@ public class BattleTableAssignmentService {
         BattleEntity battle = lockBattle(battleId);
         if (battle.status == null || battle.status >= 3) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "已结束比赛不能认领牌桌");
         BattleTableEntity table = lockTable(battleId, tableId);
+        if (table.closedAt != null) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "该牌桌已在拼桌后关闭");
         Map<String, Object> active = activeForUpdate(table.id);
         if (active != null) {
             if (Objects.equals(number(active.get("dealer_id")), TenantContext.userId())) return board(battleId);
@@ -105,6 +106,7 @@ public class BattleTableAssignmentService {
         BattleEntity battle = lockBattle(battleId);
         if (battle.status == null || battle.status >= 3) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "已结束比赛不能交接牌桌");
         BattleTableEntity table = lockTable(battleId, tableId);
+        if (table.closedAt != null) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "该牌桌已在拼桌后关闭");
         Map<String, Object> active = activeForUpdate(table.id);
         if (active != null && Objects.equals(number(active.get("dealer_id")), dealerId)) return board(battleId);
         requireNoOtherActiveBattle(dealerId, battleId);
@@ -203,6 +205,14 @@ public class BattleTableAssignmentService {
             throw new BusinessException(ErrorCode.BUSINESS_ERROR,
                     "该荷官已认领比赛「" + otherBattles.get(0).get("name") + "」，请先撤销或交接原比赛牌桌");
         }
+        List<Map<String, Object>> otherTables = jdbc.queryForList(
+                "SELECT t.table_name FROM bt_dealer_table_assignment a " +
+                        "JOIN bt_battle_table t ON t.id=a.table_id AND t.tenant_id=a.tenant_id AND t.store_id=a.store_id " +
+                        "WHERE a.tenant_id=? AND a.store_id=? AND a.dealer_id=? AND a.battle_id=? " +
+                        "AND a.ended_at IS NULL LIMIT 1",
+                TenantContext.tenantId(), TenantContext.storeId(), dealerId, battleId);
+        if (!otherTables.isEmpty()) throw new BusinessException(ErrorCode.BUSINESS_ERROR,
+                "该荷官已认领本场「" + otherTables.get(0).get("table_name") + "」，一人只能负责一桌");
     }
 
     private BattleEntity lockBattle(Long id) {

@@ -7,7 +7,10 @@ if [ -z "${DB_NAME:-}" ] && [ -f "$RUN/db-name" ]; then
   DB_NAME="$(cat "$RUN/db-name")"
 fi
 DB_NAME="${DB_NAME:-somtop}"
-LAN_IP="${LAN_IP:-$(ipconfig getifaddr en0 2>/dev/null || true)}"
+if [ -z "${LAN_IP:-}" ]; then
+  default_iface="$(route -n get default 2>/dev/null | awk '/interface:/{print $2; exit}' || true)"
+  LAN_IP="$(ipconfig getifaddr "${default_iface:-en0}" 2>/dev/null || true)"
+fi
 H5_BASE_URL="${H5_BASE_URL:-http://${LAN_IP:-localhost}:5276}"
 MYSQL_NAME="${MYSQL_NAME:-somtop-mysql-local}"
 REDIS_NAME="${REDIS_NAME:-somtop-redis-local}"
@@ -60,6 +63,25 @@ if [ ! -f target/somtop-server-0.1.0-SNAPSHOT.jar ] || [ pom.xml -nt target/somt
 fi
 
 echo "== 3/4 启动后端 :8080 =="
+if curl -fsS --max-time 2 http://127.0.0.1:8080/actuator/health >/dev/null 2>&1 \
+  && [ "$(cat "$RUN/h5-base-url" 2>/dev/null || true)" != "$H5_BASE_URL" ]; then
+  running_pid="$(lsof -tiTCP:8080 -sTCP:LISTEN 2>/dev/null | head -1 || true)"
+  owned_pid="$(cat "$RUN/backend.pid" 2>/dev/null || true)"
+  if [ -z "$running_pid" ] || [ "$running_pid" != "$owned_pid" ]; then
+    echo "8080 已由其他后端占用，无法安全更新手机访问地址；请先停止该进程"
+    exit 1
+  fi
+  echo "手机访问地址已变化，重启后端并刷新 H5 测试座位码"
+  kill "$owned_pid"
+  for i in $(seq 1 30); do
+    [ -z "$(lsof -tiTCP:8080 -sTCP:LISTEN 2>/dev/null | head -1 || true)" ] && break
+    sleep 1
+  done
+  if [ -n "$(lsof -tiTCP:8080 -sTCP:LISTEN 2>/dev/null | head -1 || true)" ]; then
+    echo "旧后端未能退出，请检查 :8080"
+    exit 1
+  fi
+fi
 if ! curl -fsS --max-time 2 http://127.0.0.1:8080/actuator/health >/dev/null 2>&1; then
   SERVER_PORT=8080 SPRING_PROFILES_ACTIVE=local \
   DB_HOST=127.0.0.1 DB_PORT="$MYSQL_PORT" DB_NAME="$DB_NAME" DB_USER=root DB_PASSWORD="$DB_PASSWORD" \
@@ -75,6 +97,7 @@ if ! curl -fsS --max-time 2 http://127.0.0.1:8080/actuator/health >/dev/null 2>&
     [ "$i" = 40 ] && { echo "后端启动失败，查看 $RUN/backend.log"; exit 1; }
   done
 fi
+printf '%s\n' "$H5_BASE_URL" > "$RUN/h5-base-url"
 echo "后端 UP"
 
 echo "== 4/4 启动四端前端 =="
@@ -90,6 +113,13 @@ start_web admin 5273
 start_web platform 5274
 start_web dealer 5275
 start_web customer 5276
+if ! python3 -c 'import pymysql' >/dev/null 2>&1; then
+  echo "MTT 测试工具需要 PyMySQL：python3 -m pip install pymysql"
+elif ! curl -fsS --max-time 2 http://127.0.0.1:5277/ >/dev/null 2>&1; then
+  DB_NAME="$DB_NAME" MYSQL_PORT="$MYSQL_PORT" DB_PASSWORD="$DB_PASSWORD" \
+    nohup python3 "$ROOT/scripts/mtt-test-tool.py" > "$RUN/mtt-test-tool.log" 2>&1 &
+  echo $! > "$RUN/mtt-test-tool.pid"
+fi
 sleep 3
 
 cat <<EOF
@@ -97,10 +127,14 @@ cat <<EOF
 ============================================================
 SOMTOP 本地环境已启动
 
+项目目录   $ROOT
+当前分支   $(git -C "$ROOT" branch --show-current 2>/dev/null || echo unknown)
+
 管理后台   http://localhost:5273/
 平台运营   http://localhost:5274/
 荷官 H5    http://localhost:5275/
 顾客 H5    http://localhost:5276/
+MTT 测试   http://localhost:5277/
 手机顾客端 $H5_BASE_URL/
 后端健康   http://localhost:8080/actuator/health
 本地数据库 $DB_NAME
@@ -108,6 +142,7 @@ SOMTOP 本地环境已启动
 管理后台   somtop / hzmm / 34341234  （超级管理员）
             somtop / admin / admin123 （老板）
 平台运营   hzmm / 34341234 / MFA 123456
+店长       somtop / manager / manager123 （荷官 H5 总控入口）
 荷官       somtop / dealer / dealer123
 顾客       门店 11 / 13800000000 / 获取验证码后 123456
 

@@ -2,7 +2,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 RUN="$ROOT/.run"
-for f in backend admin platform dealer customer; do
+for f in backend admin platform dealer customer mtt-test-tool; do
   if [ -f "$RUN/$f.pid" ]; then
     pid="$(cat "$RUN/$f.pid")"
     kill "$pid" 2>/dev/null || true
@@ -10,7 +10,7 @@ for f in backend admin platform dealer customer; do
   fi
 done
 # 兜底按端口关闭本项目端口
-for port in 8080 5273 5274 5275 5276; do
+for port in 8080 5273 5274 5275 5276 5277; do
   pid="$(lsof -tiTCP:$port -sTCP:LISTEN 2>/dev/null | head -1 || true)"
   [ -n "$pid" ] && kill "$pid" 2>/dev/null || true
 done

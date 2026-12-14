@@ -37,10 +37,15 @@ class BattleClockServiceTest {
     @AfterEach void tearDown() { TenantContext.clear(); }
 
     private void battle(int minutesAgo) {
+        battle(minutesAgo, 1L, 7L);
+    }
+
+    private void battle(int minutesAgo, long tableCount, long createdBy) {
         Map<String, Object> row = new HashMap<>();
         row.put("id", 88L); row.put("status", 2); row.put("snapshotJson", SNAPSHOT);
         row.put("startTime", Timestamp.valueOf(LocalDateTime.now().minusMinutes(minutesAgo)));
-        row.put("tableCount", 1L); row.put("tableId", 22L); row.put("battleType", "SNG");
+        row.put("tableCount", tableCount); row.put("tableId", 22L); row.put("battleType", tableCount > 1 ? "MTT" : "SNG");
+        row.put("createdBy", createdBy);
         when(jdbc.queryForList(startsWith("SELECT b.id"), eq(88L), eq(1L), eq(11L))).thenReturn(List.of(row));
         lenient().when(jdbc.queryForList(startsWith("SELECT * FROM bt_battle_clock"), eq(88L), eq(1L), eq(11L)))
                 .thenReturn(List.of());
@@ -65,6 +70,15 @@ class BattleClockServiceTest {
         when(jdbc.queryForObject(startsWith("SELECT COUNT(1) FROM bt_dealer_table_assignment"), eq(Integer.class),
                 eq(1L), eq(11L), eq(88L), eq(22L), eq(7L))).thenReturn(0);
         assertThrows(BusinessException.class, () -> service.control(88L, "PAUSE", null));
+    }
+
+    @Test void multiTableClockCanOnlyBeControlledByCreatingManager() {
+        battle(1, 3L, 9L);
+        MembershipView manager = new MembershipView(); manager.storeId = 11L; manager.roleKey = "MANAGER";
+        when(memberships.listByUser(1L, 7L)).thenReturn(List.of(manager));
+        assertEquals("RUNNING", service.state(88L).phase());
+        assertThrows(BusinessException.class, () -> service.control(88L, "PAUSE", null));
+        verify(jdbc, never()).update(startsWith("UPDATE bt_battle_clock"), any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test void managerPausesFromPersistedAnchorAndWritesRemainingTime() {
