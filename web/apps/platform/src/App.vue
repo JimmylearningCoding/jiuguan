@@ -3,10 +3,10 @@ import { onMounted, ref } from 'vue'
 import { login, logout, me } from '@somtop/api-client'
 import M5View from './M5View.vue'
 const token = ref(sessionStorage.getItem('somtop.accessToken') || '')
-const username = ref('platform'); const password = ref('platform123')
+const username = ref(''); const password = ref(''); const mfaCode = ref('')
 const error = ref(''); const loading = ref(false); const user = ref<any>(null); const view = ref('dashboard')
 const titles: any = { dashboard:'运营看板', tenants:'租户管理', stores:'门店管理', onboarding:'开店向导', plans:'套餐与计费', features:'功能授权', templates:'模板中心', audit:'平台审计' }
-async function doLogin() { error.value=''; loading.value=true; try { await login(username.value,password.value,true); token.value=sessionStorage.getItem('somtop.accessToken')||''; user.value=await me(true); view.value='dashboard' } catch(e){ error.value=e instanceof Error?e.message:'登录失败' } finally { loading.value=false } }
+async function doLogin() { error.value=''; loading.value=true; try { await login(username.value,password.value,true,'somtop','admin',mfaCode.value.trim()); token.value=sessionStorage.getItem('somtop.accessToken')||''; user.value=await me(true); view.value='dashboard' } catch(e){ error.value=e instanceof Error?e.message:'登录失败' } finally { loading.value=false } }
 async function doLogout(){ await logout(true); token.value=''; user.value=null }
 onMounted(async()=>{ if(token.value){ try{ user.value=await me(true) }catch{ doLogout() } } })
 </script>
@@ -16,7 +16,8 @@ onMounted(async()=>{ if(token.value){ try{ user.value=await me(true) }catch{ doL
     <div class="login-brand"><div class="st-brand-mark">P</div><div><b>SOMTOP</b><small>PLATFORM OPS</small></div></div>
     <form class="login-card" @submit.prevent="doLogin"><div class="st-kicker">SOMTOP · PLATFORM OPS</div><h1>平台运营端</h1><p class="st-muted">超级管理员 · 租户/门店/套餐/授权/审计</p>
       <label>账号<input v-model="username" class="st-input" autocomplete="username" /></label><label>密码<input v-model="password" class="st-input" type="password" autocomplete="current-password" /></label>
-      <p v-if="error" class="st-notice red">{{ error }}</p><button class="st-btn primary login-btn" :disabled="loading">{{ loading?'登录中…':'登录' }}</button><div class="login-foot">platform / platform123 · 本地 MFA 123456</div>
+      <label>MFA 6 位验证码<input v-model="mfaCode" class="st-input" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="认证器中的 6 位数字" /></label>
+      <p v-if="error" class="st-notice red">{{ error }}</p><button class="st-btn primary login-btn" :disabled="loading">{{ loading?'登录中…':'登录' }}</button><div class="login-foot">平台账号需绑定 TOTP 认证器；生产不使用固定验证码</div>
     </form>
   </div>
   <div v-else class="st-shell">

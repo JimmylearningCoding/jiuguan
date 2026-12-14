@@ -20,7 +20,7 @@ import AdminUsers from './AdminUsers.vue'
 import AdminRoles from './AdminRoles.vue'
 
 const token = ref(sessionStorage.getItem('somtop.accessToken') || '')
-const username = ref('admin'); const password = ref('admin123'); const tenantCode = ref('somtop')
+const username = ref(''); const password = ref(''); const tenantCode = ref('somtop')
 const error = ref(''); const loading = ref(false); const user = ref<any>(null)
 const view = ref('dashboard')
 const assetSid = ref('')
@@ -88,7 +88,7 @@ async function doLogin() {
   catch(e){ error.value=e instanceof Error?e.message:'登录失败' } finally { loading.value=false }
 }
 async function doLogout(){ await logout(); token.value=''; user.value=null; tabOrder.value=[]; try{sessionStorage.removeItem(tabStorageKey);sessionStorage.removeItem(activeViewStorageKey)}catch{} }
-async function switchAccount(){ await doLogout(); username.value='hzmm'; password.value=''; view.value='dashboard' }
+async function switchAccount(){ await doLogout(); username.value=''; password.value=''; view.value='dashboard' }
 function reload(){ window.location.reload() }
 onMounted(async()=>{ window.addEventListener('somtop:open-battle-template', openTemplateEvent); window.addEventListener('somtop:open-rank-system', openRankEvent); if(token.value){ try{ user.value=await me(); loadTabs() }catch{ doLogout() } } else { resetTabs() } })
 onUnmounted(()=>{ window.removeEventListener('somtop:open-battle-template', openTemplateEvent); window.removeEventListener('somtop:open-rank-system', openRankEvent) })
@@ -104,7 +104,7 @@ onUnmounted(()=>{ window.removeEventListener('somtop:open-battle-template', open
       <label>密码<input v-model="password" class="st-input" type="password" autocomplete="current-password" /></label>
       <p v-if="error" class="st-notice red">{{ error }}</p>
       <button class="st-btn primary login-btn" :disabled="loading">{{ loading?'登录中…':'登录' }}</button>
-      <div class="login-foot">演示账号 admin / admin123 · 仅本地环境</div>
+      <div class="login-foot">生产账号请从云服务器 /home/admin/somtop-prod-credentials.txt 获取</div>
     </form>
   </div>
 

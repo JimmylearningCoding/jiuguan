@@ -93,9 +93,9 @@ http.interceptors.response.use(
   }
 )
 
-export async function login(username: string, password: string, platform = false, tenantCode = 'somtop', terminal = 'admin') {
+export async function login(username: string, password: string, platform = false, tenantCode = 'somtop', terminal = 'admin', mfaCode = '') {
   const url = platform ? '/platform/v1/auth/login' : '/v1/auth/login'
-  const body = platform ? { username, password, mfaCode: '123456' } : { username, password, tenantCode, terminal }
+  const body = platform ? { username, password, mfaCode } : { username, password, tenantCode, terminal }
   const res = await http.post<ApiResult<{ accessToken: string; expiresIn: number; user?: { storeId?: number } }>>(url, body)
   if (res.code !== 0) throw new Error(res.message)
   sessionStorage.setItem('somtop.accessToken', res.data.accessToken)
