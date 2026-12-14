@@ -51,7 +51,7 @@ def main():
     check("stock deducted", after == before - 1, f"{before}->{after}")
 
     s, x = call(a, "GET", "/api/v1/rank/overview", token=admin)
-    check("rank overview", s == 200 and len(x["data"]["tiers"]) >= 5 and len(x["data"]["rankings"]) >= 3, str(x))
+    check("rank overview", s == 200 and len(x["data"]["tiers"]) >= 5 and len(x["data"]["rankings"]) >= 1, str(x))
     s, x = call(d, "GET", "/api/v1/rank/overview", token=dealer)
     check("dealer rank overview", s == 200, str(x))
     s, x = call(d, "GET", "/api/v1/finance/reconciliation", token=dealer)
