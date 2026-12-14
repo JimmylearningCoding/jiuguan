@@ -2,6 +2,11 @@
 
 该分支只承载阿里云生产环境的部署配置，不改变 `main` 本地开发分支。
 
+配套文档：
+
+- [各角色验收与试验](docs/PRODUCTION_ROLE_ACCEPTANCE.md)
+- [生产运维与操作手册](docs/PRODUCTION_OPERATIONS.md)
+
 ## 一、生产拓扑
 
 ```text
