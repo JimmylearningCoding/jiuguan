@@ -1,0 +1,380 @@
+# 阿里云短信接入与顾客端打通
+
+**适用环境**：阿里云 ECS `8.148.195.31`  
+**生产入口**：`https://huc.shangshui.online/`  
+**生产库**：`somtop_prod`  
+**更新日期**：2026-12-14
+
+当前生产是：
+
+```text
+SMS_PROVIDER=log
+SOMTOP_SMS_EXPOSE_CODE=false
+```
+
+因此顾客收不到真实验证码，无法登录。应用代码已经内置阿里云短信适配器，**不需要改业务代码**；接入工作主要是申请阿里云短信资源、配置服务器环境变量和做真实手机验收。
+
+> 不要把 AccessKey、签名审核材料、真实手机号或验证码发到群聊/工单。生产密钥只保存在 ECS 的 `/etc/somtop/somtop.env`（root 0600）。
+
+## 一、整体链路
+
+```text
+顾客打开 huc.shangshui.online
+  → 输入手机号
+  → 后端 SmsCodeService
+  → AliyunSmsSender
+  → 阿里云短信 SendSms
+  → 顾客手机收到验证码
+  → 顾客输入验证码
+  → 后端校验 Redis 中的验证码
+  → 顾客登录/注册
+```
+
+代码对应：
+
+```text
+server/src/main/java/com/somtop/modules/identity/application/AliyunSmsSender.java
+server/src/main/java/com/somtop/modules/identity/application/SmsCodeService.java
+```
+
+启用条件：
+
+```text
+SMS_PROVIDER=aliyun
+```
+
+## 二、阿里云侧准备
+
+### 2.1 开通短信服务
+
+登录阿里云控制台，进入：
+
+```text
+短信服务 SMS
+```
+
+确认：
+
+- 账号已完成实名认证；
+- 短信服务已开通；
+- 账户余额充足；
+- 短信发送量/频率限制符合业务需要。
+
+国内短信通常需要企业资质；签名和模板必须按阿里云要求提交审核。
+
+### 2.2 创建短信签名
+
+在：
+
+```text
+短信服务 → 国内消息 → 签名管理
+```
+
+创建签名，例如：
+
+```text
+广州听花酒馆
+```
+
+要求：
+
+- 签名必须与实际业务主体/品牌一致；
+- 审核通过后才能使用；
+- 生产环境使用审核通过的签名原文。
+
+最终记下：
+
+```text
+ALIYUN_SMS_SIGN_NAME=审核通过的签名
+```
+
+### 2.3 创建验证码模板
+
+在：
+
+```text
+短信服务 → 国内消息 → 模板管理
+```
+
+创建“验证码”类型模板，例如：
+
+```text
+您的验证码为${code}，5分钟内有效，请勿泄露。
+```
+
+关键要求：
+
+- 变量名必须是 `code`；
+- 模板审核通过；
+- 模板内容与代码发送参数一致。
+
+代码发送的参数是：
+
+```json
+{"code":"123456"}
+```
+
+最终记下模板 Code，例如：
+
+```text
+SMS_123456789
+```
+
+对应环境变量：
+
+```text
+ALIYUN_SMS_TEMPLATE_CODE=SMS_123456789
+```
+
+### 2.4 创建 RAM 用户和 AccessKey
+
+不要使用阿里云主账号 AccessKey。
+
+建议：
+
+```text
+RAM 用户：somtop-sms
+权限：AliyunDysmsFullAccess
+```
+
+或按最小权限自定义策略，仅允许 `dysms:SendSms`。
+
+创建后保存：
+
+```text
+AccessKey ID
+AccessKey Secret
+```
+
+只在配置服务器时使用一次；不要提交 Git、不要发聊天工具。
+
+## 三、服务器配置
+
+### 3.1 先备份环境文件
+
+```bash
+ssh shangshui
+sudo cp /etc/somtop/somtop.env \
+  /root/somtop.env.bak-$(date +%Y%m%d-%H%M%S)
+```
+
+### 3.2 修改生产环境
+
+```bash
+sudo vi /etc/somtop/somtop.env
+```
+
+将短信部分改为：
+
+```text
+SMS_PROVIDER=aliyun
+SOMTOP_SMS_COOLDOWN_SECONDS=60
+SOMTOP_SMS_EXPOSE_CODE=false
+
+ALIYUN_SMS_ACCESS_KEY_ID=你的AccessKeyId
+ALIYUN_SMS_ACCESS_KEY_SECRET=你的AccessKeySecret
+ALIYUN_SMS_SIGN_NAME=审核通过的签名
+ALIYUN_SMS_TEMPLATE_CODE=SMS_123456789
+ALIYUN_SMS_REGION_ID=cn-hangzhou
+```
+
+注意：
+
+- 不要设置 `SOMTOP_SMS_FIXED_CODE` 为 `123456`；
+- 不要设置 `SOMTOP_SMS_EXPOSE_CODE=true`；
+- 不要在前端代码/仓库写密钥；
+- `SMS_PROVIDER` 必须是 `aliyun`；
+- 区域一般 `cn-hangzhou`，以短信服务控制台为准。
+
+### 3.3 校验文件权限
+
+```bash
+sudo chown root:root /etc/somtop/somtop.env
+sudo chmod 600 /etc/somtop/somtop.env
+sudo ls -l /etc/somtop/somtop.env
+```
+
+### 3.4 重启后端
+
+```bash
+sudo systemctl restart somtop
+sleep 5
+curl -s http://127.0.0.1:8080/actuator/health
+```
+
+预期：
+
+```text
+{"status":"UP"}
+```
+
+### 3.5 检查配置是否正确加载
+
+不要打印完整密钥。只看关键项：
+
+```bash
+sudo grep -E '^(SMS_PROVIDER|ALIYUN_SMS_SIGN_NAME|ALIYUN_SMS_TEMPLATE_CODE|ALIYUN_SMS_REGION_ID)=' \
+  /etc/somtop/somtop.env
+```
+
+如果日志出现：
+
+```text
+阿里云短信配置不完整
+```
+
+说明 AccessKey、签名或模板有一项为空。
+
+## 四、真实手机验收
+
+### 4.1 先用一个内部手机号
+
+不要拿真实顾客手机号做第一次测试。
+
+打开：
+
+```text
+https://huc.shangshui.online/
+```
+
+操作：
+
+1. 点「手机号登录 / 注册」；
+2. 同意隐私提示；
+3. 输入 11 位手机号；
+4. 点「获取验证码」；
+5. 等待真实短信；
+6. 输入 6 位验证码；
+7. 首次登录按页面设置昵称；
+8. 进入顾客首页。
+
+### 4.2 检查接口响应
+
+浏览器开发者工具 → Network：
+
+请求：
+
+```text
+POST /api/v1/customer/auth/sms
+```
+
+响应应该是：
+
+```json
+{"code":0,"message":"ok","data":{"sent":true}}
+```
+
+不应包含：
+
+```text
+debugCode
+123456
+```
+
+### 4.3 检查日志
+
+```bash
+sudo journalctl -u somtop -n 100 | grep -i -E 'sms|aliyun|短信'
+```
+
+确认：
+
+- 不出现明文验证码；
+- 不出现 AccessKey；
+- 失败时有可读错误。
+
+### 4.4 顾客端完整链路验收
+
+短信登录成功后，继续验证：
+
+```text
+选择门店
+→ 首页
+→ 比赛列表
+→ 预约座位
+→ 我的资产/游戏卡
+→ 报名比赛
+→ 酒水下单
+```
+
+注意：
+
+- 报名需要游戏卡；没有卡时先通过管理端/POS 发放；
+- 需要有未来可报名的比赛；
+- 测试后确认是否保留测试顾客/订单。
+
+## 五、阿里云常见错误
+
+| 错误码/现象 | 常见原因 | 处理 |
+|---|---|---|
+| `isv.SMS_SIGNATURE_ILLEGAL` | 签名未审核、填错、主体不一致 | 检查 `ALIYUN_SMS_SIGN_NAME` 与审核通过签名完全一致 |
+| `isv.SMS_TEMPLATE_ILLEGAL` | 模板未审核、Code 错误、变量不匹配 | 检查模板 Code 和 `${code}` |
+| `isv.MOBILE_NUMBER_ILLEGAL` | 手机号格式错误 | 使用 11 位中国大陆手机号 |
+| `isv.BUSINESS_LIMIT_CONTROL` | 触发阿里云频控 | 降低频率，检查是否有滥用 |
+| `isv.AMOUNT_NOT_ENOUGH` | 余额不足 | 充值/套餐 |
+| `InvalidAccessKeyId` | AccessKey 错误/停用 | 检查 RAM 用户和 AccessKey |
+| `SignatureDoesNotMatch` | Secret 错误 | 重新生成并更新 Secret |
+| `阿里云短信配置不完整` | 环境变量为空 | 检查四项必填配置 |
+| 前端收不到码但接口成功 | 手机拦截/运营商延迟/号码错误 | 等待、检查拦截、换内部号码 |
+| 页面仍然没有验证码输入 | 浏览器缓存旧静态资源 | 强制刷新/清缓存/重新打开入口 |
+
+## 六、生产安全与费用控制
+
+当前应用只有按手机号的 60 秒频控：
+
+```text
+SOMTOP_SMS_COOLDOWN_SECONDS=60
+```
+
+正式对公网开放前，还需要补：
+
+- 按 IP/设备的发送频控；
+- 每日发送上限；
+- 验证码错误次数限制；
+- 费用告警；
+- 短信签名/模板异常告警；
+- 防止短信轰炸的风控措施。
+
+原因：短信接口是公开接口，如果没有 IP 层限流，可能被恶意批量调用，产生费用和骚扰。
+
+## 七、回滚
+
+如果短信接入失败，可以快速回到日志模式：
+
+```bash
+sudo cp /etc/somtop/somtop.env /root/somtop.env.bak-before-sms-rollback
+sudo vi /etc/somtop/somtop.env
+```
+
+改回：
+
+```text
+SMS_PROVIDER=log
+```
+
+然后：
+
+```bash
+sudo systemctl restart somtop
+curl -s http://127.0.0.1:8080/actuator/health
+```
+
+回滚只影响短信发送；管理端、荷官端、平台端不受影响。
+
+## 八、接入完成判定
+
+- [ ] 阿里云签名审核通过
+- [ ] 阿里云模板审核通过，变量为 `code`
+- [ ] RAM AccessKey 已创建并限制权限
+- [ ] `/etc/somtop/somtop.env` 已配置，权限 600
+- [ ] `SMS_PROVIDER=aliyun`
+- [ ] `SOMTOP_SMS_EXPOSE_CODE=false`
+- [ ] 后端重启并健康
+- [ ] 内部手机收到真实短信
+- [ ] 接口响应无 debugCode
+- [ ] 日志无明文验证码/AccessKey
+- [ ] 顾客可登录/注册
+- [ ] 顾客可预约/报名/使用游戏卡
+- [ ] 完成一次受控顾客端验收
+
+完成以上项目后，顾客端才可以从“内部可看”切换为“可对外使用”。

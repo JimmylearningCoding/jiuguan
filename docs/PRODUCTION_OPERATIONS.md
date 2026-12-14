@@ -393,6 +393,8 @@ sudo ss -lntp | grep 8080
 
 ## 十、短信开通
 
+详细接入步骤见：[SMS_ACTIVATION.md](SMS_ACTIVATION.md)。
+
 当前：
 
 ```text
