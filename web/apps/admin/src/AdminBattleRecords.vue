@@ -30,6 +30,12 @@ const typeText = (v:any) => {
 }
 const fmt = (v:any) => v ? String(v).replace('T',' ').slice(0,16) : '—'
 const itemName = (id:any) => items.value.find(i=>Number(i.id)===Number(id))?.name || (id ? `#${id}` : '—')
+const itemType = (id:any) => items.value.find(i=>Number(i.id)===Number(id))?.itemType || ''
+function drinkUnits(count:any){ return Number((Number(count||0)/1000).toFixed(3)).toString() }
+function rewardText(itemId:any,count:any){
+  const n=Number(count||0)
+  return `${itemName(itemId)} × ${itemType(itemId)==='DRINK_CARD' ? drinkUnits(n)+' 张' : n}`
+}
 const seatRows = computed(() => {
   if(!detail.value) return []
   return (detail.value.tables||[]).flatMap((t:any)=>Array.from({length:t.seatCount||9},(_,i)=>({
@@ -38,7 +44,21 @@ const seatRows = computed(() => {
   })))
 })
 const blind = computed(()=>detail.value?.config?.blind || [])
-const rewards = computed(()=>detail.value?.config?.rewardsByRank || detail.value?.config?.rankRewards || [])
+const rewards = computed(()=>{
+  const cfg=detail.value?.config || {}
+  const by=cfg.rewardsByRank
+  if(Array.isArray(by) && by.length) return by
+  const legacy=cfg.rankRewards
+  if(!Array.isArray(legacy) || !legacy.length) return []
+  const grouped:any[]=[]
+  const index:any={}
+  for(const row of legacy){
+    const rank=Number(row.rank||1)
+    if(!index[rank]){ index[rank]={rank,score:null,items:[]}; grouped.push(index[rank]) }
+    index[rank].items.push({itemId:row.itemId,count:row.qty||1})
+  }
+  return grouped
+})
 const entry = computed(()=>detail.value?.config?.entryTicket || {})
 const chip = computed(()=>detail.value?.config?.chipConfig || {})
 
@@ -127,7 +147,7 @@ onMounted(async()=>{
         <div class="meta-grid"><div><span>比赛类型</span><b>{{ typeText(detail.battle.battleType) }}</b></div><div><span>状态</span><b>{{ statusText(detail.battle.status) }}</b></div><div><span>牌桌</span><b>{{ detail.battle.tableNames || detail.battle.roomName || '—' }}</b></div><div><span>经手人</span><b>{{ detail.battle.createdByName || '—' }}</b></div><div><span>玩家</span><b>{{ detail.players?.length || 0 }}</b></div><div><span>创建时间</span><b>{{ fmt(detail.battle.createdAt) }}</b></div><div><span>报名时间</span><b>{{ fmt(detail.battle.openTime) }}</b></div><div><span>预计开局</span><b>{{ fmt(detail.battle.expectedStartAt) }}</b></div><div><span>实际开局</span><b>{{ fmt(detail.battle.startTime) }}</b></div><div><span>结算时间</span><b>{{ fmt(detail.battle.settledAt) }}</b></div><div><span>实际结束</span><b>{{ fmt(detail.battle.endTime) }}</b></div><div><span>备注</span><b>{{ detail.battle.remark || '—' }}</b></div></div>
         <div class="st-panel inner"><div class="st-panel-head"><h3>模板规则</h3><span class="st-tiny">创建比赛时保存的只读快照</span></div><div class="meta-grid"><div><span>模板名称</span><b>{{ detail.battle.templateName }}</b></div><div><span>模板版本</span><b>v{{ detail.battle.templateVersion || '—' }}</b></div><div><span>比赛模式</span><b>{{ detail.config?.tableMode || detail.battle.tableMode || 'single' }}</b></div><div><span>结算模式</span><b>{{ detail.config?.settlementMode || 'auto' }}</b></div><div><span>入场门票</span><b>{{ itemName(entry.displayItemId) }} × {{ entry.displayCount || 1 }}</b></div><div><span>初始筹码</span><b>{{ chip.initial || detail.config?.startingChips || '—' }}</b></div><div><span>Rebuy 档位</span><b>{{ (detail.config?.rebuyOptions||[]).length || 0 }} 档</b></div><div><span>每人 Rebuy 上限</span><b>{{ detail.config?.liveEventRules?.rebuyLimit ?? detail.config?.rebuyLimit ?? 0 }}（0 不限）</b></div><div><span>奖励名次</span><b>{{ detail.config?.rewardRanks || rewards.length || 0 }}</b></div></div></div>
         <div class="st-panel inner" v-if="blind.length"><div class="st-panel-head"><h3>盲注级别</h3></div><table class="st-table"><thead><tr><th>级别</th><th>SB</th><th>BB</th><th>Ante</th><th>时长（分钟）</th></tr></thead><tbody><tr v-for="(b,i) in blind" :key="i"><td>{{ i+1 }}</td><td>{{ b.sb }}</td><td>{{ b.bb }}</td><td>{{ b.ante }}</td><td>{{ b.dur }}</td></tr></tbody></table></div>
-        <div class="st-panel inner"><div class="st-panel-head"><h3>名次奖励配置</h3></div><table class="st-table" v-if="rewards.length"><thead><tr><th>名次</th><th>积分</th><th>奖励内容</th></tr></thead><tbody><tr v-for="r in rewards" :key="r.rank"><td>第 {{ r.rank }} 名</td><td>{{ r.score ?? '—' }}</td><td><span v-for="(it,i) in (r.items||[])" :key="i">{{ itemName(it.itemId) }} × {{ it.count }}<br/></span><span v-if="!r.items?.length">{{ r.itemId?itemName(r.itemId)+' × '+(r.qty||1):'—' }}</span></td></tr></tbody></table><div v-else class="st-tiny">未配置固定名次奖励</div></div>
+        <div class="st-panel inner"><div class="st-panel-head"><h3>名次奖励配置</h3></div><table class="st-table" v-if="rewards.length"><thead><tr><th>名次</th><th>积分</th><th>奖励内容</th></tr></thead><tbody><tr v-for="r in rewards" :key="r.rank"><td>第 {{ r.rank }} 名</td><td>{{ r.score ?? '—' }}</td><td><span v-for="(it,i) in (r.items||[])" :key="'item-'+i">{{ rewardText(it.itemId,it.count) }}<br/></span><span v-if="r.packageItemId">{{ rewardText(r.packageItemId,1) }}<br/></span><span v-if="Number(r.drinkCardQuantity)>0 && r.drinkCardItemId">{{ rewardText(r.drinkCardItemId,r.drinkCardQuantity) }}<br/></span><span v-if="!r.items?.length && !r.packageItemId && !(Number(r.drinkCardQuantity)>0 && r.drinkCardItemId)">{{ r.itemId?rewardText(r.itemId,r.qty||1):'—' }}</span></td></tr></tbody></table><div v-else class="st-tiny">未配置固定名次奖励</div></div>
         <div class="st-panel inner"><div class="st-panel-head"><h3>牌桌座位</h3></div><div class="seat-map"><div v-for="s in seatRows" :key="s.table.id+'-'+s.seatNo" class="seat-cell" :class="{occupied:s.player}"><div class="st-tiny">{{ s.table.tableName }} · {{ s.seatNo }}号位</div><b>{{ s.player ? s.player.name : '空闲' }}</b><span v-if="s.player" class="st-tiny">{{ s.player.sid }} · {{ s.player.rebuyCount }} Rebuy</span></div></div></div>
         <div class="st-panel inner"><div class="st-panel-head"><h3>参赛玩家</h3></div><table class="st-table"><thead><tr><th>排名</th><th>玩家 ID</th><th>玩家</th><th>得分</th><th>门票状态</th><th>座位状态</th><th>Rebuy</th></tr></thead><tbody><tr v-for="p in detail.players" :key="p.id"><td>{{ p.rankNo || '—' }}</td><td class="st-mono">{{ p.sid }}</td><td>{{ p.name }}</td><td>{{ p.score }}</td><td>{{ p.ticketStatus || '—' }}</td><td>{{ p.status===1?'已落座':p.status===0?'已报名':'其他' }}</td><td>{{ p.rebuyCount }}</td></tr></tbody></table><div v-if="!detail.players?.length" class="st-empty">No Data</div></div>
       </template>

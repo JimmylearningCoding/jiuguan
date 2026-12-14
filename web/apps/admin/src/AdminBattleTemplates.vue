@@ -281,7 +281,7 @@ onMounted(async()=>{ await load(); openRequest() })
       </div>
       <div v-if="step==='rewards'" class="editor-body">
         <div v-if="rankMode" class="rank-banner"><div>当前为段位模式。段位积分规则仍在段位系统配置；本页名次奖励先保存到比赛模板。</div><button class="st-btn ghost sm" @click="goRankSystem">前往段位积分配置 →</button></div>
-        <div class="reward-intro">按需添加获奖名次。每个名次可设置积分、酒卡和游戏卡；没有奖励的名次无需添加。实际发奖需待现场结算接入后生效。</div>
+        <div class="reward-intro">按需添加获奖名次。每个名次可设置积分、酒卡和游戏卡；没有奖励的名次无需添加。结算按创建比赛时保存的模板只读快照执行；修改模板只影响之后新建的比赛，不会回溯改变已经创建/已结算比赛的名次奖励。</div>
         <div v-for="(reward,index) in cfg.rewardsByRank" :key="index" class="rank-card">
           <div class="rank-head"><label>获奖名次 <input v-model.number="reward.rank" type="number" min="1" step="1" class="st-input rank-number" /></label><button type="button" class="st-btn link danger-text" @click="removeRank(index)">删除名次</button></div>
           <div class="form-row"><label>积分</label><input v-model.number="reward.score" type="number" min="0" step="1" class="st-input score-input" /></div>

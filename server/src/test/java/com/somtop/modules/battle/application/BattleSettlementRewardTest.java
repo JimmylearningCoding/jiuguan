@@ -131,4 +131,19 @@ class BattleSettlementRewardTest {
         verify(assets).grantItemForBiz(1L, 11L, 301L, 1003L, 2000L, "BATTLE_REWARD", "BATTLE-88",
                 "battle:88:reward:301:1:1", "比赛第 1 名奖励", 0);
     }
+
+    @Test void canonicalRewardsByRankWinsOverStaleLegacyMirror() {
+        battle.snapshotJson = "{\"config\":{" +
+                "\"rankRewards\":[{\"rank\":1,\"itemId\":1006,\"qty\":9,\"expireDays\":0}]," +
+                "\"rewardsByRank\":[{\"rank\":1,\"items\":[" +
+                "{\"itemId\":1006,\"count\":3,\"expireDays\":7}," +
+                "{\"itemId\":1201,\"count\":2,\"expireDays\":0}]}]}}";
+        service.settle(88L, new SettlementRequest(List.of(new RankInput("A", 1, 0))), "canonical-reward-priority");
+        verify(assets).grantItemForBiz(1L, 11L, 301L, 1006L, 3L, "BATTLE_REWARD", "BATTLE-88",
+                "battle:88:reward:301:1:0", "比赛第 1 名奖励", 7);
+        verify(assets).grantItemForBiz(1L, 11L, 301L, 1201L, 2L, "BATTLE_REWARD", "BATTLE-88",
+                "battle:88:reward:301:1:1", "比赛第 1 名奖励", 0);
+        verify(assets, never()).grantItemForBiz(1L, 11L, 301L, 1006L, 9L, "BATTLE_REWARD", "BATTLE-88",
+                "battle:88:reward:301:1:0", "比赛第 1 名奖励", 0);
+    }
 }

@@ -1055,16 +1055,26 @@ public class BattleService {
     private List<BattleConfig.RankReward> rankRewards(BattleEntity battle) {
         List<BattleConfig.RankReward> result = new ArrayList<>();
         JsonNode config = parse(battle.snapshotJson).path("config");
+        // rewardsByRank is the canonical format written by the template editor.
+        // Prefer it over the legacy flat mirror so an old mirror cannot silently
+        // pay out rewards that no longer match the current template snapshot.
+        JsonNode byRank = config.path("rewardsByRank");
+        if (byRank.isArray() && byRank.size() > 0) {
+            appendRewardsByRank(result, byRank);
+            return result;
+        }
         JsonNode legacy = config.path("rankRewards");
-        if (legacy.isArray() && legacy.size() > 0) {
+        if (legacy.isArray()) {
             for (JsonNode reward : legacy) {
                 result.add(new BattleConfig.RankReward(reward.path("rank").asInt(0), reward.path("itemId").asLong(0),
                         reward.path("qty").asInt(0), reward.path("expireDays").asInt(0)));
             }
-            return result;
         }
-        JsonNode byRank = config.path("rewardsByRank");
-        for (JsonNode row : byRank.isArray() ? byRank : objectMapper.createArrayNode()) {
+        return result;
+    }
+
+    private void appendRewardsByRank(List<BattleConfig.RankReward> result, JsonNode byRank) {
+        for (JsonNode row : byRank) {
             int rank = row.path("rank").asInt(0);
             for (JsonNode item : row.path("items").isArray() ? row.path("items") : objectMapper.createArrayNode()) {
                 result.add(new BattleConfig.RankReward(rank, item.path("itemId").asLong(0),
@@ -1079,7 +1089,6 @@ public class BattleService {
                         row.path("drinkCardQuantity").asInt(), row.path("expireDays").asInt(0)));
             }
         }
-        return result;
     }
 
     private String settlementFingerprint(SettlementRequest req) {
