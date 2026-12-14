@@ -247,7 +247,7 @@ ALIYUN_SMS_REGION_ID=cn-hangzhou
 
 注意：
 
-- 不要设置 `SOMTOP_SMS_FIXED_CODE` 为 `123456`；
+- 正式短信环境下不要设置 `SOMTOP_SMS_FIXED_CODE`；当前资质等待期临时测试模式例外，见 6.6 节，资质通过后必须删除；
 - 不要设置 `SOMTOP_SMS_EXPOSE_CODE=true`；
 - 不要在前端代码/仓库写密钥；
 - `SMS_PROVIDER` 必须是 `aliyun`；
