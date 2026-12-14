@@ -20,7 +20,7 @@ fi
 
 # Keep Caddyfile and the systemd unit alongside the data snapshot.
 tar -C / -czf "$BACKUP_DIR/config-$STAMP.tar.gz" \
-  etc/caddy/Caddyfile etc/systemd/system/somtop.service 2>/dev/null || true
+  etc/caddy/Caddyfile etc/systemd/system/somtop.service etc/somtop/somtop.env 2>/dev/null || true
 
 find "$BACKUP_DIR" -type f -mtime +"$KEEP_DAYS" -delete
 echo "backup created: $STAMP (retention ${KEEP_DAYS} days)"

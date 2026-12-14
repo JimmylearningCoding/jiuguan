@@ -116,7 +116,7 @@ DNS 生效后检查：
 
 ```bash
 curl -I https://manager.shangshui.online/
-curl -s https://manager.shangshui.online/api/actuator/health
+ssh shangshui 'curl -s http://127.0.0.1:8080/actuator/health'
 ```
 
 ### 5. 数据备份
