@@ -4,8 +4,8 @@
 
 配套文档：
 
-- [各角色验收与试验](docs/PRODUCTION_ROLE_ACCEPTANCE.md)
-- [生产运维与操作手册](docs/PRODUCTION_OPERATIONS.md)
+- [各角色验收与试验](../../docs/PRODUCTION_ROLE_ACCEPTANCE.md)
+- [生产运维与操作手册](../../docs/PRODUCTION_OPERATIONS.md)
 
 ## 一、生产拓扑
 
