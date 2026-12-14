@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { customerAvatarUpload, customerLogin, customerLogout, customerMe, customerRegister, customerSms, customerStores, customerSwitchStore, http, newUuid, type ApiResult } from '@somtop/api-client'
+import { customerAvatarUpload, customerLogin, customerLogout, customerMe, customerRefresh, customerRegister, customerSms, customerStores, customerSwitchStore, http, newUuid, type ApiResult } from '@somtop/api-client'
 
 const token = ref(sessionStorage.getItem('somtop.accessToken') || '')
 const phone = ref('')
@@ -946,7 +946,17 @@ onMounted(async () => {
   window.addEventListener('hashchange', syncBattleRoute)
   window.addEventListener('offline', handleOffline)
   window.addEventListener('online', handleOnline)
-  try { await loadStores(); if (token.value) await boot(); else { await loadPublicHome(); await openScannedBooth() } if (isBattlesPath()) await openBattlesPage() } catch (e) { fail(e) }
+  try {
+    // The 30-day refresh cookie lets a QR scan in a new tab/browser session
+    // reuse the customer login without sending another SMS.
+    if (!token.value) {
+      try {
+        const restored = await customerRefresh()
+        token.value = sessionStorage.getItem('somtop.accessToken') || ''
+      } catch { /* no valid refresh cookie: show the public page/login */ }
+    }
+    await loadStores(); if (token.value) await boot(); else { await loadPublicHome(); await openScannedBooth() } if (isBattlesPath()) await openBattlesPage()
+  } catch (e) { fail(e) }
 })
 onBeforeUnmount(() => {
   if (seatClockTimer) clearInterval(seatClockTimer)

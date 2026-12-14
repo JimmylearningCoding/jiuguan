@@ -144,6 +144,13 @@ export async function customerLogin(storeId: number, phone: string, code: string
   return res.data
 }
 
+export async function customerRefresh() {
+  const res = await http.post<ApiResult<{ accessToken: string; expiresIn: number; customer?: unknown }>>('/v1/customer/auth/refresh', {})
+  if (res.code !== 0 || !res.data?.accessToken) throw new Error(res.message || '顾客会话已失效')
+  sessionStorage.setItem('somtop.accessToken', res.data.accessToken)
+  return res.data
+}
+
 export async function customerRegister(registrationToken: string, nickname: string, avatarUrl: string, agreedToTerms: boolean) {
   const res = await http.post<ApiResult<{ accessToken: string; expiresIn: number; customer: unknown }>>('/v1/customer/auth/register', { registrationToken, nickname, avatarUrl, agreedToTerms })
   if (res.code !== 0) throw new Error(res.message)
