@@ -170,6 +170,36 @@ public class BattleService {
         return movePlans(id);
     }
 
+    /** Close empty MTT tables after all players leave, but never close the last open table. */
+    private void autoCloseEmptyMttTables(BattleEntity battle) {
+        if (battle.status == null || battle.status != 2) return;
+        if (!"multi".equalsIgnoreCase(parse(battle.snapshotJson).path("config").path("tableMode").asText())) return;
+        List<BattleTableEntity> tables = tableMapper.listByBattle(battle.tenantId, battle.storeId, battle.id);
+        long openCount = tables.stream().filter(t -> t.closedAt == null).count();
+        if (openCount <= 1) return;
+        for (BattleTableEntity table : tables) {
+            if (table.closedAt != null) continue;
+            Integer occupied = jdbc.queryForObject("SELECT COUNT(1) FROM bt_battle_player WHERE tenant_id=? AND store_id=? " +
+                            "AND battle_id=? AND table_id=? AND status IN (1,5) AND deleted_at IS NULL",
+                    Integer.class, battle.tenantId, battle.storeId, battle.id, table.id);
+            if (occupied != null && occupied > 0) continue;
+            Integer pending = jdbc.queryForObject("SELECT COUNT(1) FROM bt_mtt_move_plan WHERE tenant_id=? AND store_id=? " +
+                            "AND battle_id=? AND from_table_id=? AND status='PENDING'",
+                    Integer.class, battle.tenantId, battle.storeId, battle.id, table.id);
+            if (pending != null && pending > 0) continue;
+            jdbc.update("UPDATE bt_battle_table SET closed_at=NOW(3),closed_by=?,version=version+1 " +
+                            "WHERE id=? AND tenant_id=? AND store_id=? AND battle_id=? AND closed_at IS NULL",
+                    TenantContext.userId(), table.id, battle.tenantId, battle.storeId, battle.id);
+            jdbc.update("UPDATE bt_dealer_table_assignment SET ended_at=NOW(3),ended_by=?,end_reason='MTT_TABLE_CLOSED' " +
+                            "WHERE tenant_id=? AND store_id=? AND battle_id=? AND table_id=? AND ended_at IS NULL",
+                    TenantContext.userId(), battle.tenantId, battle.storeId, battle.id, table.id);
+            action(battle.id, null, "MTT_TABLE_CLOSED", Map.of("tableId", table.id, "auto", true), null);
+            auditService.record("BATTLE_MTT_TABLE_CLOSED", "BATTLE", battle.id, 1,
+                    Map.of("tableId", table.id, "auto", true));
+            if (--openCount <= 1) break;
+        }
+    }
+
     @Transactional
     public BattleDetailVO closeMoveSource(Long id, Long sourceTableId) {
         BattleEntity battle = lock(id);
@@ -490,6 +520,7 @@ public class BattleService {
                 "fromSeatNo", sourceSeatNo, "toTableId", target.id, "toSeatNo", req.seatNo()), null);
         auditService.record("BATTLE_MTT_MOVE", "BATTLE", battle.id, 1, Map.of("playerId", player.id,
                 "fromTableId", sourceTableId, "toTableId", target.id, "toSeatNo", req.seatNo()));
+        autoCloseEmptyMttTables(battle);
     }
 
     private BattleDetailVO joinPlayer(Long id, PlayerEntity player, boolean selfService) {
@@ -790,6 +821,7 @@ public class BattleService {
                 "seatNo", bp.seatNo, "assignmentId", assignmentId), idemKey);
         auditService.record("BATTLE_DROP", "BATTLE", id, 1, Map.of("playerId", bp.playerId, "tableId", bp.tableId,
                 "seatNo", bp.seatNo, "assignmentId", assignmentId, "reason", actionReason));
+        autoCloseEmptyMttTables(battle);
         return detail(id);
     }
 
@@ -827,6 +859,7 @@ public class BattleService {
         playerMapper.clearSeat(TenantContext.tenantId(), TenantContext.storeId(), id, bp.playerId, 3);
         action(id, bp.playerId, "WITHDRAW", payload, idemKey);
         auditService.record("BATTLE_WITHDRAW", "BATTLE", id, 1, audit);
+        autoCloseEmptyMttTables(battle);
         return detail(id);
     }
 
