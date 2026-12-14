@@ -1,0 +1,26 @@
+[Unit]
+Description=SOMTOP manager/dealer/customer backend
+Documentation=https://github.com/JimmylearningCoding/jiuguan
+After=network-online.target mysql.service redis-server.service
+Wants=network-online.target mysql.service redis-server.service
+
+[Service]
+Type=simple
+User=somtop
+Group=somtop
+WorkingDirectory=/opt/somtop
+EnvironmentFile=/etc/somtop/somtop.env
+ExecStart=/usr/bin/java -Xms256m -Xmx1024m -Duser.timezone=Asia/Shanghai -jar /opt/somtop/server/somtop-server.jar --spring.profiles.active=prod
+SuccessExitStatus=143
+Restart=on-failure
+RestartSec=10
+TimeoutStartSec=180
+LimitNOFILE=65535
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ReadWritePaths=/opt/somtop
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,66 @@
+# SOMTOP production reverse proxy / static site.
+# Domains are the approved shangshui.online subdomains.
+# Caddy obtains and renews TLS certificates automatically after DNS A records point to this ECS.
+
+{
+	email admin@shangshui.online
+}
+
+(common) {
+	encode gzip
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		X-Frame-Options SAMEORIGIN
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+
+	@api path /api/*
+	handle @api {
+		reverse_proxy 127.0.0.1:8080 {
+			header_up X-Real-IP {remote_host}
+			header_up X-Forwarded-Proto {scheme}
+		}
+	}
+
+	@uploads path /uploads/*
+	handle @uploads {
+		root * /opt/somtop
+		file_server
+	}
+
+	@assets path /assets/*
+	handle @assets {
+		root * {args[0]}
+		header Cache-Control "public, max-age=31536000, immutable"
+		file_server
+	}
+
+	handle {
+		root * {args[0]}
+		try_files {path} /index.html
+		file_server
+	}
+}
+
+manager.shangshui.online {
+	import common /opt/somtop/web/manager
+}
+
+dlr.shangshui.online {
+	import common /opt/somtop/web/dealer
+}
+
+huc.shangshui.online {
+	import common /opt/somtop/web/customer
+}
+
+platform.shangshui.online {
+	import common /opt/somtop/web/platform
+}
+
+# Existing domain redirect after switching the old service off.
+shangshui.online {
+	redir https://manager.shangshui.online{uri} permanent
+}
