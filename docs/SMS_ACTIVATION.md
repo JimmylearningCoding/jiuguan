@@ -126,27 +126,94 @@ SMS_123456789
 ALIYUN_SMS_TEMPLATE_CODE=SMS_123456789
 ```
 
-### 2.4 创建 RAM 用户和 AccessKey
+### 2.4 创建 RAM 用户和 AccessKey（不要使用主账号 AccessKey）
 
-不要使用阿里云主账号 AccessKey。
+#### 为什么不让应用使用主账号 AccessKey
 
-建议：
+阿里云主账号是账号的最高权限身份，能操作：
+
+```text
+ECS、域名、OSS、RDS、RAM、账单、短信、子账号、AccessKey……
+```
+
+如果服务器上的主账号 AccessKey 泄露，攻击者拿到的不是“能发短信的钥匙”，而是**整个阿里云账号的控制权**：可以创建/删除资源、改配置、创建新的 AccessKey、影响账单，损失远大于短信费用。
+
+RAM 用户相当于“只允许发短信的专用工牌”：
+
+```text
+主账号：房子总钥匙（拥有全部资源）
+RAM 用户：只开短信发送这一把抽屉的钥匙
+```
+
+应用只需要调用短信 SendSms，不需要管理 ECS、RAM、账单或短信签名。使用 RAM 用户后：
+
+- 泄露时影响范围可控，攻击者无法操作 ECS/数据库/域名；
+- 可以单独禁用、删除、轮换这个 RAM 用户的 AccessKey，不影响主账号；
+- 阿里云审计能区分“应用发送”与“管理员操作”；
+- 主账号可开启 MFA，减少控制台被登录的风险。
+
+#### 创建 RAM 用户
+
+在阿里云 RAM 控制台创建：
 
 ```text
 RAM 用户：somtop-sms
-权限：AliyunDysmsFullAccess
+访问方式：仅 OpenAPI 调用（编程访问）
 ```
 
-或按最小权限自定义策略，仅允许 `dysms:SendSms`。
+不要给这个用户控制台登录权限；控制台管理由主账号/管理员完成。
 
-创建后保存：
+#### 最小权限策略（推荐）
+
+不要直接给 `AliyunDysmsFullAccess`。它允许管理签名、模板、查询和其他短信配置，应用并不需要。
+
+建议自定义策略：
+
+```json
+{
+  "Version": "1",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": [
+        "dysms:SendSms"
+      ],
+      "Resource": "*"
+    }
+  ]
+}
+```
+
+应用只使用 `SendSms`。如果需要运维查询发送记录，可以另外按需增加：
+
+```text
+dysms:QuerySendDetails
+```
+
+不要给应用：
+
+```text
+dysms:* 
+AliyunDysmsFullAccess
+RAM 管理权限
+ECS/OSS/RDS 权限
+主账号 AccessKey
+```
+
+如果为了临时跑通先用了 `AliyunDysmsFullAccess`，正式上线前应换回最小策略。
+
+#### 创建 AccessKey 后
+
+只保存一次：
 
 ```text
 AccessKey ID
 AccessKey Secret
 ```
 
-只在配置服务器时使用一次；不要提交 Git、不要发聊天工具。
+只在配置服务器时写入 `/etc/somtop/somtop.env`；不要提交 Git、不要发聊天工具、不要写进前端。
+
+主账号如有现存 AccessKey，建议在确认没有其他业务依赖后禁用/删除；主账号控制台本身应开启 MFA。
 
 ## 三、服务器配置
 
