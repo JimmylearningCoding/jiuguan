@@ -405,6 +405,18 @@ POST /api/v1/customer/auth/sms → 200，sent=true，无 debugCode
 
 不要为了绕过权限直接改用主账号 AccessKey。
 
+## 四点八、只有联通能收到、移动/电信收不到
+
+如果真实短信出现“联通可达、移动/电信不可达”：
+
+1. 在阿里云控制台查看签名 → 运营商报备结果；
+2. 调用 `GetSmsSign` 查看 `SignIspRegisterDetailList`；
+3. 关注各运营商的 `RegisterStatus` 和 `DETECTING`；
+4. 查看 `QuerySendDetails` 回执：`PORT_NOT_REGISTERED`、`CONTENT_KEYWORD`、`INVALID_NUMBER`；
+5. 不要改应用代码或切换主账号 AK；通常是运营商实名制报备未全部完成。
+
+详细排查记录：[SMS_CARRIER_REPORTING_ISSUE_20261215.md](SMS_CARRIER_REPORTING_ISSUE_20261215.md)
+
 ## 五、阿里云常见错误
 
 | 错误码/现象 | 常见原因 | 处理 |
