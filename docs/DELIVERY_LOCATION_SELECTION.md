@@ -141,6 +141,12 @@ booths：A1卡座、A2卡座
 页面不存在送货位置下拉框
 ```
 
+## 三之补充、旧页面仍显示手工输入框
+
+生产 bundle 当时已经包含新下拉框，但部分浏览器仍显示旧手动输入框。根因是旧的顾客端 Service Worker 使用 `somtop-customer-v1` 并对 HTML/JS 做 cache-first，导致新部署被旧缓存覆盖。已升级为 `somtop-customer-v2`，HTML/SW 改 network-first，并增加 Caddy no-store；详见 [CUSTOMER_CACHE_SW_FIX.md](CUSTOMER_CACHE_SW_FIX.md)。
+
+旧浏览器需要一次性强制刷新或清除站点数据；之后发版会自动更新。
+
 ## 四、代码与测试
 
 后端新增：

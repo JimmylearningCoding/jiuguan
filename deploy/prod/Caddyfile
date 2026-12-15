@@ -16,6 +16,12 @@
 		-Server
 	}
 
+	# Never let a browser or proxy keep an old SPA shell or service worker.
+	@index path / /index.html
+	header @index Cache-Control "no-store"
+	@sw path /sw.js
+	header @sw Cache-Control "no-cache, no-store, must-revalidate"
+
 	@api path /api/*
 	handle @api {
 		reverse_proxy 127.0.0.1:8080 {
