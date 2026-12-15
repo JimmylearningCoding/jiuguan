@@ -370,6 +370,24 @@ sudo journalctl -u somtop -n 100 | grep -i -E 'sms|aliyun|短信'
 - 需要有未来可报名的比赛；
 - 测试后确认是否保留测试顾客/订单。
 
+## 四点五、当前生产接入状态（待授权）
+
+已经检查过现场提供的 AccessKey：
+
+```text
+身份：RAM 用户 jimmyhe
+账户：1924993204407706
+STS：GetCallerIdentity 成功
+```
+
+但调用 `SendSms` / `QuerySmsTemplate` 返回：
+
+```text
+NoPermission: You are not authorized to perform this action.
+```
+
+因此当前还不能发送真实短信，生产仍在临时 `123456` 测试模式。需要给该 RAM 用户绑定 `dysms:SendSms` 后继续验证；不要为了绕过权限直接改用主账号 AccessKey。
+
 ## 五、阿里云常见错误
 
 | 错误码/现象 | 常见原因 | 处理 |
@@ -379,6 +397,7 @@ sudo journalctl -u somtop -n 100 | grep -i -E 'sms|aliyun|短信'
 | `isv.MOBILE_NUMBER_ILLEGAL` | 手机号格式错误 | 使用 11 位中国大陆手机号 |
 | `isv.BUSINESS_LIMIT_CONTROL` | 触发阿里云频控 | 降低频率，检查是否有滥用 |
 | `isv.AMOUNT_NOT_ENOUGH` | 余额不足 | 充值/套餐 |
+| `NoPermission` | RAM 用户没有短信权限，或没有附加策略 | 给 RAM 用户绑定自定义策略 `dysms:SendSms`；模板查询还需 `dysms:QuerySmsTemplate` |
 | `InvalidAccessKeyId` | AccessKey 错误/停用 | 检查 RAM 用户和 AccessKey |
 | `SignatureDoesNotMatch` | Secret 错误 | 重新生成并更新 Secret |
 | `阿里云短信配置不完整` | 环境变量为空 | 检查四项必填配置 |
