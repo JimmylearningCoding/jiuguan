@@ -47,7 +47,7 @@ const refreshClient = axios.create({ baseURL: '/api', timeout: 15_000, withCrede
 let refreshPromise: Promise<string> | null = null
 
 function isAuthRequest(url: string) {
-  return /\/auth\/(login|sms|refresh|logout|switch-store)/.test(url)
+  return /\/auth\/(login|password-login|password|register|sms|refresh|logout|switch-store)/.test(url)
 }
 
 function refreshAccessToken(url: string) {
@@ -128,6 +128,19 @@ export async function logout(platform = false) {
 }
 
 
+export async function customerPasswordLogin(storeId: number, phone: string, password: string) {
+  const res = await http.post<ApiResult<{ accessToken: string; expiresIn: number; customer: unknown }>>('/v1/customer/auth/password-login', { storeId, phone, password })
+  if (res.code !== 0) throw new Error(res.message)
+  sessionStorage.setItem('somtop.accessToken', res.data.accessToken)
+  return res.data
+}
+
+export async function customerSetPassword(password: string) {
+  const res = await http.post<ApiResult<{ passwordSet: boolean }>>('/v1/customer/auth/password', { password })
+  if (res.code !== 0) throw new Error(res.message)
+  return res.data
+}
+
 export async function customerSms(storeId: number, phone: string) {
   const res = await http.post<ApiResult<{ sent: boolean; debugCode?: string }>>('/v1/customer/auth/sms', { storeId, phone })
   if (res.code !== 0) throw new Error(res.message)
@@ -151,8 +164,8 @@ export async function customerRefresh() {
   return res.data
 }
 
-export async function customerRegister(registrationToken: string, nickname: string, avatarUrl: string, agreedToTerms: boolean) {
-  const res = await http.post<ApiResult<{ accessToken: string; expiresIn: number; customer: unknown }>>('/v1/customer/auth/register', { registrationToken, nickname, avatarUrl, agreedToTerms })
+export async function customerRegister(registrationToken: string, nickname: string, avatarUrl: string, agreedToTerms: boolean, password: string) {
+  const res = await http.post<ApiResult<{ accessToken: string; expiresIn: number; customer: unknown }>>('/v1/customer/auth/register', { registrationToken, nickname, avatarUrl, agreedToTerms, password })
   if (res.code !== 0) throw new Error(res.message)
   sessionStorage.setItem('somtop.accessToken', res.data.accessToken)
   return res.data

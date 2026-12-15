@@ -41,7 +41,11 @@ public final class AuthDtos {
     public record CustomerLoginRequest(@NotNull Long storeId,
                                        @NotBlank @Pattern(regexp = "^1\\d{10}$", message = "手机号格式不正确") String phone,
                                        @NotBlank @Pattern(regexp = "^\\d{6}$", message = "验证码须为 6 位数字") String code) {}
-    public record CustomerVO(Long id, String phone, String nickname, String avatarUrl) {}
+    public record CustomerVO(Long id, String phone, String nickname, String avatarUrl, boolean passwordSet) {}
+    public record CustomerPasswordLoginRequest(@NotNull Long storeId,
+                                               @NotBlank @Pattern(regexp = "^1\\d{10}$", message = "手机号格式不正确") String phone,
+                                               @NotBlank String password) {}
     public record CustomerRegisterRequest(@NotBlank String registrationToken, @NotBlank String nickname,
-                                          String avatarUrl, @NotNull Boolean agreedToTerms) {}
+                                          String avatarUrl, @NotNull Boolean agreedToTerms, @NotBlank String password) {}
+    public record CustomerSetPasswordRequest(@NotBlank String password) {}
 }

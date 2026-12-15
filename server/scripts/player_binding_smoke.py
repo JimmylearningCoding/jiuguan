@@ -25,7 +25,7 @@ def start_customer(o,phone):
  check('customer login triggers registration '+phone,s==200 and x.get('data',{}).get('registrationRequired') and x.get('data',{}).get('registrationToken'),str(x)[:220])
  return x['data']['registrationToken']
 def register(o,token,nickname):
- s,x=call(o,'POST','/api/v1/customer/auth/register',{'registrationToken':token,'nickname':nickname,'avatarUrl':'/default-avatar.svg','agreedToTerms':True})
+ s,x=call(o,'POST','/api/v1/customer/auth/register',{'registrationToken':token,'nickname':nickname,'avatarUrl':'/default-avatar.svg','agreedToTerms':True,'password':'SmokePass123'})
  check('register '+nickname,s==200 and x.get('data',{}).get('accessToken'),str(x)[:220]); return x['data']['accessToken']
 def main():
  print('customer=player smoke'); a=client(); suffix=str(random.randint(10000000,99999999))

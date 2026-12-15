@@ -16,8 +16,12 @@ public interface CustomerMapper extends BaseMapper<CustomerEntity> {
     @Options(useGeneratedKeys = true, keyProperty = "id")
     int insertCustomer(CustomerEntity customer);
 
-    @Update("UPDATE id_customer SET nickname=#{nickname},avatar_url=#{avatarUrl},registration_completed=1,updated_at=NOW(3) WHERE id=#{id} AND deleted_at IS NULL")
-    int updateProfile(@Param("id") Long id, @Param("nickname") String nickname, @Param("avatarUrl") String avatarUrl);
+    @Update("UPDATE id_customer SET nickname=#{nickname},avatar_url=#{avatarUrl},password_hash=#{passwordHash},registration_completed=1,updated_at=NOW(3) WHERE id=#{id} AND deleted_at IS NULL")
+    int completeRegistration(@Param("id") Long id, @Param("nickname") String nickname,
+                             @Param("avatarUrl") String avatarUrl, @Param("passwordHash") String passwordHash);
+
+    @Update("UPDATE id_customer SET password_hash=#{passwordHash},updated_at=NOW(3),version=version+1 WHERE id=#{id} AND deleted_at IS NULL")
+    int updatePassword(@Param("id") Long id, @Param("passwordHash") String passwordHash);
 
     @InterceptorIgnore(tenantLine = "true")
     @Update("UPDATE id_customer SET last_login_at=NOW(3) WHERE id=#{id}")

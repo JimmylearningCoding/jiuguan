@@ -5,6 +5,7 @@ import com.somtop.common.context.TenantContext;
 import com.somtop.common.context.TenantInfo;
 import com.somtop.common.exception.BusinessException;
 import com.somtop.common.security.JwtService;
+import com.somtop.common.security.PasswordPolicy;
 import com.somtop.common.security.JwtUser;
 import com.somtop.common.security.RefreshTokenService;
 import com.somtop.modules.identity.api.dto.AuthDtos.CustomerVO;
@@ -16,7 +17,10 @@ import com.somtop.modules.tenant.domain.TenantEntity;
 import com.somtop.modules.tenant.infrastructure.StoreMapper;
 import com.somtop.modules.tenant.infrastructure.TenantMapper;
 import com.somtop.modules.player.application.PlayerService;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
 import java.util.List;
@@ -36,10 +40,14 @@ public class CustomerAuthService {
     private final JwtService jwtService;
     private final RefreshTokenService refreshTokenService;
     private final PlayerService playerService;
+    private final PasswordEncoder passwordEncoder;
+    private final StringRedisTemplate redis;
+    private static final int PASSWORD_FAILURE_LIMIT = 5;
 
     public CustomerAuthService(StoreMapper storeMapper, TenantMapper tenantMapper, CustomerMapper customerMapper,
                                SmsCodeService smsCodeService, JwtService jwtService,
-                               RefreshTokenService refreshTokenService, PlayerService playerService) {
+                               RefreshTokenService refreshTokenService, PlayerService playerService,
+                               PasswordEncoder passwordEncoder, StringRedisTemplate redis) {
         this.storeMapper = storeMapper;
         this.tenantMapper = tenantMapper;
         this.customerMapper = customerMapper;
@@ -47,6 +55,8 @@ public class CustomerAuthService {
         this.jwtService = jwtService;
         this.refreshTokenService = refreshTokenService;
         this.playerService = playerService;
+        this.passwordEncoder = passwordEncoder;
+        this.redis = redis;
     }
 
     public String sendCode(Long storeId, String phone) {
@@ -81,14 +91,46 @@ public class CustomerAuthService {
             return registrationRequired(store, customer);
         }
         return new LoginResult(issueSession(store, customer), null,
-                new CustomerVO(customer.id, customer.phone, customer.nickname, customer.avatarUrl));
+                new CustomerVO(customer.id, customer.phone, customer.nickname, customer.avatarUrl, hasPassword(customer)));
+    }
+
+    public LoginResult passwordLogin(Long storeId, String phone, String password) {
+        StoreEntity store = requireStore(storeId);
+        String failureKey = passwordFailureKey(store.tenantId, phone);
+        String failures = redis.opsForValue().get(failureKey);
+        if (failures != null) {
+            try {
+                if (Integer.parseInt(failures) >= PASSWORD_FAILURE_LIMIT) {
+                    throw new BusinessException(ErrorCode.RATE_LIMITED, "密码错误次数过多，请 15 分钟后再试或使用验证码登录");
+                }
+            } catch (NumberFormatException ignored) { /* stale malformed key */ }
+        }
+        CustomerEntity customer = customerMapper.findByPhone(store.tenantId, phone);
+        if (customer == null || customer.passwordHash == null || customer.passwordHash.isBlank()
+                || !passwordEncoder.matches(password, customer.passwordHash)) {
+            Long count = redis.opsForValue().increment(failureKey);
+            if (count != null && count == 1) redis.expire(failureKey, Duration.ofMinutes(15));
+            throw new BusinessException(ErrorCode.UNAUTHORIZED, "手机号或密码错误；如未设置密码，请使用验证码登录");
+        }
+        redis.delete(failureKey);
+        if (customer.status == null || customer.status != 1) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "账号已停用");
+        }
+        if (customer.registrationCompleted == null || customer.registrationCompleted == 0) {
+            throw new BusinessException(ErrorCode.UNAUTHORIZED, "账号尚未完成注册，请使用验证码登录完成注册");
+        }
+        customerMapper.touchLogin(customer.id);
+        bindPlayerWithContext(store, customer);
+        playerService.touchCustomerStoreLogin(store.tenantId, store.id, customer.id);
+        return new LoginResult(issueSession(store, customer), null,
+                new CustomerVO(customer.id, customer.phone, customer.nickname, customer.avatarUrl, true));
     }
 
     private LoginResult registrationRequired(StoreEntity store, CustomerEntity customer) {
         String registrationToken = jwtService.issue(customer.id.toString(), store.tenantId, store.id,
                 "customer_register", Set.of("customer:register"), null, 900);
         return new LoginResult(null, registrationToken,
-                new CustomerVO(customer.id, customer.phone, customer.nickname, customer.avatarUrl));
+                new CustomerVO(customer.id, customer.phone, customer.nickname, customer.avatarUrl, hasPassword(customer)));
     }
 
     public RegistrationIdentity registrationIdentity(String token) {
@@ -108,9 +150,11 @@ public class CustomerAuthService {
         finally { if (previous == null) TenantContext.clear(); else TenantContext.set(previous); }
     }
 
-    public SessionResult register(String token, String nickname, String avatarUrl, boolean agreedToTerms) {
+    @Transactional
+    public SessionResult register(String token, String nickname, String avatarUrl, boolean agreedToTerms, String password) {
         if (!agreedToTerms) throw new BusinessException(ErrorCode.BAD_REQUEST, "请先阅读并同意用户协议");
         if (nickname == null || nickname.isBlank()) throw new BusinessException(ErrorCode.BAD_REQUEST, "请设置昵称");
+        PasswordPolicy.requireValid(password);
         String avatar = avatarUrl == null || avatarUrl.isBlank() ? "/default-avatar.svg" : avatarUrl.trim();
         RegistrationIdentity identity = registrationIdentity(token);
         CustomerEntity customer = identity.customer();
@@ -119,8 +163,11 @@ public class CustomerAuthService {
         TenantInfo previous = TenantContext.get();
         TenantContext.set(new TenantInfo(identity.tenantId(), identity.storeId(), customer.id, "customer", null));
         try {
-            customerMapper.updateProfile(customer.id, nick, avatar);
+            String passwordHash = passwordEncoder.encode(password);
+            customerMapper.completeRegistration(customer.id, nick, avatar, passwordHash);
             customer.registrationCompleted = 1;
+            customer.passwordHash = passwordHash;
+            redis.delete(passwordFailureKey(customer.tenantId, customer.phone));
             playerService.ensureRegisteredPlayer(identity.tenantId(), identity.storeId(), customer.id, customer.phone, nick, avatar);
             customer.nickname = nick; customer.avatarUrl = avatar;
             return issueSession(store, customer);
@@ -129,10 +176,34 @@ public class CustomerAuthService {
         }
     }
 
+    @Transactional
+    public Map<String, Object> setPassword(JwtUser principal, String password) {
+        if (principal == null || !"customer".equals(principal.audience())) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "当前会话不是顾客会话");
+        }
+        PasswordPolicy.requireValid(password);
+        CustomerEntity customer = customerMapper.selectById(Long.parseLong(principal.userId()));
+        if (customer == null || !customer.tenantId.equals(principal.tenantId())
+                || customer.status == null || customer.status != 1) {
+            throw new BusinessException(ErrorCode.UNAUTHORIZED, "顾客账号不存在或已停用");
+        }
+        customerMapper.updatePassword(customer.id, passwordEncoder.encode(password));
+        redis.delete(passwordFailureKey(customer.tenantId, customer.phone));
+        return Map.of("passwordSet", true);
+    }
+
+    private String passwordFailureKey(Long tenantId, String phone) {
+        return "customer:password:fail:" + tenantId + ":" + phone;
+    }
+
+    private boolean hasPassword(CustomerEntity customer) {
+        return customer != null && customer.passwordHash != null && !customer.passwordHash.isBlank();
+    }
+
     private SessionResult issueSession(StoreEntity store, CustomerEntity customer) {
         String access = jwtService.issue(customer.id.toString(), store.tenantId, store.id, "customer", Set.of("customer:self"), null, 1800);
         String refresh = refreshTokenService.issue(customer.id.toString(), store.tenantId, store.id, "customer", Duration.ofDays(30));
-        return new SessionResult(access, 1800, refresh, new CustomerVO(customer.id, customer.phone, customer.nickname, customer.avatarUrl));
+        return new SessionResult(access, 1800, refresh, new CustomerVO(customer.id, customer.phone, customer.nickname, customer.avatarUrl, hasPassword(customer)));
     }
 
     private void bindPlayerWithContext(StoreEntity store, CustomerEntity customer) {
@@ -178,7 +249,7 @@ public class CustomerAuthService {
                 "customer", Set.of("customer:self"), null, 1800);
         String refresh = refreshTokenService.issue(customer.id.toString(), store.tenantId, store.id,
                 "customer", Duration.ofDays(30));
-        return new SessionResult(access, 1800, refresh, new CustomerVO(customer.id, customer.phone, customer.nickname, customer.avatarUrl));
+        return new SessionResult(access, 1800, refresh, new CustomerVO(customer.id, customer.phone, customer.nickname, customer.avatarUrl, hasPassword(customer)));
     }
 
     public SessionResult refresh(String token) {
@@ -205,7 +276,7 @@ public class CustomerAuthService {
             String nextRefresh = refreshTokenService.issue(customer.id.toString(), store.tenantId, store.id,
                     "customer", Duration.ofDays(30));
             return new SessionResult(access, 1800, nextRefresh,
-                    new CustomerVO(customer.id, customer.phone, customer.nickname, customer.avatarUrl));
+                    new CustomerVO(customer.id, customer.phone, customer.nickname, customer.avatarUrl, hasPassword(customer)));
         } finally {
             if (previous == null) TenantContext.clear(); else TenantContext.set(previous);
         }
@@ -222,6 +293,7 @@ public class CustomerAuthService {
         playerService.ensureCustomerPlayer(principal.tenantId(), principal.storeId(), customer.id, customer.phone, customer.nickname, customer.avatarUrl);
         return Map.of("id", customer.id, "phone", customer.phone, "nickname", customer.nickname,
                 "avatarUrl", customer.avatarUrl == null ? "" : customer.avatarUrl,
+                "passwordSet", hasPassword(customer),
                 "audience", "customer", "tenantId", customer.tenantId, "storeId", principal.storeId());
     }
 

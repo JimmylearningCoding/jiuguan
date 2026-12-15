@@ -68,6 +68,20 @@ public class PlayerController {
         return ApiResult.ok(assetService.summary(sid));
     }
 
+    @GetMapping("/{sid}/customer-account")
+    @PreAuthorize("@perm.has('player:view')")
+    public ApiResult<java.util.Map<String, Object>> customerAccount(@PathVariable String sid) {
+        return ApiResult.ok(playerService.customerAccount(sid));
+    }
+
+    @PostMapping("/{sid}/customer-password/reset")
+    @PreAuthorize("@perm.has('customer:password:reset')")
+    public ApiResult<Void> resetCustomerPassword(@PathVariable String sid,
+                                                 @Valid @RequestBody ResetCustomerPasswordRequest request) {
+        playerService.resetCustomerPassword(sid, request.password());
+        return ApiResult.ok(null);
+    }
+
     @GetMapping("/{sid}/transactions")
     @PreAuthorize("@perm.has('player:view')")
     public ApiResult<Map<String, Object>> transactions(@PathVariable String sid,

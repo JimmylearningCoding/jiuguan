@@ -1,10 +1,14 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { customerAvatarUpload, customerLogin, customerLogout, customerMe, customerRefresh, customerRegister, customerSms, customerStores, customerSwitchStore, http, newUuid, type ApiResult } from '@somtop/api-client'
+import { customerAvatarUpload, customerLogin, customerLogout, customerMe, customerPasswordLogin, customerRefresh, customerRegister, customerSetPassword, customerSms, customerStores, customerSwitchStore, http, newUuid, type ApiResult } from '@somtop/api-client'
 
 const token = ref(sessionStorage.getItem('somtop.accessToken') || '')
 const phone = ref('')
 const code = ref('')
+const loginMode = ref<'sms' | 'password'>('sms')
+const password = ref('')
+const PASSWORD_RULE = '密码须为 8-32 位，同时包含大写字母、小写字母和数字，不能包含空格'
+function validPassword(value: string) { return /^(?=.*[A-Z])(?=.*[a-z])(?=.*[0-9])\S{8,32}$/.test(value || '') }
 const initialParams = new URLSearchParams(location.search)
 const sourceStoreId = Number(initialParams.get('storeId') || 0)
 const storeId = ref(sourceStoreId || Number(localStorage.getItem('somtop.customer.storeId') || 0))
@@ -23,6 +27,8 @@ const publicLoading = ref(false)
 const registrationOpen = ref(false)
 const registrationToken = ref('')
 const regNickname = ref('')
+const regPassword = ref('')
+const regPasswordConfirm = ref('')
 const regAvatarUrl = ref('')
 const regAvatarPreview = ref('')
 const regAgreed = ref(false)
@@ -46,6 +52,7 @@ const manualSeatOpen = ref(false)
 const manualRoom = ref(0); const manualSeatNo = ref(0); const manualSeatError = ref('')
 const manualRooms = ref<any[]>([]); const manualDetail = ref<any>(null); const manualLoading = ref(false)
 const profileOpen = ref(false); const profileName = ref(''); const profileError = ref('')
+const passwordOpen = ref(false); const newPassword = ref(''); const newPasswordConfirm = ref(''); const passwordError = ref(''); const passwordSaving = ref(false)
 const smsSeconds = ref(0)
 let smsTimer: ReturnType<typeof setInterval> | undefined
 const seatIntent = ref<{ storeId: number; battleId: number; tableId: number; roomId: number; seatNo: number } | null>(null)
@@ -286,7 +293,8 @@ async function doLogin() {
     const result: any = await customerLogin(storeId.value, phone.value, code.value)
     if (result.registrationRequired) {
       registrationToken.value = result.registrationToken || ''
-      regNickname.value = ''; regAvatarUrl.value = ''; regAvatarPreview.value = '/default-avatar.svg'
+      regNickname.value = ''; regPassword.value = ''; regPasswordConfirm.value = ''
+      regAvatarUrl.value = ''; regAvatarPreview.value = '/default-avatar.svg'
       regAgreed.value = false; regError.value = ''
       loginOpen.value = false; registrationOpen.value = true
       return
@@ -297,6 +305,29 @@ async function doLogin() {
     await boot()
     loginOpen.value = false
   } catch (e) { fail(e, true) }
+}
+
+async function doPasswordLogin() {
+  error.value = ''
+  if (!privacyAccepted.value) { privacyOpen.value = true; return }
+  if (!storeId.value || !/^1\d{10}$/.test(phone.value)) { error.value = '请填写门店和 11 位手机号'; return }
+  if (!password.value) { error.value = '请输入登录密码'; return }
+  loading.value = true
+  try {
+    ensureOnline()
+    await customerPasswordLogin(storeId.value, phone.value, password.value)
+    token.value = sessionStorage.getItem('somtop.accessToken') || ''
+    localStorage.setItem('somtop.customer.storeId', String(storeId.value))
+    password.value = ''; code.value = ''; debugCode.value = ''
+    await boot()
+    loginOpen.value = false
+  } catch (e) { fail(e, true) } finally { loading.value = false }
+}
+
+function switchLoginMode(next: 'sms' | 'password') {
+  loginMode.value = next
+  error.value = ''
+  debugCode.value = ''
 }
 
 function onRegistrationAvatar(e: Event) {
@@ -384,14 +415,17 @@ async function submitRegistration() {
   if (regSubmitting.value) return
   regError.value = ''
   if (!regNickname.value.trim()) { regError.value = '请设置昵称'; return }
+  if (!validPassword(regPassword.value)) { regError.value = PASSWORD_RULE; return }
+  if (regPassword.value !== regPasswordConfirm.value) { regError.value = '两次输入的密码不一致'; return }
   if (!regAgreed.value) { regError.value = '请先阅读并同意用户协议'; return }
   regSubmitting.value = true
   try {
     ensureOnline()
-    await customerRegister(registrationToken.value, regNickname.value.trim(), regAvatarUrl.value || '/default-avatar.svg', true)
+    await customerRegister(registrationToken.value, regNickname.value.trim(), regAvatarUrl.value || '/default-avatar.svg', true, regPassword.value)
     token.value = sessionStorage.getItem('somtop.accessToken') || ''
     localStorage.setItem('somtop.customer.storeId', String(storeId.value))
     registrationOpen.value = false; registrationToken.value = ''
+    regPassword.value = ''; regPasswordConfirm.value = ''
     code.value = ''; debugCode.value = ''
     await boot(); ok('注册成功，欢迎加入')
   } catch (e) { regError.value = (e as any)?.message || '注册失败，请稍后重试' } finally { regSubmitting.value = false }
@@ -480,6 +514,7 @@ async function loadPublicHome() {
   } catch (e) { fail(e) } finally { publicLoading.value = false }
 }
 function openLogin() {
+  error.value = ''
   loginOpen.value = true
   if (!privacyAccepted.value) privacyOpen.value = true
 }
@@ -591,6 +626,25 @@ async function loadAssets() {
 async function loadItemLogs() { const r = await get<any>(`/v1/customer/assets/logs?type=item&page=${itemPage.value}&pageSize=20`); itemLogs.value = r.rows || [] }
 async function loadWalletLogs() { const r = await get<any>('/v1/customer/assets/logs?type=wallet&page=1&pageSize=20'); walletLogs.value = r.rows || [] }
 async function loadProfilePage() { try { await Promise.all([loadAssets(), loadOrders(), loadRank()]) } catch (e) { fail(e) } }
+function openSetPassword() {
+  newPassword.value = ''; newPasswordConfirm.value = ''; passwordError.value = ''
+  passwordOpen.value = true
+}
+async function submitSetPassword() {
+  if (passwordSaving.value) return
+  passwordError.value = ''
+  if (!validPassword(newPassword.value)) { passwordError.value = PASSWORD_RULE; return }
+  if (newPassword.value !== newPasswordConfirm.value) { passwordError.value = '两次输入的密码不一致'; return }
+  passwordSaving.value = true
+  try {
+    ensureOnline()
+    await customerSetPassword(newPassword.value)
+    me.value = await customerMe()
+    newPassword.value = ''; newPasswordConfirm.value = ''
+    passwordOpen.value = false
+    ok('登录密码已设置')
+  } catch (e) { passwordError.value = e instanceof Error ? e.message : '设置密码失败' } finally { passwordSaving.value = false }
+}
 async function changeRanking(t: 'rank' | 'card') { rankingType.value = t; try { await loadRankings() } catch (e) { fail(e) } }
 async function changePeriod(p: 'all' | 'week' | 'month') { rankingPeriod.value = p; try { await loadRankings() } catch (e) { fail(e) } }
 function openFirstBattle() { if (home.value.battles?.length) openBattle(home.value.battles[0]); else error.value = '暂无比赛' }
@@ -1071,9 +1125,12 @@ onBeforeUnmount(() => {
     <div v-if="storeModal" class="c-modal-bg" @click.self="storeModal=false"><div class="c-modal"><div class="c-row"><h3>选择门店</h3><button class="st-btn ghost sm" @click="storeModal=false">关闭</button></div><button class="store-option" :class="{current:s.id===storeId}" v-for="s in stores" :key="s.id" @click="changeStore(s.id)"><span><b>{{ s.name }}</b><small>{{ s.address || '暂无地址' }} · ID {{ s.id }}</small></span><strong>{{ s.id===storeId ? '当前门店' : '选择' }}</strong></button></div></div>
     <div v-if="registrationOpen" class="privacy-bg"><div class="register-card">
       <div class="register-head"><div><div class="st-kicker">WELCOME TO SOMTOP</div><h2>完善会员资料</h2></div><button class="register-close" type="button" :disabled="regSubmitting" @click="backToLogin">×</button></div>
-      <p class="register-desc">首次登录需要设置昵称；头像可上传，不上传将使用默认头像。</p>
+      <p class="register-desc">首次登录需要设置昵称和登录密码；头像可上传，不上传将使用默认头像。</p>
       <div class="register-avatar-row"><div class="register-avatar"><img v-if="regAvatarPreview" :src="regAvatarPreview" alt="头像预览" /><span v-else>+</span></div><div><label class="register-upload"><input type="file" accept="image/jpeg,image/png,image/webp" :disabled="regUploading || regSubmitting" @change="onRegistrationAvatar" />{{ regUploading ? '上传中…' : '上传头像（可选）' }}</label><p class="muted">JPG / PNG / WebP，最大 5MB；不选择则使用默认头像</p></div></div>
       <label class="c-field"><span>昵称</span><input v-model="regNickname" maxlength="20" placeholder="起个名字吧" :disabled="regSubmitting" /></label>
+      <label class="c-field"><span>登录密码</span><input v-model="regPassword" type="password" autocomplete="new-password" maxlength="32" placeholder="8-32位，含大小写字母和数字" :disabled="regSubmitting" /></label>
+      <label class="c-field"><span>确认登录密码</span><input v-model="regPasswordConfirm" type="password" autocomplete="new-password" maxlength="32" placeholder="再次输入登录密码" :disabled="regSubmitting" /></label>
+      <p class="muted" style="font-size:10px;margin:-2px 0 8px">密码须为 8-32 位，同时包含大写字母、小写字母和数字，不能包含空格；之后可以用手机号+密码登录，也可以继续使用验证码登录。</p>
       <label class="register-agree"><input v-model="regAgreed" type="checkbox" :disabled="regSubmitting" /> 阅读并同意<button class="agreement-link" type="button" :disabled="regSubmitting" @click.prevent="agreementOpen=true">《用户协议》</button>与隐私提示</label>
       <p v-if="regError" class="error">{{ regError }}</p>
       <button class="c-primary" :disabled="regSubmitting || regUploading" @click="submitRegistration">{{ regSubmitting ? '注册中…' : '完成注册' }}</button>
@@ -1120,14 +1177,22 @@ onBeforeUnmount(() => {
     </div>
     <div v-if="loginOpen" class="privacy-bg" @click.self="loginOpen=false"><div class="c-login-card login-modal-card">
       <div class="st-kicker" style="color:#c98287">WELCOME TO SOMTOP</div><h1>登录 / 注册</h1><p>加入 SOMTOP 俱乐部，开启专属体验</p>
+      <div class="c-seg"><button :class="{on:loginMode==='sms'}" @click="switchLoginMode('sms')">验证码登录</button><button :class="{on:loginMode==='password'}" @click="switchLoginMode('password')">密码登录</button></div>
       <div class="c-field"><span>门店</span><select v-model.number="storeId"><option v-for="s in stores" :key="s.id" :value="s.id">{{ s.name }}</option></select></div>
       <div class="c-field"><span>手机号</span><input v-model="phone" inputmode="tel" autocomplete="tel" maxlength="11" placeholder="请输入手机号" /></div>
-      <div class="c-field code"><span>验证码</span><div><input v-model="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="请输入验证码" /><button :disabled="smsSeconds>0" @click="sendCode">{{ smsSeconds>0 ? `${smsSeconds}s 后重发` : '获取验证码' }}</button></div></div>
+      <template v-if="loginMode==='sms'">
+        <div class="c-field code"><span>验证码</span><div><input v-model="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="请输入验证码" /><button :disabled="smsSeconds>0" @click="sendCode">{{ smsSeconds>0 ? `${smsSeconds}s 后重发` : '获取验证码' }}</button></div></div>
+      </template>
+      <template v-else>
+        <div class="c-field"><span>登录密码</span><input v-model="password" type="password" autocomplete="current-password" maxlength="32" placeholder="请输入登录密码" /></div>
+      </template>
       <p v-if="debugCode" class="debug">本地联调验证码：{{ debugCode }}</p><p v-if="error" class="error">{{ error }}</p>
-      <button class="c-primary" :disabled="loading" @click="doLogin">{{ loading ? '登录中…' : '手机号登录' }}</button>
-      <div class="privacy">手机号仅用于短信验证码登录；头像和昵称仅在主动填写后用于会员身份、排行榜与座位信息展示。<button class="privacy-link" @click="privacyOpen=true">查看隐私提示</button></div>
+      <button v-if="loginMode==='sms'" class="c-primary" :disabled="loading" @click="doLogin">{{ loading ? '登录中…' : '验证码登录' }}</button>
+      <button v-else class="c-primary" :disabled="loading" @click="doPasswordLogin">{{ loading ? '登录中…' : '密码登录' }}</button>
+      <div v-if="loginMode==='sms'" class="privacy">手机号用于短信验证码或密码登录；头像和昵称仅在主动填写后用于会员身份、排行榜与座位信息展示。<button class="privacy-link" @click="privacyOpen=true">查看隐私提示</button></div>
+      <div v-else class="privacy">密码登录仅适用于已设置登录密码的账号；忘记密码请<button class="privacy-link" @click="switchLoginMode('sms')">使用验证码登录</button>后设置。</div>
     </div></div>
-    <div v-if="privacyOpen" class="privacy-bg"><div class="privacy-modal"><h2>用户隐私保护提示</h2><p>手机号用于短信验证码登录，头像文件和昵称仅在您主动选择或填写后用于展示会员身份、排行榜与比赛座位信息。请确认并同意后继续使用。</p><div><button class="c-primary ghost" @click="rejectPrivacy">拒绝</button><button class="c-primary" @click="acceptPrivacy">同意</button></div></div></div>
+    <div v-if="privacyOpen" class="privacy-bg"><div class="privacy-modal"><h2>用户隐私保护提示</h2><p>手机号用于短信验证码或密码登录，头像文件和昵称仅在您主动选择或填写后用于展示会员身份、排行榜与比赛座位信息。请确认并同意后继续使用。</p><div><button class="c-primary ghost" @click="rejectPrivacy">拒绝</button><button class="c-primary" @click="acceptPrivacy">同意</button></div></div></div>
   </div>
   <div v-else-if="token && !battleOpen" class="c-app">
     <div class="c-wm">SOMTOP · {{ me?.nickname || '顾客' }}</div>
@@ -1200,6 +1265,7 @@ onBeforeUnmount(() => {
       <div class="c-title">个人中心</div>
       <div class="store-line">📍 当前门店 <b>{{ currentStore.name || '当前门店' }}</b><button class="privacy-link" @click="storeModal=true">切换门店</button></div>
       <div class="c-card profile-card"><div class="profile-top"><div class="avatar"><img v-if="me?.avatarUrl" :src="me.avatarUrl" alt="头像" /><template v-else>{{ (me?.nickname || '顾').slice(0,1) }}</template></div><div><h3>{{ me?.nickname || '顾客' }}</h3><p class="muted">{{ me?.phone }} · SID {{ myAssets.sid || '—' }}</p></div><span class="tag gold">会员</span></div><div class="c-stats"><div><small>游戏卡</small><b>{{ myAssets.gameCardQty || 0 }} 张</b></div><div><small>酒卡</small><b>{{ ((myAssets.drinkCardUnits || 0) / 1000).toFixed(1) }} 张</b></div><div><small>段位</small><b>{{ rankData.tier?.name || '未定级' }}</b></div></div></div>
+      <div class="c-card"><div class="c-row"><h3>登录密码</h3><span class="tag" :class="{gold:me?.passwordSet}">{{ me?.passwordSet ? '已设置' : '未设置' }}</span></div><p class="muted">设置后可使用手机号+密码登录，也可以继续使用验证码登录。</p><button class="c-primary" @click="openSetPassword">{{ me?.passwordSet ? '修改登录密码' : '设置登录密码' }}</button></div>
       <div class="c-section"><h3>我的资产流水</h3><button class="privacy-link" @click="loadAssets().catch(fail)">刷新</button></div>
       <div class="c-card"><h3>游戏卡流水</h3><div class="c-row" v-for="l in gameCardLogs" :key="l.id"><span>{{ l.itemName }}<small class="st-tiny">{{ l.bizType }} · {{ String(l.createdAt||'').slice(0,16) }}</small></span><b>{{ l.changeQty>0?'+':'' }}{{ l.changeQty }} 张</b></div><div v-if="!gameCardLogs.length" class="c-empty">本页暂无游戏卡流水</div><h3>酒卡流水</h3><div class="c-row" v-for="l in drinkCardLogs" :key="l.id"><span>{{ l.itemName }}<small class="st-tiny">{{ l.bizType }} · {{ String(l.createdAt||'').slice(0,16) }}</small></span><b>{{ l.changeQty>0?'+':'' }}{{ cardUnits(l.changeQty) }}</b></div><div v-if="!drinkCardLogs.length" class="c-empty">本页暂无酒卡流水</div><div class="c-row"><button v-if="itemPage>1" class="c-primary ghost" @click="itemPage--;loadItemLogs().catch(fail)">上一页</button><button v-if="itemLogs.length===20" class="c-primary ghost" @click="itemPage++;loadItemLogs().catch(fail)">下一页</button></div></div>
       <div class="c-section"><h3>我的订单</h3><button class="privacy-link" @click="loadOrders().catch(fail)">刷新</button></div><div class="c-card"><div class="c-row" v-for="o in orders" :key="o.id"><span>#{{ o.id }} · {{ o.deliveryType==='DRINK_CARD'?'酒卡饮品':'POS 套餐' }}</span><b>{{ o.deliveryType==='DRINK_CARD'?cardUnits(o.drinkCardUnits):money(o.totalCent) }}</b></div><div v-if="!orders.length" class="c-empty">暂无订单</div></div>
@@ -1224,6 +1290,7 @@ onBeforeUnmount(() => {
       <button class="c-primary" :disabled="manualLoading || !manualSeatNo" @click="submitManualSeat">确认选择</button>
     </div></div>
     <div v-if="profileOpen" class="c-modal-bg" @click.self="profileOpen=false"><div class="c-modal"><div class="c-row"><h3>编辑资料</h3><button class="st-btn ghost sm" @click="profileOpen=false">关闭</button></div><div class="c-field"><span>昵称</span><input v-model="profileName" maxlength="20" placeholder="请输入昵称" /></div><p v-if="profileError" class="error">{{ profileError }}</p><button class="c-primary" @click="submitProfile">保存</button></div></div>
+    <div v-if="passwordOpen" class="c-modal-bg" @click.self="!passwordSaving && (passwordOpen=false)"><div class="c-modal"><div class="c-row"><h3>设置登录密码</h3><button class="st-btn ghost sm" :disabled="passwordSaving" @click="!passwordSaving && (passwordOpen=false)">关闭</button></div><p class="muted">密码须为 8-32 位，同时包含大写字母、小写字母和数字，不能包含空格。设置后可用手机号+密码登录。</p><div class="c-field"><span>新密码</span><input v-model="newPassword" type="password" autocomplete="new-password" maxlength="32" placeholder="请输入新密码" :disabled="passwordSaving" /></div><div class="c-field"><span>确认新密码</span><input v-model="newPasswordConfirm" type="password" autocomplete="new-password" maxlength="32" placeholder="再次输入新密码" :disabled="passwordSaving" /></div><p v-if="passwordError" class="error">{{ passwordError }}</p><button class="c-primary" :disabled="passwordSaving" @click="submitSetPassword">{{ passwordSaving ? '保存中…' : '保存密码' }}</button></div></div>
     <div v-if="storeModal" class="c-modal-bg" @click.self="!switching && (storeModal=false)"><div class="c-modal"><div class="c-row"><h3>选择门店</h3><button class="st-btn ghost sm" :disabled="switching" @click="storeModal=false">关闭</button></div><p class="muted">切换后将重新签发会话，并清空旧店比赛、购物车、资产和订单页面数据。</p><button class="store-option" :class="{current:s.id===storeId}" v-for="s in stores" :key="s.id" :disabled="switching" @click="changeStore(s.id)"><span><b>{{ s.name }}</b><small>{{ s.address || '暂无地址' }} · ID {{ s.id }}</small></span><strong>{{ s.id===storeId ? '当前门店' : '选择' }}</strong></button><div v-if="!stores.length" class="c-empty">暂无门店，请联系工作人员</div></div></div>
     <div v-if="seatResult" class="c-modal-bg" @click.self="seatResult=null"><div class="c-modal">
       <div class="c-row"><h3>座位确认</h3><button class="st-btn ghost sm" @click="seatResult=null">关闭</button></div>

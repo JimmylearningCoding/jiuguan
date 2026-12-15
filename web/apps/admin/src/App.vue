@@ -135,7 +135,7 @@ onUnmounted(()=>{ window.removeEventListener('somtop:open-battle-template', open
           <div class="actions" id="page-actions"></div>
         </div>
         <AdminDashboard v-if="view==='dashboard'" @navigate="openDashboardTarget" />
-        <AdminPlayers v-else-if="isPlayers" :mode="view" :sid="assetSid" @open-assets="openAssets" />
+        <AdminPlayers v-else-if="isPlayers" :mode="view" :sid="assetSid" :permissions="user?.permissions || []" @open-assets="openAssets" />
         <AdminOrders v-else-if="view==='orders'" :key="dashboardOrderMode" :initial-mode="dashboardOrderMode" :permissions="user?.permissions || []" />
         <AdminOps v-else-if="['finance','payment-ledger','payment-settings'].includes(view)" :mode="view" />
         <AdminOrders v-else-if="view==='bar-orders'" :permissions="user?.permissions || []" />

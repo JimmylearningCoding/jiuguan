@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { http, type ApiResult } from '@somtop/api-client'
-const props = defineProps<{ mode: string; sid?: string }>()
+const props = defineProps<{ mode: string; sid?: string; permissions?: string[] }>()
 const emit = defineEmits<{ 'open-assets': [sid: string] }>()
 const players = ref<any[]>([]); const total = ref(0); const listPage = ref(1); const pageSize = 20
 const filters = ref({ sid:'', name:'', phone:'' })
@@ -9,6 +9,11 @@ const assets = ref<any>(null); const logs = ref<any[]>([]); const logType = ref<
 const msg = ref(''); const err = ref(''); const loading = ref(false)
 const modal = ref(false); const form = ref({ name: '', phone: '' })
 const editOpen = ref(false); const editSaving = ref(false); const editErr = ref('')
+const customerAccount = ref<any>(null); const customerAccountLoading = ref(false); const customerAccountErr = ref('')
+const resetPwdOpen = ref(false); const resetPwd = ref(''); const resetPwdConfirm = ref(''); const resetPwdErr = ref(''); const resetPwdSaving = ref(false)
+const canResetCustomerPassword = computed(()=> (props.permissions || []).includes('customer:password:reset'))
+const PASSWORD_RULE = '密码须为 8-32 位，同时包含大写字母、小写字母和数字，不能包含空格'
+function validPassword(value:string){ return /^(?=.*[A-Z])(?=.*[a-z])(?=.*[0-9])\S{8,32}$/.test(value || '') }
 const editForm = ref<any>({ sid:'', name:'', phone:'', specialScore:0, specialDelta:0 })
 const searchSid = ref(''); const tab = ref('overview')
 const wallet = ref({ direction:'CREDIT', amount:0, principal:0, bonus:0, reason:'' })
@@ -93,9 +98,38 @@ async function loadLogs(type: 'wallet'|'item') {
 async function create() {
   try { const r=await http.post<ApiResult<any>>('/v1/players',form.value); if(r.code!==0) throw new Error(r.message); modal.value=false; form.value={name:'',phone:''}; msg.value='玩家已创建'; await loadList(true) } catch(e){ err.value=e instanceof Error?e.message:'创建失败' }
 }
+async function loadCustomerAccount(sid:string) {
+  customerAccountLoading.value=true; customerAccountErr.value=''; customerAccount.value=null
+  try {
+    const r=await http.get<ApiResult<any>>(`/v1/players/${sid}/customer-account`)
+    if(r.code!==0) throw new Error(r.message)
+    customerAccount.value=r.data
+  } catch(e){ customerAccountErr.value=e instanceof Error?e.message:'顾客账号信息加载失败' }
+  finally { customerAccountLoading.value=false }
+}
 function openEdit(p:any) {
   editForm.value={ sid:p.sid, name:p.name || '', phone:p.phone || '', specialScore:Number(p.specialScore || 0), specialDelta:0 }
   editErr.value=''; editOpen.value=true
+  loadCustomerAccount(p.sid)
+}
+function openResetPwd(){
+  if(!canResetCustomerPassword.value || !customerAccount.value?.linked) return
+  resetPwd.value=''; resetPwdConfirm.value=''; resetPwdErr.value=''; resetPwdOpen.value=true
+}
+async function submitResetPwd(){
+  if(resetPwdSaving.value) return
+  resetPwdErr.value=''
+  if(!validPassword(resetPwd.value)){ resetPwdErr.value=PASSWORD_RULE; return }
+  if(resetPwd.value !== resetPwdConfirm.value){ resetPwdErr.value='两次输入的密码不一致'; return }
+  resetPwdSaving.value=true
+  try {
+    const r=await http.post<ApiResult<any>>(`/v1/players/${editForm.value.sid}/customer-password/reset`,{password:resetPwd.value})
+    if(r.code!==0) throw new Error(r.message)
+    resetPwd.value=''; resetPwdConfirm.value=''; resetPwdOpen.value=false
+    msg.value='顾客登录密码已重置'
+    await loadCustomerAccount(editForm.value.sid)
+  } catch(e){ resetPwdErr.value=e instanceof Error?e.message:'重置密码失败' }
+  finally { resetPwdSaving.value=false }
 }
 async function saveEdit() {
   if(!editForm.value.name.trim()){ editErr.value='请输入玩家名称'; return }
@@ -257,8 +291,30 @@ onMounted(()=>{ loadCatalog(); if(isAssets.value && props.sid) loadAssets(props.
         <p v-if="editErr" class="st-notice red" style="margin-bottom:12px">{{ editErr }}</p>
         <div class="player-edit-field"><label><i>*</i> 玩家名称</label><input v-model="editForm.name" class="st-input" maxlength="30" autocomplete="off" name="edit-player-name" placeholder="请输入玩家名称"/></div>
         <div class="player-edit-field"><label>手机号码 <em>请务必填写用户顾客真实有效手机号码，否则顾客将无法登录</em></label><input v-model="editForm.phone" class="st-input" maxlength="20" autocomplete="tel" name="edit-player-phone" placeholder="请输入手机号码"/></div>
+        <div class="player-edit-field"><label>顾客登录账号</label>
+          <p v-if="customerAccountLoading" class="st-tiny">正在加载顾客账号…</p>
+          <template v-else-if="customerAccount?.linked">
+            <p class="st-tiny" style="margin:0 0 6px">手机号 {{ customerAccount.phone }} · 登录密码：<b>{{ customerAccount.passwordSet ? '已设置' : '未设置' }}</b></p>
+            <button v-if="canResetCustomerPassword" type="button" class="st-btn ghost sm" @click="openResetPwd">重置登录密码</button>
+            <p v-else-if="!customerAccount.passwordSet" class="st-tiny">当前账号未设置密码，顾客可先用验证码登录后自行设置。</p>
+          </template>
+          <p v-else-if="customerAccountErr" class="st-notice red" style="margin:0">{{ customerAccountErr }}</p>
+          <p v-else class="st-tiny" style="margin:0">该玩家尚未绑定顾客登录账号</p>
+        </div>
         <div class="player-edit-special"><label>变更特殊分</label><div class="special-stepper"><button type="button" :disabled="editSaving" @click="stepSpecial(-1)">−</button><input v-model.number="editForm.specialDelta" type="number" step="1" :disabled="editSaving"/><button type="button" :disabled="editSaving" @click="stepSpecial(1)">+</button></div><span>正数增加、负数扣减，将同步当前赛季各榜。</span></div>
         <div class="player-edit-actions"><button class="st-btn ghost" :disabled="editSaving" @click="editOpen=false">取消</button><button class="st-btn primary" :disabled="editSaving" @click="saveEdit">{{ editSaving ? '保存中…' : '保存' }}</button></div>
+      </div>
+    </div>
+
+    <div v-if="resetPwdOpen" class="st-modal-bg" @click.self="!resetPwdSaving && (resetPwdOpen=false)">
+      <div class="st-modal">
+        <div class="st-panel-head"><h2>重置顾客登录密码</h2><button class="st-btn ghost sm" :disabled="resetPwdSaving" @click="!resetPwdSaving && (resetPwdOpen=false)">关闭</button></div>
+        <p class="st-tiny" style="margin:8px 0">玩家 {{ editForm.name }} · SID {{ editForm.sid }} · 顾客手机号 {{ customerAccount?.phone || '—' }}</p>
+        <p class="st-tiny" style="margin:6px 0">重置后顾客可使用手机号+新密码登录，也可继续使用短信验证码登录。请输入 8-32 位，包含大小写字母和数字的密码。</p>
+        <div class="player-edit-field"><label>新登录密码</label><input v-model="resetPwd" class="st-input" type="password" autocomplete="new-password" maxlength="32" placeholder="请输入新登录密码" :disabled="resetPwdSaving"/></div>
+        <div class="player-edit-field"><label>确认新登录密码</label><input v-model="resetPwdConfirm" class="st-input" type="password" autocomplete="new-password" maxlength="32" placeholder="再次输入新登录密码" :disabled="resetPwdSaving"/></div>
+        <p v-if="resetPwdErr" class="st-notice red" style="margin-bottom:10px">{{ resetPwdErr }}</p>
+        <div class="player-edit-actions"><button class="st-btn ghost" :disabled="resetPwdSaving" @click="resetPwdOpen=false">取消</button><button class="st-btn primary" :disabled="resetPwdSaving" @click="submitResetPwd">{{ resetPwdSaving ? '保存中…' : '确认重置' }}</button></div>
       </div>
     </div>
 

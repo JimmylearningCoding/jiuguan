@@ -15,6 +15,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.security.crypto.password.PasswordEncoder;
 
 import java.util.Set;
 
@@ -32,11 +35,14 @@ class CustomerAuthServiceTest {
     @Mock JwtService jwtService;
     @Mock RefreshTokenService refreshTokenService;
     @Mock PlayerService playerService;
+    @Mock PasswordEncoder passwordEncoder;
+    @Mock StringRedisTemplate redis;
+    @Mock ValueOperations<String, String> redisValues;
     CustomerAuthService service;
 
     @BeforeEach
     void setUp() {
-        service = new CustomerAuthService(storeMapper, tenantMapper, customerMapper, smsCodeService, jwtService, refreshTokenService, playerService);
+        service = new CustomerAuthService(storeMapper, tenantMapper, customerMapper, smsCodeService, jwtService, refreshTokenService, playerService, passwordEncoder, redis);
     }
 
     @Test
@@ -117,5 +123,89 @@ class CustomerAuthServiceTest {
         JwtUser staff = new JwtUser("9", 1L, 11L, "dealer", Set.of("dealer:battle"), null, "jti");
         assertThrows(BusinessException.class, () -> service.me(staff));
         verifyNoInteractions(customerMapper);
+    }
+
+    @Test
+    void passwordLoginIssuesSessionForExistingCustomer() {
+        CustomerEntity customer = new CustomerEntity();
+        customer.id = 9L; customer.tenantId = 1L; customer.phone = "13800000000";
+        customer.nickname = "顾客"; customer.status = 1; customer.registrationCompleted = 1;
+        customer.passwordHash = "hash";
+        StoreEntity store = new StoreEntity(); store.id = 11L; store.tenantId = 1L; store.status = 1;
+        when(storeMapper.findByIdIgnoreTenant(11L)).thenReturn(store);
+        when(redis.opsForValue()).thenReturn(redisValues);
+        when(customerMapper.findByPhone(1L, "13800000000")).thenReturn(customer);
+        when(passwordEncoder.matches("Secret123", "hash")).thenReturn(true);
+        when(jwtService.issue(eq("9"), eq(1L), eq(11L), eq("customer"), anySet(), isNull(), eq(1800L))).thenReturn("access");
+        when(refreshTokenService.issue(eq("9"), eq(1L), eq(11L), eq("customer"), any())).thenReturn("refresh");
+
+        var result = service.passwordLogin(11L, "13800000000", "Secret123");
+
+        assertEquals("access", result.session().accessToken());
+        verify(customerMapper).touchLogin(9L);
+        verify(playerService).touchCustomerStoreLogin(1L, 11L, 9L);
+    }
+
+    @Test
+    void passwordLoginRejectsWrongOrMissingPassword() {
+        CustomerEntity customer = new CustomerEntity();
+        customer.id = 9L; customer.tenantId = 1L; customer.phone = "13800000000";
+        customer.passwordHash = "hash"; customer.status = 1; customer.registrationCompleted = 1;
+        StoreEntity store = new StoreEntity(); store.id = 11L; store.tenantId = 1L; store.status = 1;
+        when(storeMapper.findByIdIgnoreTenant(11L)).thenReturn(store);
+        when(redis.opsForValue()).thenReturn(redisValues);
+        when(customerMapper.findByPhone(1L, "13800000000")).thenReturn(customer);
+        when(passwordEncoder.matches("bad", "hash")).thenReturn(false);
+        when(redisValues.increment(anyString())).thenReturn(1L);
+        assertThrows(BusinessException.class, () -> service.passwordLogin(11L, "13800000000", "bad"));
+        verify(customerMapper, never()).touchLogin(anyLong());
+    }
+
+    @Test
+    void customerCanSetPasswordForCurrentSession() {
+        JwtUser principal = new JwtUser("9", 1L, 11L, "customer", Set.of("customer:self"), null, "jti");
+        CustomerEntity customer = new CustomerEntity(); customer.id = 9L; customer.tenantId = 1L; customer.status = 1;
+        when(customerMapper.selectById(9L)).thenReturn(customer);
+        when(passwordEncoder.encode("Secret123")).thenReturn("encoded");
+        java.util.Map<String, Object> result = service.setPassword(principal, "Secret123");
+        assertEquals(true, result.get("passwordSet"));
+        verify(customerMapper).updatePassword(9L, "encoded");
+    }
+
+
+    @Test
+    void passwordLoginIsRateLimitedAfterFiveFailures() {
+        StoreEntity store = new StoreEntity(); store.id = 11L; store.tenantId = 1L; store.status = 1;
+        when(storeMapper.findByIdIgnoreTenant(11L)).thenReturn(store);
+        when(redis.opsForValue()).thenReturn(redisValues);
+        when(redisValues.get(anyString())).thenReturn("5");
+        assertThrows(BusinessException.class, () -> service.passwordLogin(11L, "13800000000", "bad"));
+        verifyNoInteractions(customerMapper);
+    }
+    @Test
+    void registerRequiresValidPasswordAndStoresHash() {
+        CustomerEntity customer = new CustomerEntity(); customer.id = 9L; customer.tenantId = 1L;
+        customer.phone = "13800000000"; customer.status = 1; customer.registrationCompleted = 0;
+        StoreEntity store = new StoreEntity(); store.id = 11L; store.tenantId = 1L; store.status = 1;
+        when(jwtService.parse("reg-token")).thenReturn(new JwtUser("9", 1L, 11L, "customer_register", Set.of("customer:register"), null, "jti"));
+        when(customerMapper.selectById(9L)).thenReturn(customer);
+        when(storeMapper.findByIdIgnoreTenant(11L)).thenReturn(store);
+        when(passwordEncoder.encode("Secret123")).thenReturn("hash");
+        when(customerMapper.completeRegistration(9L, "顾客", "/default-avatar.svg", "hash")).thenReturn(1);
+        when(jwtService.issue(eq("9"), eq(1L), eq(11L), eq("customer"), anySet(), isNull(), eq(1800L))).thenReturn("access");
+        when(refreshTokenService.issue(eq("9"), eq(1L), eq(11L), eq("customer"), any())).thenReturn("refresh");
+
+        var result = service.register("reg-token", "顾客", "", true, "Secret123");
+
+        assertEquals("access", result.accessToken());
+        verify(customerMapper).completeRegistration(9L, "顾客", "/default-avatar.svg", "hash");
+        verify(passwordEncoder).encode("Secret123");
+        assertEquals("hash", customer.passwordHash);
+    }
+
+    @Test
+    void registerRejectsWeakPasswordBeforeCreatingSession() {
+        assertThrows(BusinessException.class, () -> service.register("reg-token", "顾客", "", true, "123456"));
+        verifyNoInteractions(customerMapper, jwtService);
     }
 }

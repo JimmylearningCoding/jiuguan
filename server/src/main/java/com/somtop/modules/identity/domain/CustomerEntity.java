@@ -13,6 +13,7 @@ public class CustomerEntity {
     public String phone;
     public String nickname;
     public String avatarUrl;
+    public String passwordHash;
     public Integer registrationCompleted;
     public Integer status;
     public LocalDateTime lastLoginAt;

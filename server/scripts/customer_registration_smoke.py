@@ -30,13 +30,14 @@ def main():
  s,x=call('POST','/api/v1/customer/auth/login',{'storeId':11,'phone':phone,'code':'123456'}); d=x.get('data',{}); check('new login requires registration',s==200 and d.get('registrationRequired') and d.get('registrationToken') and not d.get('accessToken'),str(x)[:220]); token=d['registrationToken']
  # a second login must not bypass the pending registration
  s,x=call('POST','/api/v1/customer/auth/sms',{'storeId':11,'phone':phone}); s,x=call('POST','/api/v1/customer/auth/login',{'storeId':11,'phone':phone,'code':'123456'}); d=x.get('data',{}); check('pending registration cannot be bypassed',s==200 and d.get('registrationRequired') and d.get('registrationToken') and not d.get('accessToken'),str(x)[:220]); token=d['registrationToken']
- s,x=call('POST','/api/v1/customer/auth/register',{'registrationToken':token,'nickname':'未同意','avatarUrl':'/uploads/x.png','agreedToTerms':False}); check('agreement required',s==400,str(x)[:200])
+ s,x=call('POST','/api/v1/customer/auth/register',{'registrationToken':token,'nickname':'未同意','avatarUrl':'/uploads/x.png','agreedToTerms':False,'password':'SmokePass123'}); check('agreement required',s==400,str(x)[:200])
  s,x=upload(token); check('avatar upload',s==200 and x.get('data',{}).get('url'),str(x)[:220]); avatar=x['data']['url']
- s,x=call('POST','/api/v1/customer/auth/register',{'registrationToken':token,'nickname':'注册冒烟','avatarUrl':avatar,'agreedToTerms':True}); check('register succeeds',s==200 and x.get('data',{}).get('accessToken'),str(x)[:220]); ct=x['data']['accessToken']
+ s,x=call('POST','/api/v1/customer/auth/register',{'registrationToken':token,'nickname':'注册冒烟','avatarUrl':avatar,'agreedToTerms':True,'password':'SmokePass123'}); check('register succeeds',s==200 and x.get('data',{}).get('accessToken'),str(x)[:220]); ct=x['data']['accessToken']
  s,x=call('GET','/api/v1/customer/profile',t=ct); d=x.get('data',{}); check('profile saved',s==200 and d.get('customer',{}).get('nickname')=='注册冒烟' and d.get('customer',{}).get('avatarUrl')==avatar,str(x)[:300])
  check('player created on registration',bool(d.get('player',{}).get('sid')),str(x)[:300])
  check('new player has zero assets',d.get('assets',{}).get('gameCardQty')==0 and d.get('assets',{}).get('drinkCardUnits')==0,str(x)[:300])
  s,x=call('POST','/api/v1/customer/auth/sms',{'storeId':11,'phone':phone}); s,x=call('POST','/api/v1/customer/auth/login',{'storeId':11,'phone':phone,'code':'123456'}); check('existing customer logs in normally',s==200 and x.get('data',{}).get('accessToken') and not x.get('data',{}).get('registrationRequired'),str(x)[:220])
+ s,x=call('POST','/api/v1/customer/auth/password-login',{'storeId':11,'phone':phone,'password':'SmokePass123'}); check('customer password login',s==200 and x.get('data',{}).get('accessToken'),str(x)[:220])
  print(f'\nALL PASS: {passed} assertions'); return 0
 if __name__=='__main__':
  try: sys.exit(main())

@@ -2,16 +2,19 @@ package com.somtop.modules.player.application;
 
 import com.somtop.common.api.ErrorCode;
 import com.somtop.common.context.TenantContext;
+import com.somtop.common.security.PasswordPolicy;
 import com.somtop.common.exception.BusinessException;
 import com.somtop.modules.audit.application.AuditService;
 import com.somtop.modules.asset.domain.WalletEntity;
 import com.somtop.modules.asset.infrastructure.WalletMapper;
+import com.somtop.modules.identity.domain.CustomerEntity;
 import com.somtop.modules.identity.infrastructure.CustomerMapper;
 import com.somtop.modules.player.api.dto.PlayerDtos.*;
 import com.somtop.modules.player.domain.PlayerEntity;
 import com.somtop.modules.player.domain.PlayerView;
 import com.somtop.modules.player.infrastructure.PlayerMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -28,14 +31,16 @@ public class PlayerService {
     private final CustomerMapper customerMapper;
     private final AuditService auditService;
     private final JdbcTemplate jdbc;
+    private final PasswordEncoder passwordEncoder;
 
     public PlayerService(PlayerMapper playerMapper, WalletMapper walletMapper, CustomerMapper customerMapper,
-                         AuditService auditService, JdbcTemplate jdbc) {
+                         AuditService auditService, JdbcTemplate jdbc, PasswordEncoder passwordEncoder) {
         this.playerMapper = playerMapper;
         this.walletMapper = walletMapper;
         this.customerMapper = customerMapper;
         this.auditService = auditService;
         this.jdbc = jdbc;
+        this.passwordEncoder = passwordEncoder;
     }
 
     @Transactional
@@ -182,6 +187,32 @@ public class PlayerService {
     public void touchCustomerStoreLogin(Long tenantId, Long storeId, Long customerId) {
         jdbc.update("UPDATE id_customer_store SET last_login_at=NOW(3) WHERE tenant_id=? AND store_id=? " +
                 "AND customer_id=? AND deleted_at IS NULL", tenantId, storeId, customerId);
+    }
+
+    /** Admin read-only view of the linked customer login account; never returns the password hash. */
+    public Map<String, Object> customerAccount(String sid) {
+        PlayerView player = require(sid);
+        if (player.customerId == null) return Map.of("linked", false);
+        CustomerEntity customer = customerMapper.selectById(player.customerId);
+        if (customer == null || !customer.tenantId.equals(TenantContext.tenantId())) {
+            return Map.of("linked", false);
+        }
+        return Map.of("linked", true, "customerId", customer.id, "phone", customer.phone,
+                "passwordSet", customer.passwordHash != null && !customer.passwordHash.isBlank());
+    }
+
+    @Transactional
+    public void resetCustomerPassword(String sid, String password) {
+        PlayerView player = require(sid);
+        if (player.customerId == null) throw new BusinessException(ErrorCode.BAD_REQUEST, "该玩家尚未绑定顾客登录账号");
+        CustomerEntity customer = customerMapper.selectById(player.customerId);
+        if (customer == null || !customer.tenantId.equals(TenantContext.tenantId())) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "关联顾客账号不存在");
+        }
+        PasswordPolicy.requireValid(password);
+        customerMapper.updatePassword(customer.id, passwordEncoder.encode(password));
+        auditService.record("CUSTOMER_PASSWORD_RESET", "CUSTOMER", customer.id, 2,
+                Map.of("playerSid", sid, "phone", customer.phone == null ? "" : customer.phone));
     }
 
     @Transactional
