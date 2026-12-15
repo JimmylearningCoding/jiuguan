@@ -370,9 +370,9 @@ sudo journalctl -u somtop -n 100 | grep -i -E 'sms|aliyun|短信'
 - 需要有未来可报名的比赛；
 - 测试后确认是否保留测试顾客/订单。
 
-## 四点五、当前生产接入状态（待授权）
+## 四点五、当前生产接入状态
 
-已经检查过现场提供的 AccessKey：
+现场提供的 AccessKey 检查结果：
 
 ```text
 身份：RAM 用户 jimmyhe
@@ -380,13 +380,19 @@ sudo journalctl -u somtop -n 100 | grep -i -E 'sms|aliyun|短信'
 STS：GetCallerIdentity 成功
 ```
 
-但调用 `SendSms` / `QuerySmsTemplate` 返回：
+授权后已确认：
 
 ```text
-NoPermission: You are not authorized to perform this action.
+SendSms 权限：已通过认证校验（非法手机号返回手机格式错误）
+QuerySmsTemplate：成功
+模板名称：星河
+模板 Code：SMS_512786417
+模板内容：您的注册码为：${code}，如非本人操作，请忽略本短信！
 ```
 
-因此当前还不能发送真实短信，生产仍在临时 `123456` 测试模式。需要给该 RAM 用户绑定 `dysms:SendSms` 后继续验证；不要为了绕过权限直接改用主账号 AccessKey。
+模板变量为 `code`，与当前 `AliyunSmsSender` 的 `TemplateParam={"code":...}` 一致。
+
+当前生产仍保留临时测试码 `123456`，待有效测试手机号验证真实发送后切换并删除测试码。不要为了绕过权限直接改用主账号 AccessKey。
 
 ## 五、阿里云常见错误
 
