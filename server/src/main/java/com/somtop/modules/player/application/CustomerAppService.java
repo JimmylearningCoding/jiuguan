@@ -72,6 +72,26 @@ public class CustomerAppService {
         return rows.get(0);
     }
 
+    /** Public selectable delivery locations for the signed-out customer ordering page. */
+    public Map<String, Object> publicDeliveryLocations(Long storeId) {
+        List<Map<String, Object>> stores = jdbc.queryForList(
+                "SELECT id,tenant_id AS tenantId FROM tn_store WHERE deleted_at IS NULL AND status<>0" +
+                        (storeId == null ? " ORDER BY id LIMIT 1" : " AND id=? LIMIT 1"),
+                storeId == null ? new Object[]{} : new Object[]{storeId});
+        if (stores.isEmpty()) throw new BusinessException(ErrorCode.NOT_FOUND, "门店不存在或未营业");
+        Long tenantId = ((Number) stores.get(0).get("tenantId")).longValue();
+        Long id = ((Number) stores.get(0).get("id")).longValue();
+        List<Map<String, Object>> tables = jdbc.queryForList(
+                "SELECT id,table_no AS tableNo,name,seat_count AS seatCount FROM bt_room " +
+                        "WHERE tenant_id=? AND store_id=? AND status=1 AND deleted_at IS NULL ORDER BY table_no,id",
+                tenantId, id);
+        List<Map<String, Object>> booths = jdbc.queryForList(
+                "SELECT id,booth_no AS boothNo,name FROM bt_booth " +
+                        "WHERE tenant_id=? AND store_id=? AND status=1 AND deleted_at IS NULL ORDER BY booth_no,id",
+                tenantId, id);
+        return Map.of("tables", tables, "booths", booths);
+    }
+
     /** Public room/table overview for the customer battles page; no SID/phone/private data. */
     public Map<String, Object> publicBattleRooms(Long storeId) {
         List<Map<String, Object>> stores = jdbc.queryForList(

@@ -71,6 +71,7 @@ const joining = ref(false)
 const cart = ref<any[]>([])
 const activeCategory = ref<number | null>(null)
 const deliveryPosition = ref('')
+const deliveryLocations = ref<{tables:any[],booths:any[]}>({tables:[],booths:[]})
 const orderRemark = ref('')
 const submittingOrder = ref(false)
 const drinkCardShortageOpen = ref(false)
@@ -439,7 +440,7 @@ async function boot() {
     if (me.value?.audience !== 'customer') { clearSession(); throw new Error('当前会话不是顾客端会话，请重新登录') }
     storeId.value = Number(me.value.storeId)
     localStorage.setItem('somtop.customer.storeId', String(storeId.value))
-    await Promise.all([loadHome(), loadRankings(), loadRank(), loadOrders(), loadCatalog(), loadAssets(), loadStores(), loadPackages(), loadCurrentSeat()])
+    await Promise.all([loadHome(), loadRankings(), loadRank(), loadOrders(), loadCatalog(), loadAssets(), loadStores(), loadPackages(), loadCurrentSeat(), loadDeliveryLocations()])
     if (!await syncBattleRoute()) return false
     const roomId = Number(initialParams.get('roomId') || 0)
     const seatNo = Number(initialParams.get('seatNo') || 0)
@@ -474,12 +475,20 @@ async function loadPublicHome() {
     const r = await http.get<ApiResult<any>>('/v1/customer/public/home', { params: { storeId: storeId.value } })
     if (r.code !== 0) throw new Error(r.message)
     home.value = r.data
+    await loadDeliveryLocations()
     if (!loginOpen.value) error.value = ''
   } catch (e) { fail(e) } finally { publicLoading.value = false }
 }
 function openLogin() {
   loginOpen.value = true
   if (!privacyAccepted.value) privacyOpen.value = true
+}
+async function loadDeliveryLocations() {
+  if (!storeId.value) return
+  try {
+    const r = await http.get<ApiResult<any>>('/v1/customer/public/delivery-locations', { params: { storeId: storeId.value } })
+    if (r.code === 0) deliveryLocations.value = { tables: r.data.tables || [], booths: r.data.booths || [] }
+  } catch { deliveryLocations.value = { tables: [], booths: [] } }
 }
 async function loadHome() {
   home.value = await get<any>('/v1/customer/home')
@@ -862,7 +871,7 @@ async function submitOrder() {
   try {
     ensureOnline()
     await loadCurrentSeat()
-    if (!activeDeliveryPosition.value.trim()) { error.value = '请填写桌位或送达位置'; return }
+    if (!activeDeliveryPosition.value.trim()) { error.value = '请选择送达位置'; return }
     await loadAssets()
     if (cartTotalUnits.value > Number(myAssets.value.drinkCardUnits || 0)) {
       drinkCardShortageOpen.value = true
@@ -1177,7 +1186,13 @@ onBeforeUnmount(() => {
         <div class="drink-item" v-for="i in visibleDrinkItems" :key="i.id"><div class="drink-name"><b>{{ i.name }}</b><small>{{ i.description || i.unit || '店内饮品' }}</small></div><div class="drink-sku" v-for="sku in i.skus || []" :key="sku.id"><span>{{ specText(sku) }}<small>{{ cardUnits(sku.unitsPrice) }} / 件</small></span><button class="add" :disabled="!sku.drinkCardItemId || !sku.unitsPrice" @click="addCart(i,sku)">＋</button></div></div>
         <div v-if="!visibleDrinkItems.length" class="c-empty">暂无可用饮品</div>
       </div>
-      <div class="c-card" v-if="cart.length"><div class="c-row"><h3>购物车</h3><span class="tag gold">合计 {{ cardUnits(cartTotalUnits) }}</span></div><div class="c-row" v-for="(x,i) in cart" :key="x.key"><span>{{ x.name }} · {{ x.spec }}<small class="cart-spec">{{ cardUnits(x.units*x.quantity) }}</small></span><div class="qty"><button @click="changeCartQuantity(x,-1)">−</button><b>{{ x.quantity }}</b><button @click="changeCartQuantity(x,1)">＋</button></div><button class="mini" @click="removeCart(i)">删</button></div><input :value="activeDeliveryPosition" @input="deliveryPosition=($event.target as HTMLInputElement).value" class="order-input" maxlength="80" :readonly="!!currentSeat || !!boundBooth" placeholder="桌位 / 卡座 / 送达位置（必填）"/><textarea v-model="orderRemark" class="order-input" maxlength="255" placeholder="整单备注（可选）"></textarea><button class="c-primary" style="margin-top:10px" :disabled="submittingOrder" @click="submitOrder">{{ submittingOrder ? '核销中…' : `确认核销 ${cardUnits(cartTotalUnits)} 并下单` }}</button><div class="privacy">提交即由服务端核销本人酒卡，不收取现金、POS、钱包或欠费；余额不足不会生成订单。</div></div>
+      <div class="c-card" v-if="cart.length"><div class="c-row"><h3>购物车</h3><span class="tag gold">合计 {{ cardUnits(cartTotalUnits) }}</span></div><div class="c-row" v-for="(x,i) in cart" :key="x.key"><span>{{ x.name }} · {{ x.spec }}<small class="cart-spec">{{ cardUnits(x.units*x.quantity) }}</small></span><div class="qty"><button @click="changeCartQuantity(x,-1)">−</button><b>{{ x.quantity }}</b><button @click="changeCartQuantity(x,1)">＋</button></div><button class="mini" @click="removeCart(i)">删</button></div><select v-if="!currentSeat && !boundBooth" v-model="deliveryPosition" class="order-input" aria-label="送达位置" @change="orderKey = ''">
+                <option value="">请选择送达位置</option>
+                <optgroup label="吧台"><option value="吧台前">吧台前</option></optgroup>
+                <optgroup label="桌子" v-if="deliveryLocations.tables.length"><option v-for="t in deliveryLocations.tables" :key="t.id" :value="t.name">{{ t.name }}</option></optgroup>
+                <optgroup label="卡座" v-if="deliveryLocations.booths.length"><option v-for="b in deliveryLocations.booths" :key="b.id" :value="b.name">{{ b.name }}</option></optgroup>
+              </select>
+              <div v-else class="order-input delivery-bound">{{ activeDeliveryPosition }}</div><textarea v-model="orderRemark" class="order-input" maxlength="255" placeholder="整单备注（可选）"></textarea><button class="c-primary" style="margin-top:10px" :disabled="submittingOrder" @click="submitOrder">{{ submittingOrder ? '核销中…' : `确认核销 ${cardUnits(cartTotalUnits)} 并下单` }}</button><div class="privacy">提交即由服务端核销本人酒卡，不收取现金、POS、钱包或欠费；余额不足不会生成订单。</div></div>
       <div class="c-section"><h3>我的订单</h3><button class="privacy-link" @click="refreshOrderState">刷新状态</button><span>{{ orders.length }} 单</span></div><div class="c-card"><div class="order-row" v-for="o in orders" :key="o.id"><div class="c-row"><span>#{{ o.id }} · {{ o.deliveryType==='DRINK_CARD' ? '饮品酒卡单' : '套餐 POS 单' }}</span><b>{{ o.deliveryType==='DRINK_CARD' ? cardUnits(o.drinkCardUnits) : money(o.totalCent) }}</b><span class="tag">{{ orderStatusText(o) }}</span></div><p class="muted">{{ o.itemCount }} 行商品 · {{ o.deliveryPosition || '位置未填写' }}<template v-if="o.remark"> · {{ o.remark }}</template></p></div><div v-if="!orders.length" class="c-empty">暂无订单</div></div>
     </template>
 
