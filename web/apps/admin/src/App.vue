@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { http, login, logout, me, type ApiResult } from '@somtop/api-client'
+import { http, login, logout, me, switchStore, type ApiResult } from '@somtop/api-client'
 import AdminDashboard from './AdminDashboard.vue'
 import AdminPlayers from './AdminPlayers.vue'
 import AdminOrders from './AdminOrders.vue'
@@ -28,6 +28,8 @@ const templateRequest = ref<any>(null)
 const dashboardOrderMode = ref<'all'|'open'>('all')
 const dashboardBattleStatus = ref<number|undefined>(undefined)
 const orderToasts = ref<any[]>([])
+const storeMenuOpen = ref(false)
+const storeSwitchErr = ref('')
 const canWatchOrderNotifications = computed(() => Boolean(token.value) && (user.value?.permissions || []).some((p: string) => p === 'order:view' || p === '*:*:*'))
 let orderNotificationTimer: ReturnType<typeof setInterval> | undefined
 let orderNotificationPolling = false
@@ -91,6 +93,16 @@ watch(view, (next) => { ensureTab(next); persistTabs() })
 const store = computed(() => user.value?.stores?.[0])
 const isPlayers = computed(() => view.value === 'players' || view.value === 'assets')
 function openAssets(sid: string) { assetSid.value = sid; view.value = 'assets' }
+async function switchAdminStore(storeId:number) {
+  if(Number(store.value?.id)===Number(storeId)) { storeMenuOpen.value=false; return }
+  storeSwitchErr.value=''
+  try {
+    await switchStore(storeId)
+    token.value=sessionStorage.getItem('somtop.accessToken') || ''
+    storeMenuOpen.value=false
+    window.location.reload()
+  } catch(e) { storeSwitchErr.value = e instanceof Error ? e.message : '切换门店失败' }
+}
 async function doLogin() {
   error.value=''; loading.value=true
   try { await login(username.value,password.value,false,tenantCode.value); token.value=sessionStorage.getItem('somtop.accessToken')||''; user.value=await me(); view.value='dashboard'; resetTabs() }
@@ -232,7 +244,16 @@ onUnmounted(()=>{ resetOrderNotificationPolling(false); document.removeEventList
   <div v-else class="st-shell">
     <aside class="st-sidebar">
       <div class="st-brand"><div class="st-brand-mark">S</div><div><b>SOMTOP</b><small>MANAGER</small></div></div>
-      <div class="st-store-switch"><span>{{ store?.name || '听花酒馆（桥南店）' }}</span><b>⌄</b></div>
+      <div class="st-store-switch" role="button" tabindex="0" :aria-expanded="storeMenuOpen" @click="storeMenuOpen=!storeMenuOpen" @keydown.enter.prevent="storeMenuOpen=!storeMenuOpen">
+        <span>{{ store?.name || '听花酒馆（桥南店）' }}</span><b>⌄</b>
+        <div v-if="storeMenuOpen" class="st-store-menu" @click.stop>
+          <button v-for="s in (user?.stores || [])" :key="s.id" :class="{on:Number(s.id)===Number(store?.id)}" @click="switchAdminStore(s.id)">
+            <span>{{ s.name }}</span><small>{{ s.address || '当前租户门店' }}</small>
+          </button>
+          <p v-if="storeSwitchErr" class="st-store-menu-error">{{ storeSwitchErr }}</p>
+          <p v-else-if="(user?.stores || []).length<2" class="st-store-menu-empty">当前账号只绑定 1 家门店</p>
+        </div>
+      </div>
       <div v-for="g in nav" :key="g.label" class="st-side-group">
         <div v-if="g.label" class="label">{{ g.label }}</div>
         <a v-for="it in g.items" :key="it[0]" :class="{on: view===it[0]}" @click="selectView(it[0])">{{ it[1] }}<span v-if="it[0]==='groupbuy'" class="st-tag gray" style="margin-left:auto">未上线</span></a>
@@ -301,6 +322,7 @@ onUnmounted(()=>{ resetOrderNotificationPolling(false); document.removeEventList
 .login-card{width:380px;background:#111;border:1px solid var(--st-border);border-radius:12px;padding:30px;box-shadow:0 30px 80px #0008}.login-card h1{font-size:28px;margin:8px 0 2px}.login-card p{font-size:12px;margin:4px 0}
 .login-card label{display:block;font-size:11px;color:var(--st-muted);margin-top:14px}.login-card .st-input{width:100%;margin-top:5px;height:38px}.login-btn{width:100%;margin-top:18px;height:40px}.login-foot{margin-top:14px;text-align:center;font-size:10px;color:var(--st-muted-2)}
 .st-page-tabs{display:flex;align-items:stretch;gap:2px;min-height:40px;padding:0 16px;background:#0b0b0c;border-bottom:1px solid var(--st-border);overflow-x:auto;overflow-y:hidden;scrollbar-width:thin}.st-page-tab{display:inline-flex;align-items:center;gap:7px;padding:0 13px;border:0;border-bottom:2px solid transparent;background:transparent;color:#8f8880;font-size:13px;white-space:nowrap;cursor:pointer;transition:color .15s,background .15s}.st-page-tab:hover{color:#e8e2d8;background:#151516}.st-page-tab.on{color:#f1cf78;border-bottom-color:var(--st-accent);background:#151311}.st-tab-home{font-size:15px;line-height:1}.st-tab-close{display:inline-grid;place-items:center;width:16px;height:16px;border-radius:3px;color:#756e66;font-size:14px;line-height:1}.st-tab-close:hover{background:#332a2a;color:#f0b3b3}
+.st-store-switch{position:relative;cursor:pointer}.st-store-menu{position:absolute;top:calc(100% + 6px);left:0;right:0;z-index:30;background:#111;border:1px solid var(--st-border-2);border-radius:8px;padding:4px;box-shadow:0 12px 30px #000a}.st-store-menu button{display:flex;flex-direction:column;align-items:flex-start;gap:1px;width:100%;border:0;background:transparent;color:var(--st-text-2);text-align:left;padding:7px 8px;border-radius:5px;font-size:12px}.st-store-menu button:hover,.st-store-menu button.on{background:var(--st-accent-soft);color:#fff}.st-store-menu button small{font-size:9px;color:var(--st-muted-2)}.st-store-menu-error{font-size:10px;color:#f08a8f;margin:5px 8px 3px}.st-store-menu-empty{font-size:10px;color:var(--st-muted-2);margin:5px 8px 3px}
 .order-toast-stack{position:fixed;top:76px;right:18px;width:300px;max-width:calc(100vw - 24px);max-height:calc(100vh - 92px);overflow:auto;z-index:100;display:flex;flex-direction:column;gap:8px;pointer-events:auto}
 .order-toast{background:linear-gradient(160deg,#191111,#0e0c0c);border:1px solid #4b2d2b;border-left:2px solid var(--st-accent);border-radius:9px;padding:10px 11px;box-shadow:0 12px 32px #0009;animation:order-toast-in .18s ease-out}
 .order-toast-head{display:flex;align-items:center;justify-content:space-between;gap:8px}.order-toast-title{display:flex;align-items:center;gap:6px;min-width:0}.order-toast-dot{width:6px;height:6px;border-radius:50%;background:var(--st-accent);box-shadow:0 0 0 3px rgba(var(--st-accent-rgb),.18);flex:none}.order-toast-title b{font-size:13px;font-weight:600;letter-spacing:.02em;color:#fff1e2;white-space:nowrap}.order-toast-title span{font-family:var(--st-mono);font-size:10px;color:var(--st-accent-2)}.order-toast-close{width:22px;height:22px;border:1px solid #42312d;background:#0c0b0b;color:#b9a99c;border-radius:50%;font-size:15px;line-height:1;cursor:pointer;flex:none}.order-toast-close:hover{color:#fff;border-color:var(--st-accent)}

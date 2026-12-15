@@ -29,6 +29,7 @@
 | 店长 MANAGER | ADMIN | `somtop_manager` | manager 域名 | 正常 |
 | 荷官 DEALER | DEALER | `somtop_dealer` | dlr 域名 | 正常 |
 | 平台超级管理员 | PLATFORM | `somtop_platform` | platform 域名 | 正常，密码登录（MFA 当前暂时关闭） |
+| 租户超级管理员 | ADMIN | `somtop_superadmin` | manager 域名 | 正常，直登管理后台；SUPER_ADMIN / `*:*:*` |
 | 顾客 CUSTOMER | CUSTOMER | 注册产生 | huc 域名 | 页面正常；真实短信登录已开通 |
 
 演示账号 `admin`、`manager`、`dealer`、`hzmm` 已置为停用；旧 `admin/admin123` 实测返回 `401 账号或密码错误`。
