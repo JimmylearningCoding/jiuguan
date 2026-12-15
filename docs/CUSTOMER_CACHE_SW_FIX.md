@@ -55,6 +55,8 @@ hashed 静态资源仍保持 cache-first；API 请求不拦截。
 → 后续更新继续走新缓存策略
 ```
 
+另外，新 SW 激活时如果检测到旧缓存 `somtop-customer-v1`，会主动导航旧客户端一次，让仍停留在旧页面的用户拿到新的 network-first 入口；新页面不再使用这个旧缓存迁移分支。
+
 ### 4. Caddy 禁止缓存 HTML 和 SW
 
 生产 Caddyfile 新增：

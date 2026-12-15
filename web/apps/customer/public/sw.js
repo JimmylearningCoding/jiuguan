@@ -12,8 +12,18 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((key) => key !== CACHE).map((key) => caches.delete(key))))
-      .then(() => self.clients.claim())
+      .then(async (keys) => {
+        const hadLegacyCache = keys.includes('somtop-customer-v1')
+        await Promise.all(keys.filter((key) => key !== CACHE).map((key) => caches.delete(key)))
+        await self.clients.claim()
+        // Users still controlled by the old cache-first worker need one
+        // navigation to pick up the network-first shell. Newer pages handle
+        // updates through the controllerchange listener in main.ts.
+        if (hadLegacyCache) {
+          const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+          await Promise.all(clients.map((client) => client.navigate(client.url).catch(() => {})))
+        }
+      })
   )
 })
 
