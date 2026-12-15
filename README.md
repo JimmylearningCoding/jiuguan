@@ -9,7 +9,7 @@ Java 17 + Spring Boot 3.3 + Vue 3 的 SOMTOP 四端复刻系统：管理后台�
 - 多租户 SaaS 演进准备：[docs/SAAS_MULTI_TENANT_READINESS.md](docs/SAAS_MULTI_TENANT_READINESS.md)
 - 四端 UI 重构记录：[docs/UI_REDESIGN.md](docs/UI_REDESIGN.md)
 
-> 当前是本地开发/演示环境，**不要直接暴露公网**。演示账号、本地 MFA 绕过、短信 debugCode 都必须在生产关闭。
+> 当前是本地开发/演示环境，**不要直接暴露公网**。演示账号、本地 MFA 配置、短信 debugCode 等演示机制都必须在生产关闭。
 
 ## 一、技术栈
 
@@ -137,9 +137,10 @@ chmod +x scripts/dev-up.sh scripts/dev-down.sh
 ```text
 地址：http://localhost:5274/
 账号：platform / platform123
-MFA：123456
 
-或：hzmm / 34341234 / MFA 123456
+或：hzmm / 34341234
+
+平台 MFA 当前暂时关闭；TOTP 代码/MFA 配置保留供后续恢复。
 ```
 
 ### 荷官 H5
@@ -168,7 +169,7 @@ MFA：123456
 - `dealer`：门店 `DEALER`，现场比赛/订单操作。
 - `platform`：平台 `SUPER_ADMIN`。
 
-生产必须修改所有演示密码，关闭 `local` MFA bypass 与短信回显。
+生产必须修改所有演示密码；当前平台 MFA 暂时关闭；短信回显必须关闭。
 
 ## 五、手工启动（不用脚本）
 
@@ -461,7 +462,7 @@ lsof -nP -iTCP:5273 -sTCP:LISTEN
 
 - 管理后台租户码必须是 `somtop`；
 - 本地顾客验证码看页面上的 debugCode，或等 5 分钟重新获取；
-- 平台 MFA 本地固定 `123456`；
+- 平台账号当前无需 MFA；密码区分大小写；
 - 密码区分大小写。
 
 ### 5. 前端改了没生效
@@ -488,9 +489,9 @@ docker rm -f somtop-mysql-local somtop-redis-local
 
 ## 十二、安全提醒
 
-- 本仓库的账号、密码、MFA、debugCode 都是**演示数据**。
+- 本仓库的账号、密码、短信 debugCode 等都是**演示数据**。
 - 不要将 `.env`、真实密钥、生产数据库备份提交到 GitHub。
-- 上公网前必须关闭：本地 MFA bypass、短信 debugCode、演示账号。
+- 上公网前必须关闭：短信 debugCode、演示账号；平台 MFA 当前暂时关闭，后续恢复时再启用。
 - 生产需补：COS/OSS、短信服务商、限流、权限缓存、备份恢复、监控告警、CI/CD。
 - 详细上线方案见 [docs/M10_PLAN.md](docs/M10_PLAN.md)。
 

@@ -5,7 +5,6 @@ import com.somtop.common.exception.BusinessException;
 import com.somtop.common.security.JwtService;
 import com.somtop.common.security.JwtUser;
 import com.somtop.common.security.RefreshTokenService;
-import com.somtop.common.security.TotpService;
 import com.somtop.modules.identity.api.dto.AuthDtos.PlatformLoginRequest;
 import com.somtop.modules.platform.domain.PlatformUserEntity;
 import com.somtop.modules.platform.infrastructure.PlatformUserMapper;
@@ -22,16 +21,14 @@ public class PlatformAuthService {
 
     private final PlatformUserMapper userMapper;
     private final PasswordEncoder passwordEncoder;
-    private final TotpService totpService;
     private final JwtService jwtService;
     private final RefreshTokenService refreshTokenService;
     private final PlatformAuditService auditService;
 
-    public PlatformAuthService(PlatformUserMapper userMapper, PasswordEncoder passwordEncoder, TotpService totpService,
+    public PlatformAuthService(PlatformUserMapper userMapper, PasswordEncoder passwordEncoder,
                                JwtService jwtService, RefreshTokenService refreshTokenService, PlatformAuditService auditService) {
         this.userMapper = userMapper;
         this.passwordEncoder = passwordEncoder;
-        this.totpService = totpService;
         this.jwtService = jwtService;
         this.refreshTokenService = refreshTokenService;
         this.auditService = auditService;
@@ -42,9 +39,6 @@ public class PlatformAuthService {
         if (user == null || user.status == null || user.status != 1
                 || !passwordEncoder.matches(req.password(), user.passwordHash)) {
             throw new BusinessException(ErrorCode.UNAUTHORIZED, "账号或密码错误");
-        }
-        if (!totpService.verify(user.mfaSecret, req.mfaCode())) {
-            throw new BusinessException(ErrorCode.UNAUTHORIZED, "MFA 验证码错误");
         }
         String access = jwtService.issue(user.id.toString(), 0L, 0L, "platform", Set.of("*:*:*"));
         String refresh = refreshTokenService.issue(user.id.toString(), 0L, 0L, "platform", Duration.ofHours(8));

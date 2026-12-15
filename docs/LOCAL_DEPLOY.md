@@ -35,8 +35,7 @@
 | --- | --- |
 | 账号 | `platform` |
 | 密码 | `platform123` |
-| MFA | `123456`（本地绕过） |
-| 超级管理员（本人） | `hzmm` / `34341234` / MFA `123456` |
+| 超级管理员（本人） | `hzmm` / `34341234` |
 
 ### 荷官 H5 `http://localhost:5275`
 
@@ -124,6 +123,6 @@ nohup npm run dev:customer -- --host 0.0.0.0 --port 5276 >/tmp/somtop-customer.l
 ## 七、注意
 
 - 这是本地开发环境，不能直接暴露公网。
-- 演示密码/本地 MFA/debugCode 仅限本地。
+- 演示密码/debugCode 仅限本地；平台 MFA 当前暂时关闭。
 - MySQL/Redis 数据在 Docker 容器内，删除容器会清空数据。
 - 图片上传保存在 `server/uploads`。

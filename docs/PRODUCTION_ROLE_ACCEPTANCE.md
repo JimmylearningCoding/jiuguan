@@ -28,7 +28,7 @@
 | 老板 OWNER | ADMIN | `somtop_owner` | manager 域名 | 正常 |
 | 店长 MANAGER | ADMIN | `somtop_manager` | manager 域名 | 正常 |
 | 荷官 DEALER | DEALER | `somtop_dealer` | dlr 域名 | 正常 |
-| 平台超级管理员 | PLATFORM | `somtop_platform` | platform 域名 | 正常，需 TOTP |
+| 平台超级管理员 | PLATFORM | `somtop_platform` | platform 域名 | 正常，密码登录（MFA 当前暂时关闭） |
 | 顾客 CUSTOMER | CUSTOMER | 注册产生 | huc 域名 | 页面正常；真实短信登录已开通 |
 
 演示账号 `admin`、`manager`、`dealer`、`hzmm` 已置为停用；旧 `admin/admin123` 实测返回 `401 账号或密码错误`。
@@ -46,7 +46,7 @@ DEALER  27 项
 - OWNER 额外拥有 `dealer:switch-store`、`store:create`、`report:export`、`system:ping`、`role:update` 等能力。
 - MANAGER 可以管理员工、比赛、订单、礼包、财务，但不能创建门店，也不能切换荷官门店。
 - DEALER 只能进入荷官终端相关操作，重点是比赛、桌位、玩家、酒水、礼包核销和工时。
-- 平台账号不绑定门店，使用独立 TOTP；不能拿 admin 端账号代替。
+- 平台账号不绑定门店，使用独立平台账号体系；当前 MFA 暂时关闭；不能拿 admin 端账号代替。
 
 ## 二、本次已经实际验证的项目
 
@@ -70,7 +70,7 @@ DEALER  27 项
 | `somtop_owner` | manager `/api/v1/auth/login` | `200 ok` |
 | `somtop_manager` | manager `/api/v1/auth/login` | `200 ok` |
 | `somtop_dealer` | manager `/api/v1/auth/login` | `200 ok` |
-| `somtop_platform` + TOTP | platform `/api/platform/v1/auth/login` | `200 ok` |
+| `somtop_platform` | platform `/api/platform/v1/auth/login` | `200 ok`（当前无需 MFA） |
 | 旧 `admin/admin123` | manager | `401`，已停用 |
 | 生产登录 Cookie | HTTPS 响应 | `Secure; HttpOnly; SameSite=Lax` |
 
@@ -125,7 +125,7 @@ cat ~/somtop-prod-credentials.txt
 
 1. 打开 `https://platform.shangshui.online/`。
 2. 使用 `somtop_platform` 和凭据文件中的密码。
-3. 在认证器中导入凭据文件里的 `otpauth://` URI，输入 6 位 TOTP。
+3. 当前 MFA 暂时关闭，不需要 TOTP；后续恢复时再导入凭据文件里的 `otpauth://` URI。
 4. 平台端不使用租户代码；它是独立平台账号体系。
 
 ### 3.3 顾客端
@@ -249,16 +249,16 @@ cat ~/somtop-prod-credentials.txt
 
 | # | 操作 | 预期 | 结果 |
 |---|---|---|---|
-| P1 | `somtop_platform` + TOTP 登录 | 进入平台看板 | 已验证登录 |
+| P1 | `somtop_platform` 密码登录 | 进入平台看板 | 已验证登录（当前无 MFA） |
 | P2 | 租户列表 | 可查看租户状态、有效期 | 待手工点击 |
 | P3 | 门店列表 | 可查看门店、授权功能 | 待手工点击 |
 | P4 | 套餐/订阅/账单 | 可查看套餐、订阅、账单 | 待手工点击 |
 | P5 | 开店向导 | 创建租户/门店/老板账号需要业务确认 | 未执行 |
 | P6 | 功能授权 | 门店功能开启/关闭需要业务确认 | 未执行 |
 | P7 | 平台审计 | 查看平台操作审计 | 待手工点击 |
-| P8 | MFA 检查 | 不带 TOTP 或错误 TOTP 应失败 | 待手工确认 |
+| P8 | MFA 当前关闭 | 不填 TOTP 可正常登录；后续恢复时再验证 TOTP | 已验证 |
 
-平台账号权限高，生产写操作必须由业务负责人确认后再执行；平台 MFA secret 只保存在 ECS 凭据文件中。
+平台账号权限高，生产写操作必须由业务负责人确认后再执行；平台 MFA 当前暂时关闭，MFA secret 仍只保存在 ECS 凭据文件中，后续恢复时使用。
 
 ## 九、验收证据与复验命令
 
@@ -315,7 +315,7 @@ WHERE username IN ('admin','manager','dealer','hzmm');"
 | 云服务器/HTTPS/四端部署 | 通过 |
 | 生产账号/角色/旧账号隔离 | 通过 |
 | 管理后台登录（OWNER/MANAGER/DEALER） | 通过 |
-| 平台登录 + TOTP | 通过 |
+| 平台登录（MFA 当前关闭） | 通过 |
 | 顾客端页面 | 通过 |
 | 顾客真实短信/完整业务链路 | 真实短信已通过；密码注册/登录与后台重置已验证；完整业务链路待验收 |
 | 荷官/平台写入型业务 | 未执行，需业务确认 |

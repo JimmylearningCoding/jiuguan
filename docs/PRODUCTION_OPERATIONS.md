@@ -63,7 +63,7 @@ cat ~/somtop-prod-credentials.txt
 600 admin:admin
 ```
 
-内容包括老板、店长、荷官、平台账号密码和平台 TOTP secret/URI。不要：
+内容包括老板、店长、荷官、平台账号密码和平台 TOTP secret/URI（MFA 当前暂时关闭，secret 保留供后续恢复）。不要：
 
 - 提交到 Git；
 - 发到群聊或工单；

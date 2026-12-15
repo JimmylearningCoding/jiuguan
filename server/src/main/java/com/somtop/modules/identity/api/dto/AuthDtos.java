@@ -11,7 +11,7 @@ public final class AuthDtos {
     private AuthDtos() {}
 
     public record StaffLoginRequest(String tenantCode, @NotBlank String username, @NotBlank String password, Long storeId, String terminal) {}
-    public record PlatformLoginRequest(@NotBlank String username, @NotBlank String password, String mfaCode) {}
+    public record PlatformLoginRequest(@NotBlank String username, @NotBlank String password) {}
     public record RefreshRequest(String refreshToken) {}
     public record SwitchStoreRequest(@NotNull Long storeId) {}
     public record StoreVO(Long id, String name, String address, Integer status) {}

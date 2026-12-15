@@ -264,10 +264,9 @@ somtop_platform
 ```
 
 3. 密码从 `~/somtop-prod-credentials.txt` 读取。
-4. **MFA 6 位验证码**：打开认证器（Google Authenticator、Microsoft Authenticator、1Password 等），扫描凭据文件里的 `otpauth://` URI，输入当前 6 位数字。
-5. 登录后进入「运营看板」。
+4. 登录后进入「运营看板」。
 
-平台端不再使用固定 `123456`；生产必须使用真实 TOTP。
+平台 MFA 当前暂时关闭，登录只需要平台账号密码；TOTP 代码和账号 MFA secret 暂时保留，便于后续恢复。
 
 ### 5.2 左侧菜单
 
@@ -393,13 +392,12 @@ somtop_platform
 
 检查账号 `somtop_dealer` 和密码；荷官端登录页不填租户码。
 
-### 7.3 平台 MFA 失败
+### 7.3 平台登录失败
 
-- 确认认证器时间是自动同步；
-- 输入当前 30 秒的 6 位数字；
-- 确认扫描的是 `somtop_platform` 的 `otpauth://`；
-- 不要输入 `123456`；
-- 如果 secret 丢失，联系运维重新生成。
+- 确认账号为 `somtop_platform`，密码从生产凭据文件读取；
+- 当前平台 MFA 暂时关闭，不需要输入 TOTP；
+- 密码区分大小写，确认没有带入旧密码；
+- 如后续恢复 MFA，再按认证器 6 位数字输入。
 
 ### 7.4 页面 404 或链接打不开
 
@@ -444,7 +442,7 @@ sudo systemctl status somtop --no-pager
 
 1. 不把 `~/somtop-prod-credentials.txt` 发给别人或提交到 Git。
 2. 不在公共电脑勾选记住密码。
-3. 平台 MFA secret 只给平台管理员。
+3. 平台 MFA 当前暂时关闭；MFA secret 仍保存在凭据文件，只给平台管理员，后续恢复时再使用。
 4. 登录后离开座位要退出，尤其是管理后台和平台端。
 5. 不要用旧演示账号，不要在生产库跑本地 smoke 脚本。
 6. 生产写入操作要使用真实业务对象，避免制造测试订单/测试比赛。
