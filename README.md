@@ -6,6 +6,7 @@ Java 17 + Spring Boot 3.3 + Vue 3 的 SOMTOP 四端复刻系统：管理后台�
 - 代码仓库：<https://github.com/JimmylearningCoding/jiuguan>
 - 设计规范：`design-spec/index.html`（随项目资料包提供，不在本仓库内）
 - 生产上线方案：[docs/M10_PLAN.md](docs/M10_PLAN.md)（未实施）
+- 多租户 SaaS 演进准备：[docs/SAAS_MULTI_TENANT_READINESS.md](docs/SAAS_MULTI_TENANT_READINESS.md)
 - 四端 UI 重构记录：[docs/UI_REDESIGN.md](docs/UI_REDESIGN.md)
 
 > 当前是本地开发/演示环境，**不要直接暴露公网**。演示账号、本地 MFA 绕过、短信 debugCode 都必须在生产关闭。
