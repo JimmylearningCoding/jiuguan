@@ -182,4 +182,10 @@ class DrinkCardOrderTest {
         view.deliveryType = "DRINK_CARD"; view.itemCount = 0;
         return view;
     }
+
+    @Test void adminManagementRoleIsNotRestrictedToDealerTableAssignment() {
+        TenantContext.set(new TenantInfo(1L, 11L, 5L, "admin", 5L));
+        service.requireDealerOrderScope(55L);
+        verify(orderMapper, never()).countDealerOrderAccess(1L, 11L, 5L, 55L);
+    }
 }
