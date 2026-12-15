@@ -53,6 +53,7 @@ const manualRoom = ref(0); const manualSeatNo = ref(0); const manualSeatError = 
 const manualRooms = ref<any[]>([]); const manualDetail = ref<any>(null); const manualLoading = ref(false)
 const profileOpen = ref(false); const profileName = ref(''); const profileError = ref('')
 const passwordOpen = ref(false); const newPassword = ref(''); const newPasswordConfirm = ref(''); const passwordError = ref(''); const passwordSaving = ref(false)
+const passwordWasSet = ref(false); const passwordSuccess = ref(false)
 const smsSeconds = ref(0)
 let smsTimer: ReturnType<typeof setInterval> | undefined
 const seatIntent = ref<{ storeId: number; battleId: number; tableId: number; roomId: number; seatNo: number } | null>(null)
@@ -627,8 +628,20 @@ async function loadItemLogs() { const r = await get<any>(`/v1/customer/assets/lo
 async function loadWalletLogs() { const r = await get<any>('/v1/customer/assets/logs?type=wallet&page=1&pageSize=20'); walletLogs.value = r.rows || [] }
 async function loadProfilePage() { try { await Promise.all([loadAssets(), loadOrders(), loadRank()]) } catch (e) { fail(e) } }
 function openSetPassword() {
+  passwordWasSet.value = Boolean(me.value?.passwordSet)
   newPassword.value = ''; newPasswordConfirm.value = ''; passwordError.value = ''
+  passwordSuccess.value = false
   passwordOpen.value = true
+}
+function closePasswordModal() {
+  if (passwordSaving.value) return
+  passwordOpen.value = false
+  passwordSuccess.value = false
+}
+function finishPasswordSuccess() {
+  const message = passwordWasSet.value ? '登录密码修改成功' : '登录密码设置成功'
+  closePasswordModal()
+  ok(message)
 }
 async function submitSetPassword() {
   if (passwordSaving.value) return
@@ -639,10 +652,10 @@ async function submitSetPassword() {
   try {
     ensureOnline()
     await customerSetPassword(newPassword.value)
-    me.value = await customerMe()
+    try { me.value = await customerMe() } catch { if (me.value) me.value = { ...me.value, passwordSet: true } }
     newPassword.value = ''; newPasswordConfirm.value = ''
-    passwordOpen.value = false
-    ok('登录密码已设置')
+    passwordError.value = ''
+    passwordSuccess.value = true
   } catch (e) { passwordError.value = e instanceof Error ? e.message : '设置密码失败' } finally { passwordSaving.value = false }
 }
 async function changeRanking(t: 'rank' | 'card') { rankingType.value = t; try { await loadRankings() } catch (e) { fail(e) } }
@@ -1290,7 +1303,24 @@ onBeforeUnmount(() => {
       <button class="c-primary" :disabled="manualLoading || !manualSeatNo" @click="submitManualSeat">确认选择</button>
     </div></div>
     <div v-if="profileOpen" class="c-modal-bg" @click.self="profileOpen=false"><div class="c-modal"><div class="c-row"><h3>编辑资料</h3><button class="st-btn ghost sm" @click="profileOpen=false">关闭</button></div><div class="c-field"><span>昵称</span><input v-model="profileName" maxlength="20" placeholder="请输入昵称" /></div><p v-if="profileError" class="error">{{ profileError }}</p><button class="c-primary" @click="submitProfile">保存</button></div></div>
-    <div v-if="passwordOpen" class="c-modal-bg" @click.self="!passwordSaving && (passwordOpen=false)"><div class="c-modal"><div class="c-row"><h3>设置登录密码</h3><button class="st-btn ghost sm" :disabled="passwordSaving" @click="!passwordSaving && (passwordOpen=false)">关闭</button></div><p class="muted">密码须为 8-32 位，同时包含大写字母、小写字母和数字，不能包含空格。设置后可用手机号+密码登录。</p><div class="c-field"><span>新密码</span><input v-model="newPassword" type="password" autocomplete="new-password" maxlength="32" placeholder="请输入新密码" :disabled="passwordSaving" /></div><div class="c-field"><span>确认新密码</span><input v-model="newPasswordConfirm" type="password" autocomplete="new-password" maxlength="32" placeholder="再次输入新密码" :disabled="passwordSaving" /></div><p v-if="passwordError" class="error">{{ passwordError }}</p><button class="c-primary" :disabled="passwordSaving" @click="submitSetPassword">{{ passwordSaving ? '保存中…' : '保存密码' }}</button></div></div>
+    <div v-if="passwordOpen" class="c-modal-bg" @click.self="closePasswordModal"><div class="c-modal">
+      <div class="c-row"><h3>{{ passwordSuccess ? '登录密码' : (passwordWasSet ? '修改登录密码' : '设置登录密码') }}</h3><button class="st-btn ghost sm" :disabled="passwordSaving" @click="closePasswordModal">关闭</button></div>
+      <template v-if="passwordSuccess">
+        <div class="password-success" role="status" aria-live="polite">
+          <div class="password-success-icon" aria-hidden="true">✓</div>
+          <h3>{{ passwordWasSet ? '登录密码修改成功' : '登录密码设置成功' }}</h3>
+          <p>下次可以使用手机号和密码登录，也可以继续使用验证码登录。</p>
+          <button class="c-primary" @click="finishPasswordSuccess">完成</button>
+        </div>
+      </template>
+      <template v-else>
+        <p class="muted">密码须为 8-32 位，同时包含大写字母、小写字母和数字，不能包含空格。设置后可用手机号+密码登录。</p>
+        <div class="c-field"><span>新密码</span><input v-model="newPassword" type="password" autocomplete="new-password" maxlength="32" placeholder="请输入新密码" :disabled="passwordSaving" /></div>
+        <div class="c-field"><span>确认新密码</span><input v-model="newPasswordConfirm" type="password" autocomplete="new-password" maxlength="32" placeholder="再次输入新密码" :disabled="passwordSaving" /></div>
+        <p v-if="passwordError" class="error">{{ passwordError }}</p>
+        <button class="c-primary" :disabled="passwordSaving" @click="submitSetPassword">{{ passwordSaving ? '保存中…' : '保存密码' }}</button>
+      </template>
+    </div></div>
     <div v-if="storeModal" class="c-modal-bg" @click.self="!switching && (storeModal=false)"><div class="c-modal"><div class="c-row"><h3>选择门店</h3><button class="st-btn ghost sm" :disabled="switching" @click="storeModal=false">关闭</button></div><p class="muted">切换后将重新签发会话，并清空旧店比赛、购物车、资产和订单页面数据。</p><button class="store-option" :class="{current:s.id===storeId}" v-for="s in stores" :key="s.id" :disabled="switching" @click="changeStore(s.id)"><span><b>{{ s.name }}</b><small>{{ s.address || '暂无地址' }} · ID {{ s.id }}</small></span><strong>{{ s.id===storeId ? '当前门店' : '选择' }}</strong></button><div v-if="!stores.length" class="c-empty">暂无门店，请联系工作人员</div></div></div>
     <div v-if="seatResult" class="c-modal-bg" @click.self="seatResult=null"><div class="c-modal">
       <div class="c-row"><h3>座位确认</h3><button class="st-btn ghost sm" @click="seatResult=null">关闭</button></div>
@@ -1321,7 +1351,8 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .c-login{min-height:100vh;background:#050505;position:relative;z-index:1;padding-bottom:30px}.c-public{max-width:430px;margin:0 auto;padding:0 14px calc(86px + env(safe-area-inset-bottom,0px));overflow:hidden}.c-public .c-hero{margin-left:-14px;margin-right:-14px}.c-public .c-section{margin-top:16px}.public-welcome{margin-top:16px;position:relative;z-index:2}.public-welcome h2{font-size:20px;margin:5px 0}.public-welcome .c-primary{margin-top:14px}.login-modal-card{margin:0;max-width:430px;width:100%;max-height:90dvh;overflow:auto;position:relative;z-index:2}.c-public .c-bottom{max-width:430px}.c-login-hero{height:280px;overflow:hidden;position:relative}.c-login-hero img{width:100%;height:100%;object-fit:cover}.c-login-hero:after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,transparent 50%,#050505 100%)}.c-login-card{margin:-70px 18px 0;position:relative;z-index:2;background:linear-gradient(160deg,#1c0d0f,#0b0b0b);border:1px solid #4a2024;border-radius:16px;padding:20px}.c-login-card h1{font-size:30px;margin:6px 0 3px}.c-login-card>p{font-size:11px;color:#b8aaa0;margin:0 0 12px}.c-field{margin-bottom:10px}.c-field>span{display:block;font-size:10px;color:#9a9288;margin-bottom:4px}.c-field input,.c-field select{width:100%;height:42px;border-radius:9px;border:1px solid #3a2a2b;background:#171514;color:#f4ede1;padding:0 11px;font-size:13px;outline:none}.c-field.code>div{display:flex;gap:7px}.c-field.code input{flex:1;min-width:0}.c-field.code button{border:1px solid #5a4a30;background:#1d1810;color:#d5ad74;border-radius:8px;padding:0 11px;font-size:11px;white-space:nowrap}.c-field.code button:disabled{opacity:.55}.c-primary{width:100%;min-height:44px;border:0;border-radius:9px;background:#ce4048;color:#fff;font-size:14px;font-weight:700;margin-top:8px}.c-primary.ghost{background:transparent;border:1px solid #5a4a30;color:#d5ad74}.debug{color:#d5ad74!important;font-size:11px}.error{color:#e0565f;font-size:11px}.privacy{font-size:9px;line-height:1.6;color:#6f6860;margin-top:9px}.privacy-link{border:0;background:transparent;color:#d5ad74;font-size:10px;padding:0 0 0 8px}.privacy-bg{position:fixed;inset:0;z-index:80;background:rgba(0,0,0,.88);display:grid;place-items:center;padding:24px}.privacy-modal{width:100%;max-width:360px;background:#151414;border:1px solid #4a2024;border-radius:14px;padding:20px}.privacy-modal h2{font-size:19px;text-align:center}.privacy-modal p{font-size:13px;line-height:1.8;color:#d8d0c4}.privacy-modal>div{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:16px}
-.c-app{max-width:430px;margin:0 auto;min-height:100vh;padding:0 14px 86px;position:relative;background:#080808;overflow:hidden}.c-toast{position:fixed;left:50%;bottom:88px;transform:translateX(-50%);z-index:60;background:#1d1810;border:1px solid #d5ad74;color:#f1cf78;border-radius:999px;padding:8px 14px;font-size:11px;max-width:90%;text-align:center}.c-error{position:fixed;left:50%;bottom:calc(88px + env(safe-area-inset-bottom,0px));top:auto;transform:translateX(-50%);z-index:60;background:#2a1012;border:1px solid #6d262c;color:#f0a5a9;border-radius:8px;padding:7px 12px;font-size:11px;max-width:90%}.c-wm{position:fixed;inset:0;pointer-events:none;z-index:0;display:flex;align-items:center;justify-content:center;transform:rotate(-28deg);font-size:20px;color:rgba(206,64,72,.035);white-space:nowrap}.c-app>*:not(.c-wm):not(.c-bottom):not(.c-modal-bg){position:relative;z-index:1}
+.c-app{max-width:430px;margin:0 auto;min-height:100vh;padding:0 14px 86px;position:relative;background:#080808;overflow:hidden}.c-toast{position:fixed;left:50%;bottom:88px;transform:translateX(-50%);z-index:60;background:#1d1810;border:1px solid #d5ad74;color:#f1cf78;border-radius:999px;padding:8px 14px;font-size:11px;max-width:90%;text-align:center}
+.password-success{display:flex;flex-direction:column;align-items:center;text-align:center;padding:12px 4px 4px;gap:8px}.password-success-icon{width:52px;height:52px;border-radius:50%;border:1px solid #3f7a56;background:#112118;color:#7fd6a0;display:grid;place-items:center;font-size:26px;font-weight:700;box-shadow:0 0 0 6px rgba(63,122,86,.12)}.password-success h3{margin:6px 0 0;font-size:19px;color:#f4ede1}.password-success p{margin:0;color:#b8aaa0;font-size:12px;line-height:1.7}.password-success .c-primary{margin-top:12px}.c-error{position:fixed;left:50%;bottom:calc(88px + env(safe-area-inset-bottom,0px));top:auto;transform:translateX(-50%);z-index:60;background:#2a1012;border:1px solid #6d262c;color:#f0a5a9;border-radius:8px;padding:7px 12px;font-size:11px;max-width:90%}.c-wm{position:fixed;inset:0;pointer-events:none;z-index:0;display:flex;align-items:center;justify-content:center;transform:rotate(-28deg);font-size:20px;color:rgba(206,64,72,.035);white-space:nowrap}.c-app>*:not(.c-wm):not(.c-bottom):not(.c-modal-bg){position:relative;z-index:1}
 .c-hero{margin:0 -14px;height:280px;position:relative;overflow:hidden}.c-hero img{width:100%;height:100%;object-fit:cover}.c-hero:after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,transparent 50%,#080808 100%)}.store-pill{position:absolute;left:14px;bottom:16px;z-index:2;background:rgba(10,10,10,.7);border:1px solid #ce4048;color:#f1cf78;border-radius:999px;padding:5px 10px;font-size:10px}
 .c-card{background:#151414;border:1px solid #f5ebdb14;border-radius:12px;padding:14px;margin-bottom:10px}.member{display:flex;justify-content:space-between;gap:10px;margin-top:12px}.asset-not-opened{border-color:#5a4a30;background:#181410}.asset-not-opened b{font-size:13px;color:#e8c47a}.asset-not-opened p{font-size:10px;color:#9a9288;margin:5px 0 0;line-height:1.6}.member h2{font-size:18px;margin:3px 0;display:flex;align-items:center;gap:6px}.member h2 span{font-size:9px;color:#d5ad74;border:1px solid #5a4a30;border-radius:999px;padding:2px 6px}.member p{font-size:10px;color:#9a9288;margin:0}.member-balance{text-align:right}.member-balance small{display:block;font-size:9px;color:#9a9288}.member-balance b{display:block;font-size:20px;color:#f1cf78}.member-balance span{font-size:8px;color:#6f6860}.asset-summary{display:flex;justify-content:space-around;gap:12px;font-size:11px;color:#9a9288}.asset-summary b{color:#e8c47a;margin-left:4px}
 .c-quick{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px}.quick-card{min-height:96px;position:relative;text-align:left;background:linear-gradient(140deg,#1c0e10,#0d0b0b);border:1px solid #4a2024;border-radius:12px;padding:12px;overflow:hidden}.quick-card b{font-size:14px;color:#f4ede1}.quick-card p{font-size:9px;color:#9a9288;margin:4px 0 0}.suit{position:absolute;right:-4px;bottom:-18px;font-size:62px;color:#ce4048;opacity:.4}.suit.gold{color:#d5ad74}.c-section{display:flex;justify-content:space-between;align-items:center;margin:14px 0 7px}.c-section h3{font-size:14px;margin:0;color:#ce4048}.c-section span{font-size:10px;color:#9a9288}
