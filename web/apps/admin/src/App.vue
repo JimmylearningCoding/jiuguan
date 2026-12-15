@@ -102,11 +102,27 @@ function openOrderToast(order:any){
   dismissOrderToast(Number(order?.id || 0))
   selectView('bar-orders')
 }
+function orderCursorKey(){
+  const uid:any=user.value?.user?.id ?? user.value?.user?.userId ?? 0
+  const sid:any=store.value?.id ?? store.value?.storeId ?? 0
+  return `somtop.admin.orderCursor:${uid}:${sid}`
+}
+function readOrderCursor():number|null{
+  try {
+    const raw=localStorage.getItem(orderCursorKey())
+    if(raw===null || raw==='') return null
+    const n=Number(raw)
+    return Number.isFinite(n) && n>=0 ? n : null
+  } catch { return null }
+}
+function writeOrderCursor(value:number){
+  try { localStorage.setItem(orderCursorKey(), String(value)) } catch {}
+}
 function resetOrderNotificationPolling(enabled:boolean){
   orderNotificationGeneration++
   if(orderNotificationTimer){ window.clearInterval(orderNotificationTimer); orderNotificationTimer=undefined }
   orderNotificationPolling=false
-  orderNotificationCursor=null
+  orderNotificationCursor=enabled ? readOrderCursor() : null
   orderToasts.value=[]
   if(!enabled) return
   const generation=orderNotificationGeneration
@@ -117,25 +133,32 @@ async function pollOrderNotifications(generation:number){
   if(generation!==orderNotificationGeneration || orderNotificationPolling || !canWatchOrderNotifications.value) return
   orderNotificationPolling=true
   try {
-    const r=await http.get<ApiResult<any>>('/v1/orders/notifications/new-drinks', orderNotificationCursor==null ? undefined : { params:{ afterId: orderNotificationCursor } })
+    const afterId = orderNotificationCursor ?? 0
+    const r=await http.get<ApiResult<any>>('/v1/orders/notifications/new-drinks', { params:{ afterId } })
     if(generation!==orderNotificationGeneration || !r || r.code!==0) return
     const latest=Number(r.data?.latestId || 0)
-    if(orderNotificationCursor==null){ orderNotificationCursor=latest; return }
     const rows:any[]=Array.isArray(r.data?.orders) ? r.data.orders : []
-    const incoming=rows.filter((o:any)=>Number(o.id)>Number(orderNotificationCursor||0) && !orderToasts.value.some((x:any)=>Number(x.id)===Number(o.id)))
+    const incoming=rows.filter((o:any)=>Number(o.id)>afterId && !orderToasts.value.some((x:any)=>Number(x.id)===Number(o.id)))
     if(incoming.length){
-      orderNotificationCursor=Math.max(Number(orderNotificationCursor||0), latest, ...incoming.map((o:any)=>Number(o.id)))
+      orderNotificationCursor=Math.max(afterId, latest, ...incoming.map((o:any)=>Number(o.id)))
+      writeOrderCursor(orderNotificationCursor)
       orderToasts.value=[...orderToasts.value, ...incoming].slice(-5)
       window.dispatchEvent(new CustomEvent('somtop:new-orders',{ detail:{ orders:incoming, count:incoming.length } }))
-    } else if(latest>Number(orderNotificationCursor||0)){
-      orderNotificationCursor=latest
+    } else if(latest>afterId || orderNotificationCursor==null){
+      orderNotificationCursor=Math.max(afterId, latest)
+      writeOrderCursor(orderNotificationCursor)
     }
   } catch { /* notification polling is best-effort; do not interrupt the console */ }
   finally { if(generation===orderNotificationGeneration) orderNotificationPolling=false }
 }
 watch(canWatchOrderNotifications, (enabled)=>resetOrderNotificationPolling(enabled), { immediate:true })
-onMounted(async()=>{ window.addEventListener('somtop:open-battle-template', openTemplateEvent); window.addEventListener('somtop:open-rank-system', openRankEvent); if(token.value){ try{ user.value=await me(); loadTabs() }catch{ doLogout() } } else { resetTabs() } })
-onUnmounted(()=>{ resetOrderNotificationPolling(false); window.removeEventListener('somtop:open-battle-template', openTemplateEvent); window.removeEventListener('somtop:open-rank-system', openRankEvent) })
+function onOrderNotificationVisibility(){
+  if(document.visibilityState==='visible' && canWatchOrderNotifications.value){
+    void pollOrderNotifications(orderNotificationGeneration)
+  }
+}
+onMounted(async()=>{ document.addEventListener('visibilitychange', onOrderNotificationVisibility); window.addEventListener('somtop:open-battle-template', openTemplateEvent); window.addEventListener('somtop:open-rank-system', openRankEvent); if(token.value){ try{ user.value=await me(); loadTabs() }catch{ doLogout() } } else { resetTabs() } })
+onUnmounted(()=>{ resetOrderNotificationPolling(false); document.removeEventListener('visibilitychange', onOrderNotificationVisibility); window.removeEventListener('somtop:open-battle-template', openTemplateEvent); window.removeEventListener('somtop:open-rank-system', openRankEvent) })
 </script>
 
 <template>
