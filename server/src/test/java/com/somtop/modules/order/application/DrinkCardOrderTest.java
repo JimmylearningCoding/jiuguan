@@ -33,11 +33,13 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
@@ -187,5 +189,49 @@ class DrinkCardOrderTest {
         TenantContext.set(new TenantInfo(1L, 11L, 5L, "admin", 5L));
         service.requireDealerOrderScope(55L);
         verify(orderMapper, never()).countDealerOrderAccess(1L, 11L, 5L, 55L);
+    }
+
+    @Test void notificationFeedBaselineReturnsLatestCursorWithoutOldOrders() {
+        TenantContext.set(new TenantInfo(1L, 11L, 5L, "admin", 5L));
+        when(orderMapper.latestOrderId(1L, 11L)).thenReturn(42L);
+        var feed = service.notificationFeed(null);
+        assertTrue(feed.baseline());
+        assertEquals(42L, feed.latestId());
+        assertTrue(feed.orders().isEmpty());
+        verifyNoInteractions(itemMapper);
+    }
+
+    @Test void notificationFeedReturnsNewDrinkOrderDetailsForManagement() throws Exception {
+        TenantContext.set(new TenantInfo(1L, 11L, 5L, "admin", 5L));
+        OrderView view = view(43L, 88L);
+        view.status = 1; view.sid = "S88"; view.playerName = "hzmTest"; view.productSummary = "矿泉水";
+        view.deliveryPosition = "1号桌 1号座"; view.remark = "少冰"; view.createdAt = LocalDateTime.of(2026, 12, 15, 23, 0);
+        OrderItemEntity line = new OrderItemEntity();
+        line.itemId = 1004L; line.quantity = 2; line.snapshotJson = "{\"name\":\"矿泉水\"}";
+        when(orderMapper.newDrinkOrders(1L, 11L, 42L, 50)).thenReturn(List.of(view));
+        when(itemMapper.listByOrder(1L, 11L, 43L)).thenReturn(List.of(line));
+        when(objectMapper.readTree(line.snapshotJson)).thenReturn(new ObjectMapper().readTree(line.snapshotJson));
+
+        var feed = service.notificationFeed(42L);
+
+        assertEquals(43L, feed.latestId());
+        assertEquals(1, feed.orders().size());
+        var order = feed.orders().get(0);
+        assertEquals(43L, order.id());
+        assertEquals("hzmTest", order.playerName());
+        assertEquals("1号桌 1号座", order.deliveryPosition());
+        assertEquals("少冰", order.remark());
+        assertEquals("矿泉水", order.items().get(0).name());
+        assertEquals(2, order.items().get(0).quantity());
+    }
+
+    @Test void dealerNotificationFeedUsesAssignedTableScope() {
+        MembershipView role = new MembershipView(); role.storeId = 11L; role.roleKey = "DEALER";
+        when(membershipMapper.listByUser(1L, 7L)).thenReturn(List.of(role));
+        when(orderMapper.newDrinkOrdersForAssignedDealer(1L, 11L, 7L, 42L, 50)).thenReturn(List.of());
+        var feed = service.notificationFeed(42L);
+        assertEquals(42L, feed.latestId());
+        assertTrue(feed.orders().isEmpty());
+        verify(orderMapper, never()).newDrinkOrders(any(), any(), anyLong(), anyInt());
     }
 }

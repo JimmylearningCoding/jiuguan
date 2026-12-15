@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { http, type ApiResult } from '@somtop/api-client'
-const props = defineProps<{ initialMode?: 'all'|'open'; permissions?: string[] }>()
+const props = defineProps<{ initialMode?: 'all'|'open'; permissions?: string[]; live?: boolean }>()
 const mode = ref<'all'|'open'|'done'>(props.initialMode || 'all')
 const rows = ref<any[]>([])
 const page = ref(1)
@@ -89,7 +89,13 @@ async function confirmDeliver() {
 }
 function switchMode(next:'all'|'open'|'done'){ mode.value=next; page.value=1; load() }
 function changePage(next:number){ if(next<1 || next>Math.max(1,Math.ceil(total.value/pageSize))) return; page.value=next; if(mode.value!=='open') load() }
-onMounted(load)
+function onNewOrder() {
+  if (!props.live) return
+  page.value = 1
+  load()
+}
+onMounted(() => { window.addEventListener('somtop:new-orders', onNewOrder); load() })
+onUnmounted(() => window.removeEventListener('somtop:new-orders', onNewOrder))
 </script>
 
 <template>

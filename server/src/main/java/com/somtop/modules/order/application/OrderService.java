@@ -124,6 +124,39 @@ public class OrderService {
         return new PageResponse(rows, orderMapper.countByPlayer(TenantContext.tenantId(), TenantContext.storeId(), player.id), p, size);
     }
 
+    /** Poll cursor for newly created customer drink orders; null afterId returns a baseline cursor only. */
+    public OrderNotificationFeed notificationFeed(Long afterId) {
+        Long tenant = TenantContext.tenantId(), store = TenantContext.storeId();
+        if (afterId == null) {
+            return new OrderNotificationFeed(true, orderMapper.latestOrderId(tenant, store), List.of());
+        }
+        long cursor = Math.max(0L, afterId);
+        List<OrderView> views = isTableDealer()
+                ? orderMapper.newDrinkOrdersForAssignedDealer(tenant, store, TenantContext.userId(), cursor, 50)
+                : orderMapper.newDrinkOrders(tenant, store, cursor, 50);
+        long nextCursor = views.stream().mapToLong(v -> v.id == null ? 0L : v.id).max().orElse(cursor);
+        List<OrderNotificationVO> rows = views.stream().map(this::toNotification).toList();
+        return new OrderNotificationFeed(false, nextCursor, rows);
+    }
+
+    private OrderNotificationVO toNotification(OrderView v) {
+        List<OrderNotificationItemVO> items = itemMapper.listByOrder(TenantContext.tenantId(), TenantContext.storeId(), v.id)
+                .stream().map(line -> new OrderNotificationItemVO(notificationItemName(line), line.quantity)).toList();
+        return new OrderNotificationVO(v.id, v.sid, v.playerName, v.productSummary, items,
+                v.deliveryPosition, v.remark, v.createdAt == null ? null : v.createdAt.toString(),
+                v.drinkCardUnits == null ? 0L : v.drinkCardUnits);
+    }
+
+    private String notificationItemName(OrderItemEntity line) {
+        if (line.snapshotJson == null || line.snapshotJson.isBlank()) return "商品 #" + line.itemId;
+        try {
+            String name = objectMapper.readTree(line.snapshotJson).path("name").asText("");
+            return name == null || name.isBlank() ? "商品 #" + line.itemId : name;
+        } catch (Exception e) {
+            return "商品 #" + line.itemId;
+        }
+    }
+
     public OrderDetailVO detail(Long id) {
         OrderView order = orderMapper.view(id, TenantContext.tenantId(), TenantContext.storeId());
         if (order == null) throw new BusinessException(ErrorCode.NOT_FOUND, "订单不存在");

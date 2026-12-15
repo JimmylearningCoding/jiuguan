@@ -80,6 +80,28 @@ public interface OrderMapper extends BaseMapper<OrderEntity> {
                @Param("status") Integer status, @Param("keyword") String keyword);
 
     @InterceptorIgnore(tenantLine = "true")
+    @Select("SELECT COALESCE(MAX(id),0) FROM od_order WHERE tenant_id=#{tenantId} AND store_id=#{storeId}")
+    long latestOrderId(@Param("tenantId") Long tenantId, @Param("storeId") Long storeId);
+
+    @InterceptorIgnore(tenantLine = "true")
+    @Select(VIEW_SQL + "WHERE o.tenant_id=#{tenantId} AND o.store_id=#{storeId} AND o.id > #{afterId} " +
+            "AND o.delivery_type='DRINK_CARD' AND o.status=1 AND o.deleted_at IS NULL " +
+            "ORDER BY o.id ASC LIMIT #{limit}")
+    List<OrderView> newDrinkOrders(@Param("tenantId") Long tenantId, @Param("storeId") Long storeId,
+                                   @Param("afterId") long afterId, @Param("limit") int limit);
+
+    @InterceptorIgnore(tenantLine = "true")
+    @Select(VIEW_SQL + "WHERE o.tenant_id=#{tenantId} AND o.store_id=#{storeId} AND o.id > #{afterId} " +
+            "AND o.delivery_type='DRINK_CARD' AND o.status=1 AND o.deleted_at IS NULL " +
+            "AND EXISTS (SELECT 1 FROM bt_dealer_table_assignment a " +
+            "WHERE a.tenant_id=o.tenant_id AND a.store_id=o.store_id AND a.battle_id=o.delivery_battle_id " +
+            "AND a.table_id=o.delivery_table_id AND a.dealer_id=#{dealerId} AND a.ended_at IS NULL) " +
+            "ORDER BY o.id ASC LIMIT #{limit}")
+    List<OrderView> newDrinkOrdersForAssignedDealer(@Param("tenantId") Long tenantId, @Param("storeId") Long storeId,
+                                                    @Param("dealerId") Long dealerId, @Param("afterId") long afterId,
+                                                    @Param("limit") int limit);
+
+    @InterceptorIgnore(tenantLine = "true")
     @Select(VIEW_SQL + "WHERE o.id=#{id} AND o.tenant_id=#{tenantId} AND o.store_id=#{storeId} AND o.deleted_at IS NULL")
     OrderView view(@Param("id") Long id, @Param("tenantId") Long tenantId, @Param("storeId") Long storeId);
 

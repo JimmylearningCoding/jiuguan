@@ -47,6 +47,12 @@ public class OrderController {
         return ApiResult.ok(orderService.confirmPackage(request, idemKey));
     }
 
+    @GetMapping("/orders/notifications/new-drinks")
+    @PreAuthorize("@perm.has('order:view')")
+    public ApiResult<OrderNotificationFeed> newDrinkOrders(@RequestParam(required = false) Long afterId) {
+        return ApiResult.ok(orderService.notificationFeed(afterId));
+    }
+
     @GetMapping("/orders/{id}")
     @PreAuthorize("@perm.has('order:view')")
     public ApiResult<OrderDetailVO> detail(@PathVariable Long id) {

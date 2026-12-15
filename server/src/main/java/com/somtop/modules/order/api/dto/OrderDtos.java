@@ -31,6 +31,11 @@ public final class OrderDtos {
                               Integer refundQty, String snapshotJson) {}
     public record OrderDetailVO(OrderVO order, List<OrderItemVO> items, List<PaymentEntity> payments,
                                 List<RefundEntity> refunds) {}
+    public record OrderNotificationItemVO(String name, Integer quantity) {}
+    public record OrderNotificationVO(Long id, String sid, String playerName, String productSummary,
+                                      List<OrderNotificationItemVO> items, String deliveryPosition,
+                                      String remark, String createdAt, Long drinkCardUnits) {}
+    public record OrderNotificationFeed(boolean baseline, long latestId, List<OrderNotificationVO> orders) {}
     public record PageResponse(List<OrderVO> rows, long total, int page, int pageSize) {}
     public record LedgerResponse(List<?> rows, long total, int page, int pageSize) {}
 }

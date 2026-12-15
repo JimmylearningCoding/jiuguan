@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { login, logout, me } from '@somtop/api-client'
+import { http, login, logout, me, type ApiResult } from '@somtop/api-client'
 import AdminDashboard from './AdminDashboard.vue'
 import AdminPlayers from './AdminPlayers.vue'
 import AdminOrders from './AdminOrders.vue'
@@ -27,6 +27,12 @@ const assetSid = ref('')
 const templateRequest = ref<any>(null)
 const dashboardOrderMode = ref<'all'|'open'>('all')
 const dashboardBattleStatus = ref<number|undefined>(undefined)
+const orderToasts = ref<any[]>([])
+const canWatchOrderNotifications = computed(() => Boolean(token.value) && (user.value?.permissions || []).some((p: string) => p === 'order:view' || p === '*:*:*'))
+let orderNotificationTimer: ReturnType<typeof setInterval> | undefined
+let orderNotificationPolling = false
+let orderNotificationGeneration = 0
+let orderNotificationCursor: number | null = null
 function openDashboardTarget(target:'orders'|'battles',status?:number){
   if(target==='orders') dashboardOrderMode.value=status===0?'open':'all'
   else dashboardBattleStatus.value=status
@@ -90,8 +96,46 @@ async function doLogin() {
 async function doLogout(){ await logout(); token.value=''; user.value=null; tabOrder.value=[]; try{sessionStorage.removeItem(tabStorageKey);sessionStorage.removeItem(activeViewStorageKey)}catch{} }
 async function switchAccount(){ await doLogout(); username.value=''; password.value=''; view.value='dashboard' }
 function reload(){ window.location.reload() }
+function notificationTime(value:string){ return (value || '').replace('T',' ').slice(0,16) }
+function dismissOrderToast(id:number){ orderToasts.value = orderToasts.value.filter((x:any)=>Number(x.id)!==Number(id)) }
+function openOrderToast(order:any){
+  dismissOrderToast(Number(order?.id || 0))
+  selectView('bar-orders')
+}
+function resetOrderNotificationPolling(enabled:boolean){
+  orderNotificationGeneration++
+  if(orderNotificationTimer){ window.clearInterval(orderNotificationTimer); orderNotificationTimer=undefined }
+  orderNotificationPolling=false
+  orderNotificationCursor=null
+  orderToasts.value=[]
+  if(!enabled) return
+  const generation=orderNotificationGeneration
+  void pollOrderNotifications(generation)
+  orderNotificationTimer=window.setInterval(()=>{ void pollOrderNotifications(generation) }, 4000)
+}
+async function pollOrderNotifications(generation:number){
+  if(generation!==orderNotificationGeneration || orderNotificationPolling || !canWatchOrderNotifications.value) return
+  orderNotificationPolling=true
+  try {
+    const r=await http.get<ApiResult<any>>('/v1/orders/notifications/new-drinks', orderNotificationCursor==null ? undefined : { params:{ afterId: orderNotificationCursor } })
+    if(generation!==orderNotificationGeneration || !r || r.code!==0) return
+    const latest=Number(r.data?.latestId || 0)
+    if(orderNotificationCursor==null){ orderNotificationCursor=latest; return }
+    const rows:any[]=Array.isArray(r.data?.orders) ? r.data.orders : []
+    const incoming=rows.filter((o:any)=>Number(o.id)>Number(orderNotificationCursor||0) && !orderToasts.value.some((x:any)=>Number(x.id)===Number(o.id)))
+    if(incoming.length){
+      orderNotificationCursor=Math.max(Number(orderNotificationCursor||0), latest, ...incoming.map((o:any)=>Number(o.id)))
+      orderToasts.value=[...orderToasts.value, ...incoming].slice(-5)
+      window.dispatchEvent(new CustomEvent('somtop:new-orders',{ detail:{ orders:incoming, count:incoming.length } }))
+    } else if(latest>Number(orderNotificationCursor||0)){
+      orderNotificationCursor=latest
+    }
+  } catch { /* notification polling is best-effort; do not interrupt the console */ }
+  finally { if(generation===orderNotificationGeneration) orderNotificationPolling=false }
+}
+watch(canWatchOrderNotifications, (enabled)=>resetOrderNotificationPolling(enabled), { immediate:true })
 onMounted(async()=>{ window.addEventListener('somtop:open-battle-template', openTemplateEvent); window.addEventListener('somtop:open-rank-system', openRankEvent); if(token.value){ try{ user.value=await me(); loadTabs() }catch{ doLogout() } } else { resetTabs() } })
-onUnmounted(()=>{ window.removeEventListener('somtop:open-battle-template', openTemplateEvent); window.removeEventListener('somtop:open-rank-system', openRankEvent) })
+onUnmounted(()=>{ resetOrderNotificationPolling(false); window.removeEventListener('somtop:open-battle-template', openTemplateEvent); window.removeEventListener('somtop:open-rank-system', openRankEvent) })
 </script>
 
 <template>
@@ -138,7 +182,7 @@ onUnmounted(()=>{ window.removeEventListener('somtop:open-battle-template', open
         <AdminPlayers v-else-if="isPlayers" :mode="view" :sid="assetSid" :permissions="user?.permissions || []" @open-assets="openAssets" />
         <AdminOrders v-else-if="view==='orders'" :key="dashboardOrderMode" :initial-mode="dashboardOrderMode" :permissions="user?.permissions || []" />
         <AdminOps v-else-if="['finance','payment-ledger','payment-settings'].includes(view)" :mode="view" />
-        <AdminOrders v-else-if="view==='bar-orders'" :permissions="user?.permissions || []" />
+        <AdminOrders v-else-if="view==='bar-orders'" :permissions="user?.permissions || []" live />
         <AdminCatalog v-else-if="view==='item-definitions'" />
         <AdminSeats v-else-if="view==='seats'" />
         <AdminNotices v-else-if="view==='notices'" />
@@ -155,6 +199,23 @@ onUnmounted(()=>{ window.removeEventListener('somtop:open-battle-template', open
         <div v-else-if="view==='groupbuy-settings' || view==='groupbuy-ledger'" class="st-panel" style="text-align:center;padding:70px 20px"><div class="st-kicker">GROUP BUY</div><h2>功能未上线</h2><p class="st-muted">本期不接美团/抖音，不建核销台账，不做退款。</p><span class="st-tag gray">PLACEHOLDER</span></div>
       </div>
     </main>
+
+    <aside v-if="orderToasts.length" class="order-toast-stack" aria-live="polite" aria-label="新订单提醒">
+      <article v-for="o in orderToasts" :key="o.id" class="order-toast" role="status">
+        <div class="order-toast-head">
+          <div><div class="order-toast-kicker">NEW ORDER</div><h3>新订单待接单</h3></div>
+          <button type="button" class="order-toast-close" aria-label="关闭新订单提醒" @click="dismissOrderToast(o.id)">×</button>
+        </div>
+        <div class="order-toast-meta"><b>订单 #{{ o.id }}</b><span>{{ o.playerName || '顾客' }} · {{ o.sid }}</span></div>
+        <ul class="order-toast-items">
+          <li v-for="(item, idx) in (o.items || [])" :key="idx"><span>{{ item.name }}</span><b>× {{ item.quantity }}</b></li>
+          <li v-if="!(o.items || []).length"><span>{{ o.productSummary || '商品明细' }}</span></li>
+        </ul>
+        <div class="order-toast-row"><span>送达位置</span><b>{{ o.deliveryPosition || '未填写' }}</b></div>
+        <div v-if="o.remark" class="order-toast-row"><span>备注</span><b>{{ o.remark }}</b></div>
+        <div class="order-toast-foot"><span>{{ notificationTime(o.createdAt) }}</span><button type="button" class="st-btn primary sm" @click="openOrderToast(o)">查看吧台订单</button></div>
+      </article>
+    </aside>
   </div>
 </template>
 
@@ -164,4 +225,10 @@ onUnmounted(()=>{ window.removeEventListener('somtop:open-battle-template', open
 .login-card{width:380px;background:#111;border:1px solid var(--st-border);border-radius:12px;padding:30px;box-shadow:0 30px 80px #0008}.login-card h1{font-size:28px;margin:8px 0 2px}.login-card p{font-size:12px;margin:4px 0}
 .login-card label{display:block;font-size:11px;color:var(--st-muted);margin-top:14px}.login-card .st-input{width:100%;margin-top:5px;height:38px}.login-btn{width:100%;margin-top:18px;height:40px}.login-foot{margin-top:14px;text-align:center;font-size:10px;color:var(--st-muted-2)}
 .st-page-tabs{display:flex;align-items:stretch;gap:2px;min-height:40px;padding:0 16px;background:#0b0b0c;border-bottom:1px solid var(--st-border);overflow-x:auto;overflow-y:hidden;scrollbar-width:thin}.st-page-tab{display:inline-flex;align-items:center;gap:7px;padding:0 13px;border:0;border-bottom:2px solid transparent;background:transparent;color:#8f8880;font-size:13px;white-space:nowrap;cursor:pointer;transition:color .15s,background .15s}.st-page-tab:hover{color:#e8e2d8;background:#151516}.st-page-tab.on{color:#f1cf78;border-bottom-color:var(--st-accent);background:#151311}.st-tab-home{font-size:15px;line-height:1}.st-tab-close{display:inline-grid;place-items:center;width:16px;height:16px;border-radius:3px;color:#756e66;font-size:14px;line-height:1}.st-tab-close:hover{background:#332a2a;color:#f0b3b3}
+.order-toast-stack{position:fixed;top:78px;right:20px;width:340px;max-width:calc(100vw - 24px);max-height:calc(100vh - 96px);overflow:auto;z-index:100;display:flex;flex-direction:column;gap:10px;pointer-events:auto}
+.order-toast{background:linear-gradient(160deg,#1d1414,#100d0d);border:1px solid #6a3b32;border-left:3px solid var(--st-accent);border-radius:10px;padding:12px 13px;box-shadow:0 16px 45px #000b;animation:order-toast-in .18s ease-out}
+.order-toast-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}.order-toast-kicker{font-family:var(--st-mono);font-size:9px;letter-spacing:.18em;color:var(--st-accent-2)}.order-toast h3{font-size:15px;margin:2px 0 0;color:#fff4e6}.order-toast-close{width:26px;height:26px;border:1px solid #4a3932;background:#0d0b0b;color:#b9a99c;border-radius:50%;font-size:17px;line-height:1;cursor:pointer;flex:none}.order-toast-close:hover{color:#fff;border-color:var(--st-accent)}
+.order-toast-meta{display:flex;gap:10px;align-items:baseline;margin-top:8px;font-size:12px;color:#d8c7b3}.order-toast-meta span{color:#9d8e82}.order-toast-items{margin:8px 0;padding:7px 8px;list-style:none;background:#0b0b0b;border:1px solid #302522;border-radius:6px;display:flex;flex-direction:column;gap:4px}.order-toast-items li{display:flex;justify-content:space-between;gap:10px;font-size:12px;color:#e8d8c2}.order-toast-items li b{color:var(--st-accent-2);font-weight:600}.order-toast-row{display:flex;gap:10px;align-items:flex-start;font-size:12px;line-height:1.5;margin-top:3px}.order-toast-row span{color:#8e7f74;flex:0 0 58px}.order-toast-row b{color:#f2dfc7;font-weight:500;word-break:break-word}.order-toast-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;border-top:1px solid #2c2220;margin-top:10px;padding-top:9px;font-size:11px;color:#8e7f74}.order-toast-foot .st-btn{min-height:30px}
+@keyframes order-toast-in{from{opacity:0;transform:translateY(-5px)}to{opacity:1;transform:none}}
+@media(max-width:650px){.order-toast-stack{top:70px;right:10px;left:10px;width:auto;max-height:calc(100vh - 82px)}}
 </style>
