@@ -33,6 +33,9 @@ let orderNotificationTimer: ReturnType<typeof setInterval> | undefined
 let orderNotificationPolling = false
 let orderNotificationGeneration = 0
 let orderNotificationCursor: number | null = null
+const ORDER_TOAST_DISMISS_MS = 10000
+type OrderToastTimer = { timeout?: number; startedAt: number; remaining: number; paused: boolean }
+const orderToastTimers = new Map<number, OrderToastTimer>()
 function openDashboardTarget(target:'orders'|'battles',status?:number){
   if(target==='orders') dashboardOrderMode.value=status===0?'open':'all'
   else dashboardBattleStatus.value=status
@@ -97,7 +100,52 @@ async function doLogout(){ await logout(); token.value=''; user.value=null; tabO
 async function switchAccount(){ await doLogout(); username.value=''; password.value=''; view.value='dashboard' }
 function reload(){ window.location.reload() }
 function notificationTime(value:string){ return (value || '').replace('T',' ').slice(0,16) }
-function dismissOrderToast(id:number){ orderToasts.value = orderToasts.value.filter((x:any)=>Number(x.id)!==Number(id)) }
+function clearOrderToastTimer(id:number){
+  const state=orderToastTimers.get(id)
+  if(state?.timeout) window.clearTimeout(state.timeout)
+  orderToastTimers.delete(id)
+}
+function clearAllOrderToastTimers(){
+  for(const state of orderToastTimers.values()) if(state.timeout) window.clearTimeout(state.timeout)
+  orderToastTimers.clear()
+}
+function dismissOrderToast(id:number){
+  clearOrderToastTimer(Number(id))
+  orderToasts.value = orderToasts.value.filter((x:any)=>Number(x.id)!==Number(id))
+}
+function scheduleOrderToastDismiss(id:number){
+  const state:OrderToastTimer={ remaining:ORDER_TOAST_DISMISS_MS, startedAt:Date.now(), paused:false }
+  orderToastTimers.set(id,state)
+  state.timeout=window.setTimeout(()=>dismissOrderToast(id), state.remaining)
+}
+function pauseOrderToastDismiss(id:number){
+  const state=orderToastTimers.get(Number(id))
+  if(!state || state.paused) return
+  if(state.timeout){ window.clearTimeout(state.timeout); state.timeout=undefined }
+  state.remaining=Math.max(0, state.remaining - (Date.now()-state.startedAt))
+  state.paused=true
+}
+function resumeOrderToastDismiss(id:number){
+  const state=orderToastTimers.get(Number(id))
+  if(!state || !state.paused) return
+  state.paused=false
+  state.startedAt=Date.now()
+  if(state.remaining<=0){ dismissOrderToast(Number(id)); return }
+  state.timeout=window.setTimeout(()=>dismissOrderToast(Number(id)), state.remaining)
+}
+function addOrderToasts(incoming:any[]){
+  for(const order of incoming){
+    const id=Number(order?.id)
+    if(!Number.isFinite(id) || orderToasts.value.some((x:any)=>Number(x.id)===id)) continue
+    orderToasts.value=[...orderToasts.value, order]
+    scheduleOrderToastDismiss(id)
+  }
+  while(orderToasts.value.length>5){
+    const victim=orderToasts.value.find((x:any)=>!orderToastTimers.get(Number(x.id))?.paused) || orderToasts.value[0]
+    if(!victim) break
+    dismissOrderToast(Number(victim.id))
+  }
+}
 function openOrderToast(order:any){
   dismissOrderToast(Number(order?.id || 0))
   selectView('bar-orders')
@@ -123,6 +171,7 @@ function resetOrderNotificationPolling(enabled:boolean){
   if(orderNotificationTimer){ window.clearInterval(orderNotificationTimer); orderNotificationTimer=undefined }
   orderNotificationPolling=false
   orderNotificationCursor=enabled ? readOrderCursor() : null
+  clearAllOrderToastTimers()
   orderToasts.value=[]
   if(!enabled) return
   const generation=orderNotificationGeneration
@@ -142,7 +191,7 @@ async function pollOrderNotifications(generation:number){
     if(incoming.length){
       orderNotificationCursor=Math.max(afterId, latest, ...incoming.map((o:any)=>Number(o.id)))
       writeOrderCursor(orderNotificationCursor)
-      orderToasts.value=[...orderToasts.value, ...incoming].slice(-5)
+      addOrderToasts(incoming)
       window.dispatchEvent(new CustomEvent('somtop:new-orders',{ detail:{ orders:incoming, count:incoming.length } }))
     } else if(latest>afterId || orderNotificationCursor==null){
       orderNotificationCursor=Math.max(afterId, latest)
@@ -224,7 +273,7 @@ onUnmounted(()=>{ resetOrderNotificationPolling(false); document.removeEventList
     </main>
 
     <aside v-if="orderToasts.length" class="order-toast-stack" aria-live="polite" aria-label="新订单提醒">
-      <article v-for="o in orderToasts" :key="o.id" class="order-toast" role="status">
+      <article v-for="o in orderToasts" :key="o.id" class="order-toast" role="status" @mouseenter="pauseOrderToastDismiss(o.id)" @mouseleave="resumeOrderToastDismiss(o.id)">
         <div class="order-toast-head">
           <div><div class="order-toast-kicker">NEW ORDER</div><h3>新订单待接单</h3></div>
           <button type="button" class="order-toast-close" aria-label="关闭新订单提醒" @click="dismissOrderToast(o.id)">×</button>
