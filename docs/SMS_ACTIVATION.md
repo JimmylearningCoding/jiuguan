@@ -3,16 +3,18 @@
 **适用环境**：阿里云 ECS `8.148.195.31`  
 **生产入口**：`https://huc.shangshui.online/`  
 **生产库**：`somtop_prod`  
-**更新日期**：2026-12-14
+**更新日期**：2026-12-15
 
 当前生产是：
 
 ```text
-SMS_PROVIDER=log
+SMS_PROVIDER=aliyun
 SOMTOP_SMS_EXPOSE_CODE=false
+ALIYUN_SMS_SIGN_NAME=广州利华上水
+ALIYUN_SMS_TEMPLATE_CODE=SMS_512786417
 ```
 
-因此顾客收不到真实验证码，无法登录。应用代码已经内置阿里云短信适配器，**不需要改业务代码**；接入工作主要是申请阿里云短信资源、配置服务器环境变量和做真实手机验收。
+临时测试码 `SOMTOP_SMS_FIXED_CODE=123456` 已于 2026-12-15 关闭。应用代码使用现有阿里云短信适配器，无需改业务代码；以后更换签名、模板或 AccessKey 时主要改服务器环境变量并做真实手机验收。
 
 > 不要把 AccessKey、签名审核材料、真实手机号或验证码发到群聊/工单。生产密钥只保存在 ECS 的 `/etc/somtop/somtop.env`（root 0600）。
 
@@ -247,7 +249,7 @@ ALIYUN_SMS_REGION_ID=cn-hangzhou
 
 注意：
 
-- 正式短信环境下不要设置 `SOMTOP_SMS_FIXED_CODE`；当前资质等待期临时测试模式例外，见 6.6 节，资质通过后必须删除；
+- 生产环境不要设置 `SOMTOP_SMS_FIXED_CODE`；临时测试模式见 6.6 节历史记录，已于 2026-12-15 关闭；
 - 不要设置 `SOMTOP_SMS_EXPOSE_CODE=true`；
 - 不要在前端代码/仓库写密钥；
 - `SMS_PROVIDER` 必须是 `aliyun`；
@@ -392,7 +394,16 @@ QuerySmsTemplate：成功
 
 模板变量为 `code`，与当前 `AliyunSmsSender` 的 `TemplateParam={"code":...}` 一致。
 
-当前生产仍保留临时测试码 `123456`，待有效测试手机号验证真实发送后切换并删除测试码。不要为了绕过权限直接改用主账号 AccessKey。
+2026-12-15 已切换为真实短信并完成内部测试号验证：
+
+```text
+POST /api/v1/customer/auth/sms → 200，sent=true，无 debugCode
+阿里云 QuerySendDetails：SendStatus=3，ErrCode=DELIVERED
+使用真实短信验证码调用 /api/v1/customer/auth/login → 200，登录成功
+旧测试码 123456 调用登录 → 401，验证码错误或已过期
+```
+
+不要为了绕过权限直接改用主账号 AccessKey。
 
 ## 五、阿里云常见错误
 
@@ -456,9 +467,11 @@ SOMTOP_SMS_COOLDOWN_SECONDS=60
 3. 是否需要补 IP/设备级限流；
 4. 是否需要增加短信费用告警。
 
-## 六点六、资质等待期临时测试码 123456（当前生产临时开启）
+## 六点六、历史：资质等待期临时测试码 123456（已关闭）
 
-在阿里云短信签名/模板资质审核期间，为打通顾客端链路，当前生产已临时启用：
+以下仅用于追溯 2026-12-14 至 2026-12-15 资质等待期的临时测试方案，**当前生产已关闭，禁止重新启用**。
+
+当时生产临时启用：
 
 ```text
 SMS_PROVIDER=log
@@ -482,27 +495,30 @@ SOMTOP_SMS_EXPOSE_CODE=false
 5. 生产当前没有真实顾客资产；不要在测试期间导入真实顾客数据；
 6. 测试手机号 `13800000000` 是本次验证用测试账号，可能处于待完善资料状态。
 
-当前生产 env 备份：
+当时生产 env 备份：
 
 ```text
 /root/somtop.env.bak-fixed-code-20261214-185959
 ```
 
-### 资质通过后必须立即关闭测试码
+### 关闭记录
+
+2026-12-15 已执行：
 
 ```text
 1. 删除 SOMTOP_SMS_FIXED_CODE=123456
 2. 配置 SMS_PROVIDER=aliyun 和真实签名/模板/RAM AccessKey
 3. 清理 Redis 中残留的 sms 验证码 key
 4. 重启 somtop
-5. 用一个内部手机号验证真实短信
+5. 用内部测试号验证真实短信登录
+6. 再次用 123456 登录，确认返回 401
 ```
 
 不要在正式短信开通后保留 123456 配置，否则会形成长期账号接管风险。
 
 ## 七、回滚
 
-如果短信接入失败，可以快速回到日志模式：
+如果短信接入失败，可以快速回到日志模式（顾客将无法收到真实验证码）：
 
 ```bash
 sudo cp /etc/somtop/somtop.env /root/somtop.env.bak-before-sms-rollback
@@ -514,6 +530,8 @@ sudo vi /etc/somtop/somtop.env
 ```text
 SMS_PROVIDER=log
 ```
+
+不要重新加回 `SOMTOP_SMS_FIXED_CODE=123456`，除非只是短时应急测试；临时测试完成后必须立即删除。
 
 然后：
 

@@ -83,7 +83,7 @@ cat ~/somtop-prod-credentials.txt
 
 ```text
 SOMTOP_SECURITY_COOKIE_SECURE=true
-SMS_PROVIDER=log（暂无真实短信）
+SMS_PROVIDER=aliyun（真实短信已接通，旧测试码已关闭）
 SOMTOP_SMS_EXPOSE_CODE=false
 SERVER_ADDRESS=127.0.0.1
 QR_ENV=release
@@ -395,19 +395,21 @@ sudo ss -lntp | grep 8080
 
 详细接入步骤见：[SMS_ACTIVATION.md](SMS_ACTIVATION.md)。
 
-当前：
+当前（2026-12-15 已接通）：
 
 ```text
-SMS_PROVIDER=log
+SMS_PROVIDER=aliyun
+ALIYUN_SMS_SIGN_NAME=广州利华上水
+ALIYUN_SMS_TEMPLATE_CODE=SMS_512786417
 ```
 
-顾客端不能收到真实验证码。拿到阿里云短信资料后：
+已用真实短信验证顾客登录；`SOMTOP_SMS_FIXED_CODE=123456` 已删除。以后更换签名、模板或 AccessKey 时：
 
 ```bash
 sudo vi /etc/somtop/somtop.env
 ```
 
-修改：
+配置：
 
 ```text
 SMS_PROVIDER=aliyun
