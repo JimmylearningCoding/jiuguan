@@ -12,7 +12,11 @@ const editOpen = ref(false); const editSaving = ref(false); const editErr = ref(
 const editForm = ref<any>({ sid:'', name:'', phone:'', specialScore:0, specialDelta:0 })
 const searchSid = ref(''); const tab = ref('overview')
 const wallet = ref({ direction:'CREDIT', amount:0, principal:0, bonus:0, reason:'后台调整' })
-const item = ref({ direction:'CREDIT', quantity:1, reason:'后台调整' })
+const itemGame = ref({ direction:'CREDIT', quantity:1, reason:'后台调整' })
+const itemDrink = ref({ direction:'CREDIT', quantity:1, reason:'后台调整' })
+const adjustConfirm = ref<any>(null)
+const adjustSaving = ref(false)
+const adjustErr = ref('')
 const catalogItems = ref<any[]>([])
 const rankInfo = ref<any>(null)
 const transactions = ref<any>(null)
@@ -113,14 +117,45 @@ async function adjustWallet() {
     const r=await http.post<ApiResult<any>>(`/v1/players/${assets.value.player.sid}/wallet-adjustments`,body,{headers:{'Idempotency-Key':idem('admin-wallet')}}); if(r.code!==0) throw new Error(r.message); assets.value=r.data; msg.value='余额已调整'; await loadLogs('wallet')
   } catch(e){ err.value=e instanceof Error?e.message:'调整失败' }
 }
-async function adjustItem(kind:'game'|'drink') {
+function itemForm(kind:'game'|'drink') { return kind==='game' ? itemGame.value : itemDrink.value }
+function directionText(value:string) { return value==='CREDIT' ? '增加' : '扣减' }
+
+function openAdjustConfirm(kind:'game'|'drink') {
+  err.value=''; adjustErr.value=''
+  if(!assets.value){ err.value='请先加载玩家资产'; return }
+  const form=itemForm(kind)
+  const qty=Number(form.quantity)
+  if(!Number.isFinite(qty) || qty<=0){ err.value='请输入大于 0 的数量'; return }
+  if(kind==='game' && !Number.isInteger(qty)){ err.value='游戏卡数量必须为整数'; return }
+  if(kind==='drink' && Math.abs(qty*2-Math.round(qty*2))>1e-9){ err.value='酒卡数量须为 0.5 张的倍数'; return }
+  const itemId=kind==='game'?Number(gameCardItemId.value):Number(drinkCardItemId.value)
+  const item= catalogItems.value.find((i:any)=>Number(i.id)===itemId)
+  adjustConfirm.value={
+    kind,
+    playerSid: assets.value.player.sid,
+    playerName: assets.value.player.name || assets.value.player.sid,
+    itemId,
+    itemName: item?.name || (kind==='game' ? '游戏卡' : '酒卡'),
+    direction: form.direction,
+    quantity: qty,
+    units: kind==='drink' ? Math.round(qty*1000) : Math.round(qty),
+    reason: String(form.reason || '').trim() || '后台调整'
+  }
+}
+
+async function confirmAdjustItem() {
+  if(!adjustConfirm.value || adjustSaving.value) return
+  adjustSaving.value=true; adjustErr.value=''
+  const c=adjustConfirm.value
   try {
-    if(!assets.value) throw new Error('请加载玩家')
-    if(!Number(item.value.quantity)||Number(item.value.quantity)<=0) throw new Error('请输入数量')
-    const itemId=kind==='game'?Number(gameCardItemId.value):Number(drinkCardItemId.value)
-    const quantity=kind==='drink'?Math.round(Number(item.value.quantity)*1000):Math.round(Number(item.value.quantity))
-    const r=await http.post<ApiResult<any>>(`/v1/players/${assets.value.player.sid}/item-adjustments`,{itemId,direction:item.value.direction,quantity,reason:item.value.reason||'后台调整',expireDays:30},{headers:{'Idempotency-Key':idem('admin-item')}}); if(r.code!==0) throw new Error(r.message); assets.value=r.data; msg.value=kind==='game'?'游戏卡已调整':'酒卡已调整'; await loadLogs('item')
-  } catch(e){ err.value=e instanceof Error?e.message:'调整失败' }
+    const r=await http.post<ApiResult<any>>(`/v1/players/${c.playerSid}/item-adjustments`,{itemId:c.itemId,direction:c.direction,quantity:c.units,reason:c.reason,expireDays:30},{headers:{'Idempotency-Key':idem('admin-item')}})
+    if(r.code!==0) throw new Error(r.message)
+    assets.value=r.data
+    msg.value=c.kind==='game'?'游戏卡已调整':'酒卡已调整'
+    adjustConfirm.value=null
+    await loadLogs('item')
+  } catch(e){ adjustErr.value=e instanceof Error?e.message:'调整失败' }
+  finally { adjustSaving.value=false }
 }
 async function clearDebt(d:any) {
   const raw=window.prompt('清欠金额（元）',String((d.amountCent-d.paidCent)/100)); if(!raw) return
@@ -180,8 +215,8 @@ onMounted(()=>{ loadCatalog(); if(isAssets.value && props.sid) loadAssets(props.
 
           <div v-if="tab==='overview'" class="asset-overview">
             <div class="st-grid-2">
-              <div class="st-panel inner"><div class="st-panel-head"><h2>游戏卡调整</h2><button class="st-btn primary sm" @click="adjustItem('game')">调整游戏卡</button></div><div class="st-tiny">当前 {{ gameCards }} 张 · 道具 #{{ gameCardItemId }}</div><div class="st-filterbar" style="margin-top:8px"><select v-model="item.direction" class="st-select"><option>CREDIT</option><option>DEBIT</option></select><input v-model.number="item.quantity" class="st-input" type="number" min="1" placeholder="张数"/><input v-model="item.reason" class="st-input" placeholder="原因"/></div></div>
-              <div class="st-panel inner"><div class="st-panel-head"><h2>酒卡调整</h2><button class="st-btn primary sm" @click="adjustItem('drink')">调整酒卡</button></div><div class="st-tiny">当前 {{ drinkCards.toFixed(1) }} 张 · 道具 #{{ drinkCardItemId }} · 输入张数</div><div class="st-filterbar" style="margin-top:8px"><select v-model="item.direction" class="st-select"><option>CREDIT</option><option>DEBIT</option></select><input v-model.number="item.quantity" class="st-input" type="number" min="0.001" step="0.001" placeholder="张数"/><input v-model="item.reason" class="st-input" placeholder="原因"/></div></div>
+              <div class="st-panel inner"><div class="st-panel-head"><h2>游戏卡调整</h2><button class="st-btn primary sm" @click="openAdjustConfirm('game')">调整游戏卡</button></div><div class="st-tiny">当前 {{ gameCards }} 张 · 道具 #{{ gameCardItemId }}</div><div class="st-filterbar" style="margin-top:8px"><select v-model="itemGame.direction" class="st-select"><option>CREDIT</option><option>DEBIT</option></select><input v-model.number="itemGame.quantity" class="st-input" type="number" min="1" step="1" placeholder="张数"/><input v-model="itemGame.reason" class="st-input" placeholder="原因"/></div></div>
+              <div class="st-panel inner"><div class="st-panel-head"><h2>酒卡调整</h2><button class="st-btn primary sm" @click="openAdjustConfirm('drink')">调整酒卡</button></div><div class="st-tiny">当前 {{ drinkCards.toFixed(1) }} 张 · 道具 #{{ drinkCardItemId }} · 输入张数</div><div class="st-filterbar" style="margin-top:8px"><select v-model="itemDrink.direction" class="st-select"><option>CREDIT</option><option>DEBIT</option></select><input v-model.number="itemDrink.quantity" class="st-input" type="number" min="0.5" step="0.5" placeholder="张数"/><input v-model="itemDrink.reason" class="st-input" placeholder="原因"/></div></div>
             </div>
             <div class="st-panel inner" style="margin-top:10px">
               <div class="st-panel-head"><h2>排位积分与段位</h2><span class="st-tag green">{{ rankInfo?.season?.name || '当前赛季' }}</span></div>
@@ -203,6 +238,17 @@ onMounted(()=>{ loadCatalog(); if(isAssets.value && props.sid) loadAssets(props.
         </template>
       </div>
     </template>
+
+    <div v-if="adjustConfirm" class="st-modal-bg" @click.self="!adjustSaving && (adjustConfirm=null)">
+      <div class="st-modal">
+        <div class="st-panel-head"><h2>确认调整{{ adjustConfirm.kind==='game' ? '游戏卡' : '酒卡' }}</h2><button class="st-btn ghost sm" :disabled="adjustSaving" @click="!adjustSaving && (adjustConfirm=null)">关闭</button></div>
+        <p class="st-tiny" style="margin:8px 0">玩家 {{ adjustConfirm.playerName }} · SID {{ adjustConfirm.playerSid }}</p>
+        <div class="st-filterbar" style="margin:8px 0"><span>道具：{{ adjustConfirm.itemName }}（#{{ adjustConfirm.itemId }}）</span><span>方向：{{ directionText(adjustConfirm.direction) }}</span><span>数量：{{ adjustConfirm.quantity }} 张</span><span>原因：{{ adjustConfirm.reason }}</span></div>
+        <p v-if="adjustErr" class="st-notice red" style="margin-bottom:10px">{{ adjustErr }}</p>
+        <p class="st-tiny" style="margin:8px 0">确认后将立即写入玩家资产并生成流水，请核对道具、方向和数量。</p>
+        <div class="st-filterbar" style="justify-content:flex-end;margin-top:12px"><button class="st-btn ghost" :disabled="adjustSaving" @click="adjustSaving || (adjustConfirm=null)">取消</button><button class="st-btn primary" :disabled="adjustSaving" @click="confirmAdjustItem">{{ adjustSaving ? '调整中…' : '确认调整' }}</button></div>
+      </div>
+    </div>
 
     <div v-if="editOpen" class="st-modal-bg" @click.self="!editSaving && (editOpen=false)">
       <div class="st-modal player-edit-modal">
