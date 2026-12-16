@@ -25,8 +25,10 @@ import java.util.Objects;
 public class BattleClockService {
     public record Stage(String kind, int level, int durationSeconds, long smallBlind, long bigBlind, long ante) {}
     public record State(Long battleId, String phase, int stageIndex, int remainingSeconds,
-                        Stage current, Stage next, int totalStages) {}
-    private record Position(int stageIndex, int remainingSeconds, boolean paused) {}
+                        Stage current, Stage next, int totalStages, long remainingMs, long revision) {}
+    private record Position(int stageIndex, long remainingMs, boolean paused) {
+        int remainingSeconds() { return (int) ((remainingMs + 999) / 1000); }
+    }
 
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
@@ -43,14 +45,14 @@ public class BattleClockService {
     public State state(Long battleId) {
         Map<String, Object> battle = battle(battleId, false);
         List<Stage> stages = stages(battle);
-        if (stages.isEmpty()) return new State(battleId, "UNCONFIGURED", 0, 0, null, null, 0);
+        if (stages.isEmpty()) return new State(battleId, "UNCONFIGURED", 0, 0, null, null, 0, 0, 0);
         int status = number(battle.get("status"));
-        if (status == 4) return new State(battleId, "VOID", 0, 0, null, null, stages.size());
+        if (status == 4) return new State(battleId, "VOID", 0, 0, null, null, stages.size(), 0, 0);
         if (status < 2) return new State(battleId, "NOT_STARTED", 0, stages.get(0).durationSeconds(),
-                stages.get(0), stages.size() > 1 ? stages.get(1) : null, stages.size());
+                stages.get(0), stages.size() > 1 ? stages.get(1) : null, stages.size(), stages.get(0).durationSeconds() * 1000L, 0);
         Map<String, Object> row = clockRow(battleId, false);
         Position position = position(row, stages, startedAt(battle), effectiveNow(battle));
-        return response(battleId, stages, position, status >= 3);
+        return response(battleId, stages, position, status >= 3, revision(row));
     }
 
     public void requireBeforeCutoff(Long battleId, int cutoffLevel) {
@@ -116,34 +118,34 @@ public class BattleClockService {
                         "WHERE battle_id=? AND tenant_id=? AND store_id=?",
                 index, remaining, paused ? null : Timestamp.valueOf(now), paused ? 1 : 0,
                 battleId, TenantContext.tenantId(), TenantContext.storeId());
-        State after = response(battleId, stages, new Position(index, remaining, paused), false);
+        State after = response(battleId, stages, new Position(index, remaining * 1000L, paused), false, revision(row) + 1);
         audit.record("BATTLE_CLOCK_" + command, "BATTLE", battleId, 1,
                 Map.of("beforeStage", before.stageIndex(), "beforeSeconds", before.remainingSeconds(),
                         "afterStage", index, "afterSeconds", remaining, "reason", reason == null ? "" : reason));
         return after;
     }
 
-    private State response(Long battleId, List<Stage> stages, Position p, boolean ended) {
-        if (p.stageIndex() >= stages.size()) return new State(battleId, "FINISHED", p.stageIndex(), 0, null, null, stages.size());
+    private State response(Long battleId, List<Stage> stages, Position p, boolean ended, long revision) {
+        if (p.stageIndex() >= stages.size()) return new State(battleId, "FINISHED", p.stageIndex(), 0, null, null, stages.size(), 0, revision);
         Stage next = p.stageIndex() + 1 < stages.size() ? stages.get(p.stageIndex() + 1) : null;
         return new State(battleId, ended || p.paused() ? "PAUSED" : "RUNNING", p.stageIndex(),
-                p.remainingSeconds(), stages.get(p.stageIndex()), next, stages.size());
+                p.remainingSeconds(), stages.get(p.stageIndex()), next, stages.size(), p.remainingMs(), revision);
     }
 
     private Position position(Map<String, Object> row, List<Stage> stages, LocalDateTime started, LocalDateTime now) {
         int index = row == null ? 0 : number(row.get("stage_index"));
-        int remaining = row == null ? stages.get(0).durationSeconds() : number(row.get("remaining_seconds"));
+        long remaining = 1000L * (row == null ? stages.get(0).durationSeconds() : number(row.get("remaining_seconds")));
         Object pausedValue = row == null ? null : row.get("paused");
         boolean paused = Boolean.TRUE.equals(pausedValue) || number(pausedValue) != 0;
         if (paused || index >= stages.size()) return new Position(index, remaining, paused);
         LocalDateTime anchor = row == null ? started : time(row.get("running_since"));
-        long elapsed = Math.max(0, Duration.between(anchor, now).toSeconds());
+        long elapsed = Math.max(0, Duration.between(anchor, now).toMillis());
         while (index < stages.size() && elapsed >= remaining) {
             elapsed -= remaining;
             index++;
-            remaining = index < stages.size() ? stages.get(index).durationSeconds() : 0;
+            remaining = index < stages.size() ? stages.get(index).durationSeconds() * 1000L : 0;
         }
-        return new Position(index, index < stages.size() ? (int) (remaining - elapsed) : 0, false);
+        return new Position(index, index < stages.size() ? remaining - elapsed : 0, false);
     }
 
     private void authorize(Map<String, Object> battle) {
@@ -209,6 +211,10 @@ public class BattleClockService {
     private LocalDateTime effectiveNow(Map<String, Object> battle) {
         LocalDateTime end = time(battle.get("endTime"));
         return number(battle.get("status")) >= 3 && end != null ? end : LocalDateTime.now();
+    }
+
+    private static long revision(Map<String, Object> row) {
+        return row != null && row.get("version") instanceof Number version ? version.longValue() : 0;
     }
 
     private static int number(Object value) { return value instanceof Number n ? n.intValue() : 0; }

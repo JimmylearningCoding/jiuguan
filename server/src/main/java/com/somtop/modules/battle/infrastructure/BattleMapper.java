@@ -63,7 +63,7 @@ public interface BattleMapper extends BaseMapper<BattleEntity> {
 
     @InterceptorIgnore(tenantLine = "true")
     @Select("SELECT COUNT(1) FROM bt_battle_table t JOIN bt_battle b ON b.id=t.battle_id " +
-            "WHERE t.tenant_id=#{tenantId} AND t.store_id=#{storeId} AND t.room_id=#{roomId} AND t.deleted_at IS NULL " +
+            "WHERE t.tenant_id=#{tenantId} AND t.store_id=#{storeId} AND t.room_id=#{roomId} AND t.deleted_at IS NULL AND t.closed_at IS NULL " +
             "AND b.deleted_at IS NULL AND b.status IN (0,1,2)")
     int countActiveByRoom(@Param("tenantId") Long tenantId, @Param("storeId") Long storeId, @Param("roomId") Long roomId);
 }

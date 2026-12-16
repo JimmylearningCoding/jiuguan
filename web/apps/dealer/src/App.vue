@@ -101,17 +101,28 @@ const canControlClock = computed(() => !!selected.value && selected.value.battle
   && ((isMultiBattle.value && isBattleController.value) || (!isMultiBattle.value && isManager.value)
     || (isDealer.value && !isMultiBattle.value
     && activeAssignment(selected.value.tables?.[0]?.id)?.dealerId === currentUserId.value)))
-const clockSeconds = computed(() => clockState.value?.phase === 'RUNNING'
-  ? Math.max(0, Number(clockState.value.remainingSeconds || 0) - Math.floor((seatClock.value - clockFetchedAt.value) / 1000))
-  : Number(clockState.value?.remainingSeconds || 0))
+let clockReadGeneration = 0
+const clockSeconds = computed(() => {
+  const clock = clockState.value
+  if (!clock) return 0
+  const remaining = clock.remainingMs ?? clock.remainingSeconds * 1000
+  const elapsed = clock.phase === 'RUNNING' ? Math.max(0, seatClock.value - clockFetchedAt.value) : 0
+  return Math.max(0, Math.ceil((remaining - Math.max(0, elapsed - 150)) / 1000))
+})
+function applyClockState(state: any) {
+  clockFetchedAt.value = Date.now()
+  seatClock.value = clockFetchedAt.value
+  clockState.value = state
+}
 function clockTime(seconds: number) { return `${pad2(Math.floor(seconds / 60))}:${pad2(seconds % 60)}` }
 function clockStage(stage: any) { return !stage ? '无' : stage.kind === 'BREAK' ? '休息' : `第 ${stage.level} 级` }
 function clockPhase(phase: string) { return ({ UNCONFIGURED: '未配置盲注表', VOID: '已作废', NOT_STARTED: '等待开赛', RUNNING: '运行中', PAUSED: '已暂停', FINISHED: '盲注表已结束' } as Record<string,string>)[phase] || '读取中' }
 async function loadClock() {
-  if (!selected.value) return
+  if (!selected.value || clockSubmitting.value) return
   const battleId = selected.value.battle.id
+  const generation = ++clockReadGeneration
   const state = await apiGet<any>(`/v1/battles/${battleId}/clock`)
-  if (selected.value?.battle.id === battleId) { clockState.value = state; clockFetchedAt.value = Date.now() }
+  if (selected.value?.battle.id === battleId && clockReadGeneration === generation) applyClockState(state)
 }
 function showClockPage() {
   if (!selected.value) return
@@ -139,13 +150,18 @@ async function controlClock(action: string) {
   const reason = manual ? window.prompt('请输入人工调整原因（1–200 字）') : ''
   if (manual && (reason === null || !reason.trim())) return
   if (manual && reason && reason.trim().length > 200) { error.value = '原因不能超过 200 字'; return }
+  const battleId = selected.value.battle.id
   clockSubmitting.value = true
+  ++clockReadGeneration
   try {
-    clockState.value = await apiPost<any>(`/v1/battles/${selected.value.battle.id}/clock/control`, { action, reason: reason?.trim() || '' })
-    clockFetchedAt.value = Date.now()
+    const state = await apiPost<any>(`/v1/battles/${battleId}/clock/control`, { action, reason: reason?.trim() || '' })
+    if (selected.value?.battle.id === battleId) applyClockState(state)
     ok('盲注时钟已更新')
-  } catch (e) { fail(e); await loadClock().catch(() => {}) }
-  finally { clockSubmitting.value = false }
+  } catch (e) {
+    clockSubmitting.value = false
+    fail(e)
+    await loadClock().catch(() => {})
+  } finally { clockSubmitting.value = false }
 }
 
 const createOpen = ref(false)
@@ -915,7 +931,7 @@ onMounted(async () => {
   window.addEventListener('online', handleOnline)
   if (token.value) await boot()
   startLiveRefresh()
-  seatClockTimer = setInterval(() => { seatClock.value = Date.now() }, 1000)
+  seatClockTimer = setInterval(() => { seatClock.value = Date.now() }, 100)
 })
 onBeforeUnmount(() => {
   if (seatClockTimer) clearInterval(seatClockTimer)

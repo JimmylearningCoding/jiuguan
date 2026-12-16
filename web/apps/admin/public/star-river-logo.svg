@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 780" role="img" aria-labelledby="title">
+  <title id="title">Star River</title>
+  <defs>
+    <linearGradient id="gold" x1="0" x2=".8" y1="0" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#fff0c5"/><stop offset=".37" stop-color="#c89554"/><stop offset=".55" stop-color="#ffdfa0"/><stop offset="1" stop-color="#956235"/>
+    </linearGradient>
+    <linearGradient id="metal" x2="0" y2="1">
+      <stop stop-color="#2a2421"/><stop offset=".49" stop-color="#0d0d0e"/><stop offset=".68" stop-color="#2e2423"/><stop offset="1" stop-color="#151011"/>
+    </linearGradient>
+    <linearGradient id="red" x2="0" y2="1"><stop stop-color="#e3372a"/><stop offset="1" stop-color="#550e15"/></linearGradient>
+  </defs>
+  <g fill="url(#red)">
+    <path d="M600 27 626 130 847 147 626 147 600 556 574 147 353 147 574 130Z"/>
+    <path d="M14 341 410 326 465 352 104 350Z M1186 341 874 326 829 352 1090 350Z"/>
+    <path d="M31 532 213 423 493 435 590 349 567 398 492 452 216 455Z M1167 532 876 435 710 334 774 399 885 468Z"/>
+    <path d="M207 667Q411 662 544 688L566 710Q410 683 207 667Z M993 667Q789 662 656 688L634 710Q790 683 993 667Z"/>
+  </g>
+  <g fill="url(#metal)" stroke="url(#gold)" stroke-width="9" stroke-linejoin="miter">
+    <path d="M574 153H260L110 308H390L455 356 422 382H203L54 505 236 447H492L586 354 508 264H255L303 223H510Z"/>
+    <path d="M614 153H954L1101 266 967 335H865L1140 508 879 446 707 321V393L625 492V265H901C936 265 937 225 902 225H677Z"/>
+  </g>
+  <path fill="url(#gold)" d="M600 11 618 151 600 571 583 151Z"/>
+  <path fill="#815138" d="M602 43 613 155 600 534Z"/>
+  <g fill="url(#gold)">
+    <path d="M56 582Q303 510 575 522L578 531Q281 531 56 582Z M1144 582Q897 510 625 522L622 531Q919 531 1144 582Z"/>
+    <path d="M57 690Q299 641 565 649L554 657Q276 656 57 690Z M1143 690Q901 641 635 649L646 657Q924 656 1143 690Z"/>
+    <path d="M600 634 613 677 655 690 613 703 600 754 587 703 545 690 587 677Z"/>
+  </g>
+  <text x="600" y="630" text-anchor="middle" fill="url(#gold)" font-family="Helvetica Neue, Arial, sans-serif" font-size="68" font-weight="750" letter-spacing="20" textLength="914" lengthAdjust="spacingAndGlyphs">STAR RIVER</text>
+</svg>

@@ -29,6 +29,42 @@ type SeatsCache={rooms:any[];booths:any[]}
 function readSeatsCache(){ const c=getPageCache<SeatsCache>(cacheKey(SEATS_CACHE)); if(!c) return false; rooms.value=c.rooms||[]; booths.value=c.booths||[]; return true }
 function writeSeatsCache(){ setPageCache(cacheKey(SEATS_CACHE),{rooms:rooms.value,booths:booths.value} as SeatsCache) }
 
+const displayRoom = ref<any>(null)
+const displayUrl = ref('')
+const displayBusy = ref(false)
+const displayError = ref('')
+const displayNotice = ref('')
+
+async function loadDisplay(room: any, rotate = false) {
+  if (displayBusy.value) return
+  if (rotate && !window.confirm('重置后原电视链接会立即失效。确认重置？')) return
+  displayRoom.value = room
+  displayUrl.value = ''
+  displayError.value = ''
+  displayNotice.value = ''
+  displayBusy.value = true
+  try {
+    const result = await http.post<ApiResult<string>>(`/v1/rooms/${room.id}/clock-display?rotate=${rotate}`)
+    if (result.code !== 0) throw new Error(result.message)
+    displayUrl.value = new URL(`/tv-clock.html#${result.data}`, location.origin).href
+  } catch (e) {
+    displayError.value = e instanceof Error ? e.message : '读取电视链接失败'
+  } finally {
+    displayBusy.value = false
+  }
+}
+
+async function copyDisplay() {
+  try {
+    await navigator.clipboard.writeText(displayUrl.value)
+    displayNotice.value = '电视链接已复制'
+    displayError.value = ''
+  } catch {
+    displayNotice.value = ''
+    displayError.value = '请选中上方网址手动复制'
+  }
+}
+
 function fmt(s:any){ return s ? String(s).replace('T',' ').slice(0,16) : '—' }
 function typeLabel(v:any){ return String(v).toUpperCase()==='MULTI'?'多桌':'单桌' }
 async function load(){
@@ -168,12 +204,29 @@ onBeforeUnmount(() => {
       <div class="st-panel-head"><div><h2>座位管理</h2><span class="st-tiny">Client 配送座位和比赛桌台的基础配置</span></div><button v-if="tab==='rooms'" class="st-btn primary sm" @click="openRoomModal">+ 新增牌桌</button><button v-else class="st-btn primary sm" @click="openBoothModal()">+ 新增卡座</button></div>
       <div class="tabs"><button :class="{on:tab==='rooms'}" @click="tab='rooms'">牌桌</button><button :class="{on:tab==='booths'}" @click="tab='booths'">卡座</button></div>
       <div v-if="tab==='rooms'" class="st-table-wrap"><table class="st-table"><thead><tr><th>ID</th><th>牌桌 ID</th><th>牌桌名称</th><th>座位数量</th><th>创建人</th><th>创建时间</th><th>操作</th></tr></thead><tbody>
-        <tr v-for="r in rooms" :key="r.id"><td>{{ r.id }}</td><td>{{ r.tableId ?? r.id }}</td><td><b>{{ r.name }}</b></td><td>{{ r.seatCount || 9 }}</td><td>{{ r.createAdminName || '—' }}</td><td>{{ fmt(r.createTime) }}</td><td><button class="st-btn link" @click="openSeats(r)">座位码</button><button class="st-btn link danger-text" @click="deleteRoom(r)">删除</button></td></tr>
+        <tr v-for="r in rooms" :key="r.id"><td>{{ r.id }}</td><td>{{ r.tableId ?? r.id }}</td><td><b>{{ r.name }}</b></td><td>{{ r.seatCount || 9 }}</td><td>{{ r.createAdminName || '—' }}</td><td>{{ fmt(r.createTime) }}</td><td><button class="st-btn link" @click="openSeats(r)">座位码</button><button class="st-btn link" @click="loadDisplay(r)">电视链接</button><button class="st-btn link danger-text" @click="deleteRoom(r)">删除</button></td></tr>
       </tbody></table><div v-if="!rooms.length" class="st-empty" style="margin:12px">暂无牌桌</div></div>
       <div v-else class="st-table-wrap"><table class="st-table"><thead><tr><th>ID</th><th>卡座号</th><th>卡座名称</th><th>排序</th><th>状态</th><th>操作</th></tr></thead><tbody>
         <tr v-for="b in booths" :key="b.id"><td>{{ b.id }}</td><td>{{ b.boothNo }}</td><td><b>{{ b.name }}</b></td><td>{{ b.sort }}</td><td><span class="st-tag" :class="b.status===1?'green':'gray'">{{ b.status===1?'启用':'停用' }}</span></td><td><button class="st-btn link" :disabled="b.status!==1" @click="openBoothQr(b)">点单码</button><button class="st-btn link" @click="openBoothModal(b)">编辑</button><button class="st-btn link danger-text" @click="deleteBooth(b)">删除</button></td></tr>
       </tbody></table><div v-if="!booths.length" class="st-empty" style="margin:12px">暂无卡座</div></div>
     </div>
+
+    <div v-if="displayRoom" class="st-modal-bg" @click.self="displayRoom=null"><div class="st-modal">
+      <div class="st-panel-head"><h2>{{ displayRoom.name }} · 电视链接</h2><button class="st-btn ghost sm" @click="displayRoom=null">关闭</button></div>
+      <p v-if="displayBusy" class="st-tiny">正在读取链接…</p>
+      <p v-if="displayError" class="st-notice red" role="status">{{ displayError }}</p>
+      <p v-if="displayNotice" class="st-notice green" role="status">{{ displayNotice }}</p>
+      <template v-if="displayUrl">
+        <div class="form-row"><label for="table-display-url">在电视浏览器打开并收藏</label>
+          <input id="table-display-url" class="st-input" :value="displayUrl" readonly @focus="($event.target as HTMLInputElement).select()"/>
+        </div>
+        <div class="seat-actions">
+          <a class="st-btn ghost sm" :href="displayUrl" target="_blank" rel="noopener noreferrer">打开大屏</a>
+          <button class="st-btn primary sm" @click="copyDisplay">复制链接</button>
+          <button class="st-btn ghost sm" @click="loadDisplay(displayRoom, true)">重置链接</button>
+        </div>
+      </template>
+    </div></div>
 
     <div v-if="roomModal" class="st-modal-bg" @click.self="roomModal=false"><div class="st-modal"><div class="st-panel-head"><h2>新增牌桌</h2><button class="st-btn ghost sm" @click="roomModal=false">关闭</button></div><p class="st-tiny" style="margin-bottom:10px">人数类型决定顾客端桌位图：6 人桌底部 2 座，9 人桌底部 3 座，10 人桌底部 4 座。</p><div class="form-row"><label>牌桌名称</label><input v-model="roomForm.name" class="st-input" maxlength="40" placeholder="例如：一号桌"/></div><div class="form-grid"><div class="form-row"><label>牌桌 ID</label><input v-model.number="roomForm.tableId" type="number" class="st-input" placeholder="不填自动生成"/></div><div class="form-row"><label>人数类型</label><select v-model.number="roomForm.seatCount" class="st-select"><option :value="6">6 人桌</option><option :value="9">9 人桌</option><option :value="10">10 人桌</option></select></div></div><button class="st-btn primary" style="width:100%;margin-top:8px" @click="saveRoom">保存</button></div></div>
 

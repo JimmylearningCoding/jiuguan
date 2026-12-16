@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex,nofollow">
+  <title>牌桌盲注时钟</title>
+  <link rel="stylesheet" href="/tv-clock.css">
+  <script defer src="/tv-clock.js"></script>
+</head>
+<body>
+  <header>
+    <div id="location">牌桌盲注时钟</div>
+    <button id="fullscreen" type="button" hidden>全屏</button>
+  </header>
+  <main>
+    <h1 id="battle" hidden></h1>
+    <section id="message" class="message">正在连接牌桌…</section>
+    <section id="board" aria-label="时钟与比赛统计" hidden>
+      <dl class="stats stats-left">
+        <div><dt>剩余人数</dt><dd id="remaining"></dd></div>
+        <div><dt>累计参赛</dt><dd id="entries"></dd></div>
+        <div><dt>理论总筹码</dt><dd id="chips"></dd></div>
+      </dl>
+      <div class="board-center">
+        <div class="clock">
+          <p id="level"></p>
+          <div class="time-slot">
+            <div id="time" aria-label="当前阶段剩余时间">--:--</div>
+            <div id="time-transition" hidden></div>
+          </div>
+          <p id="phase"></p>
+        </div>
+        <dl id="blinds" class="blinds">
+          <div><dt>小盲</dt><dd id="small"></dd></div>
+          <div><dt>大盲</dt><dd id="big"></dd></div>
+          <div><dt>Ante</dt><dd id="ante"></dd></div>
+        </dl>
+        <div class="board-brand">
+          <p id="next" class="next"></p>
+          <img src="/star-river-logo.svg" alt="Star River">
+        </div>
+      </div>
+      <dl class="stats stats-right">
+        <div><dt>平均筹码</dt><dd id="average"></dd></div>
+        <div><dt>Rebuy</dt><dd id="rebuys"></dd></div>
+        <div><dt>Add-on</dt><dd id="addOns"></dd></div>
+      </dl>
+    </section>
+  </main>
+  <footer id="connection" role="status">正在连接</footer>
+</body>
+</html>

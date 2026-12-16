@@ -2,6 +2,7 @@ package com.somtop.config;
 
 import com.somtop.common.security.JwtAuthenticationFilter;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
+import org.springframework.http.HttpMethod;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
@@ -30,6 +31,7 @@ public class SecurityConfig {
                         .authenticationEntryPoint((req, res, ex) -> writeJson(res, 401, 40101, "未登录或登录已过期"))
                         .accessDeniedHandler((req, res, ex) -> writeJson(res, 403, 40301, "无权限")))
                 .authorizeHttpRequests(reg -> reg
+                        .requestMatchers(HttpMethod.GET, "/api/v1/clock-display", "/api/v1/clock-display/stream").permitAll()
                         .requestMatchers(
                                 "/api/v1/auth/login",
                                 "/api/v1/auth/refresh",

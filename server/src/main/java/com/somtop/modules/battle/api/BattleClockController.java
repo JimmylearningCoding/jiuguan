@@ -10,8 +10,12 @@ import org.springframework.web.bind.annotation.*;
 public class BattleClockController {
     public record Command(String action, String reason) {}
     private final BattleClockService clock;
+    private final BattleClockDisplayController display;
 
-    public BattleClockController(BattleClockService clock) { this.clock = clock; }
+    public BattleClockController(BattleClockService clock, BattleClockDisplayController display) {
+        this.clock = clock;
+        this.display = display;
+    }
 
     @GetMapping
     @PreAuthorize("@perm.has('battle:view')")
@@ -22,6 +26,9 @@ public class BattleClockController {
     @PostMapping("/control")
     @PreAuthorize("@perm.has('battle:create')")
     public ApiResult<BattleClockService.State> control(@PathVariable Long battleId, @RequestBody Command command) {
-        return ApiResult.ok(clock.control(battleId, command.action(), command.reason()));
+        var state = clock.control(battleId, command.action(), command.reason());
+        // The service transaction has committed before notifying connected displays.
+        display.clockChanged(battleId);
+        return ApiResult.ok(state);
     }
 }

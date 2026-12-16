@@ -7,7 +7,8 @@
 }
 
 (common) {
-	encode gzip
+	@compressible not path /api/v1/clock-display/stream
+	encode @compressible gzip
 	header {
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
 		X-Content-Type-Options nosniff
@@ -17,7 +18,7 @@
 	}
 
 	# Never let a browser or proxy keep an old SPA shell or service worker.
-	@index path / /index.html
+	@index path / /index.html /tv-clock.html /tv-clock.css /tv-clock.js
 	header @index Cache-Control "no-store"
 	@sw path /sw.js
 	header @sw Cache-Control "no-cache, no-store, must-revalidate"
