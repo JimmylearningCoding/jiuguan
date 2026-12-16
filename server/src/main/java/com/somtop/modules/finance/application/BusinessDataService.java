@@ -73,6 +73,7 @@ public class BusinessDataService {
         out.put("trend", trend(start, end, playerId));
         out.put("assetConsumption", assetConsumption(startAt, endAt, playerId));
         out.put("rankings", rankings(startAt, endAt, playerId));
+        out.put("fundDetails", fundDetails(startAt, endAt, playerId));
         out.put("details", details(startAt, endAt, playerId));
         out.put("rules", List.of(
                 "游戏卡用于比赛入场、报名、Rebuy、Add-on；酒卡用于饮品兑换，1000 Units = 1 张酒卡。",
@@ -156,11 +157,93 @@ public class BusinessDataService {
     }
 
     private List<Map<String, Object>> rankings(String a, String b, Long playerId) {
-        String filter = playerId == null ? "" : " AND w.player_id=" + playerId;
-        return jdbc.queryForList("SELECT p.sid,p.name AS playerName,COALESCE(SUM(w.amount_cent),0) AS consumptionCent " +
-                "FROM as_wallet_log w JOIN as_player p ON p.id=w.player_id WHERE w.tenant_id=? AND w.store_id=? AND w.deleted_at IS NULL " +
-                "AND w.direction=2 AND w.biz_type IN ('ORDER','BATTLE','REBUY') AND w.created_at BETWEEN ? AND ?" + filter +
-                " GROUP BY p.id,p.sid,p.name ORDER BY consumptionCent DESC LIMIT 50", tid(), sid(), a, b);
+        Map<Long, Long> scores = new HashMap<>();
+        String paymentFilter = playerId == null ? "" : " AND player_id=" + playerId;
+        String refundFilter = playerId == null ? "" : " AND p.player_id=" + playerId;
+        String walletFilter = playerId == null ? "" : " AND player_id=" + playerId;
+        addScores(scores, jdbc.queryForList(
+                "SELECT player_id AS playerId,COALESCE(SUM(amount_cent),0) AS amountCent FROM pm_payment " +
+                "WHERE tenant_id=? AND store_id=? AND deleted_at IS NULL AND status=1 AND biz_type='ORDER' " +
+                "AND method NOT IN ('BALANCE','TICKET','DEBT','COMP') AND paid_at BETWEEN ? AND ?" + paymentFilter +
+                " GROUP BY player_id", tid(), sid(), a, b), 1);
+        addScores(scores, jdbc.queryForList(
+                "SELECT player_id AS playerId,COALESCE(SUM(amount_cent),0) AS amountCent FROM as_wallet_log " +
+                "WHERE tenant_id=? AND store_id=? AND deleted_at IS NULL AND direction=2 AND biz_type IN ('ORDER','BATTLE','REBUY') " +
+                "AND created_at BETWEEN ? AND ?" + walletFilter + " GROUP BY player_id", tid(), sid(), a, b), 1);
+        addScores(scores, jdbc.queryForList(
+                "SELECT p.player_id AS playerId,COALESCE(SUM(r.amount_cent),0) AS amountCent FROM pm_refund r JOIN pm_payment p ON p.id=r.payment_id " +
+                "WHERE r.tenant_id=? AND r.store_id=? AND r.deleted_at IS NULL AND r.status=1 " +
+                "AND r.method IN ('CASH','POS_CARD','POS_QR','TRANSFER') AND r.refunded_at BETWEEN ? AND ?" + refundFilter +
+                " GROUP BY p.player_id", tid(), sid(), a, b), -1);
+        addScores(scores, jdbc.queryForList(
+                "SELECT player_id AS playerId,COALESCE(SUM(amount_cent),0) AS amountCent FROM as_wallet_log " +
+                "WHERE tenant_id=? AND store_id=? AND deleted_at IS NULL AND direction=1 AND biz_type='REFUND' " +
+                "AND created_at BETWEEN ? AND ?" + walletFilter + " GROUP BY player_id", tid(), sid(), a, b), -1);
+
+        Map<Long, Map<String, Object>> players = new HashMap<>();
+        List<Map<String, Object>> playerRows = jdbc.queryForList(
+                "SELECT id,sid,name FROM as_player WHERE tenant_id=? AND store_id=? AND deleted_at IS NULL" +
+                (playerId == null ? "" : " AND id=" + playerId), tid(), sid());
+        for (Map<String, Object> row : playerRows) {
+            players.put(((Number) row.get("id")).longValue(), row);
+        }
+        List<Map<String, Object>> result = new ArrayList<>();
+        scores.entrySet().stream()
+                .filter(e -> e.getValue() != 0)
+                .sorted((x, y) -> Long.compare(y.getValue(), x.getValue()))
+                .limit(50)
+                .forEach(e -> {
+                    Map<String, Object> player = players.get(e.getKey());
+                    if (player == null) return;
+                    Map<String, Object> r = new LinkedHashMap<>();
+                    r.put("sid", player.get("sid"));
+                    r.put("playerName", player.get("name"));
+                    r.put("consumptionCent", e.getValue());
+                    result.add(r);
+                });
+        return result;
+    }
+
+    private void addScores(Map<Long, Long> scores, List<Map<String, Object>> rows, int sign) {
+        for (Map<String, Object> row : rows) {
+            Object pid = row.get("playerId");
+            Object amount = row.get("amountCent");
+            if (pid == null || amount == null) continue;
+            scores.merge(((Number) pid).longValue(), sign * ((Number) amount).longValue(), Long::sum);
+        }
+    }
+
+    private List<Map<String, Object>> fundDetails(String a, String b, Long playerId) {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        String rechargeFilter = playerId == null ? "" : " AND r.player_id=" + playerId;
+        String paymentFilter = playerId == null ? "" : " AND pay.player_id=" + playerId;
+        String refundFilter = playerId == null ? "" : " AND pay.player_id=" + playerId;
+        rows.addAll(jdbc.queryForList(
+                "SELECT CONCAT('recharge-',r.id) AS id,'RECHARGE' AS bizType,CAST(r.id AS CHAR) AS bizId," +
+                "r.player_id AS playerId,p.sid,p.name AS playerName,r.method,r.amount_cent AS amountCent," +
+                "r.bonus_cent AS bonusCent,1 AS status,'充值' AS remark,r.created_at AS createdAt " +
+                "FROM pm_recharge r JOIN as_player p ON p.id=r.player_id AND p.tenant_id=r.tenant_id AND p.store_id=r.store_id " +
+                "WHERE r.tenant_id=? AND r.store_id=? AND r.deleted_at IS NULL AND r.created_at BETWEEN ? AND ?" + rechargeFilter,
+                tid(), sid(), a, b));
+        rows.addAll(jdbc.queryForList(
+                "SELECT CONCAT('payment-',pay.id) AS id,'PAYMENT' AS bizType,pay.biz_id AS bizId," +
+                "pay.player_id AS playerId,p.sid,p.name AS playerName,pay.method,pay.amount_cent AS amountCent," +
+                "NULL AS bonusCent,pay.status,pay.remark,COALESCE(pay.paid_at,pay.created_at) AS createdAt " +
+                "FROM pm_payment pay JOIN as_player p ON p.id=pay.player_id AND p.tenant_id=pay.tenant_id AND p.store_id=pay.store_id " +
+                "WHERE pay.tenant_id=? AND pay.store_id=? AND pay.deleted_at IS NULL " +
+                "AND COALESCE(pay.paid_at,pay.created_at) BETWEEN ? AND ?" + paymentFilter,
+                tid(), sid(), a, b));
+        rows.addAll(jdbc.queryForList(
+                "SELECT CONCAT('refund-',r.id) AS id,'REFUND' AS bizType,r.order_id AS bizId," +
+                "pay.player_id AS playerId,p.sid,p.name AS playerName,r.method,r.amount_cent AS amountCent," +
+                "NULL AS bonusCent,r.status,r.reason AS remark,r.refunded_at AS createdAt " +
+                "FROM pm_refund r JOIN pm_payment pay ON pay.id=r.payment_id " +
+                "JOIN as_player p ON p.id=pay.player_id AND p.tenant_id=pay.tenant_id AND p.store_id=pay.store_id " +
+                "WHERE r.tenant_id=? AND r.store_id=? AND r.deleted_at IS NULL AND r.status=1 " +
+                "AND r.refunded_at BETWEEN ? AND ?" + refundFilter,
+                tid(), sid(), a, b));
+        rows.sort((x, y) -> String.valueOf(y.get("createdAt")).compareTo(String.valueOf(x.get("createdAt"))));
+        return rows.size() > 200 ? new ArrayList<>(rows.subList(0, 200)) : rows;
     }
 
     private List<Map<String, Object>> details(String a, String b, Long playerId) {

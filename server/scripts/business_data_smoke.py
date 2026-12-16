@@ -22,6 +22,7 @@ def main():
  check('trend',len(d.get('trend',[]))==9,str(len(d.get('trend',[]))))
  check('current assets',all(k in d.get('currentAssets',{}) for k in ['principalCent','availableCent','gameCardCount','drinkCardUnits','debtCent']),str(d.get('currentAssets',{}))[:300])
  check('asset consumption',isinstance(d.get('assetConsumption'),list),str(d.get('assetConsumption'))[:300])
+ check('fund details',isinstance(d.get('fundDetails'),list),str(d.get('fundDetails'))[:300])
  check('player filter mode',d.get('playerFilter',{}).get('mode')=='ALL',str(d.get('playerFilter'))[:200])
  check('rankings',isinstance(d.get('rankings'),list),str(d.get('rankings'))[:300])
  check('details',isinstance(d.get('details'),list),str(d.get('details'))[:300])

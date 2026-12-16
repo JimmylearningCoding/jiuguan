@@ -62,6 +62,7 @@ playerFilter
 trend
 assetConsumption
 rankings
+fundDetails
 details
 rules
 warnings
