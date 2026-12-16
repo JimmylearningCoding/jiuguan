@@ -20,6 +20,7 @@ const loading = ref(false)
 const error = ref('')
 const notice = ref('')
 const noticeDetail = ref<any|null>(null)
+const noBattleOpen = ref(false); const noBattleRefreshing = ref(false); const noBattleRefreshed = ref(false)
 const online = ref(navigator.onLine)
 function isActivityNotice(t:any){ return String(t || '').toUpperCase()==='ACTIVITY' }
 function noticeTypeLabel(t:any){ return isActivityNotice(t) ? '活动角标' : '普通公告' }
@@ -666,7 +667,17 @@ async function submitSetPassword() {
 }
 async function changeRanking(t: 'rank' | 'card') { rankingType.value = t; try { await loadRankings() } catch (e) { fail(e) } }
 async function changePeriod(p: 'all' | 'week' | 'month') { rankingPeriod.value = p; try { await loadRankings() } catch (e) { fail(e) } }
-function openFirstBattle() { if (home.value.battles?.length) openBattle(home.value.battles[0]); else error.value = '暂无比赛' }
+function openFirstBattle() { if (home.value.battles?.length) { openBattle(home.value.battles[0]); return } noBattleRefreshed.value=false; noBattleOpen.value=true }
+function closeNoBattle(){ noBattleOpen.value=false; noBattleRefreshed.value=false }
+async function refreshNoBattle(){
+  if(noBattleRefreshing.value) return
+  noBattleRefreshing.value=true; noBattleRefreshed.value=false
+  try {
+    if(token.value) await loadHome(); else await loadPublicHome()
+    if(home.value.battles?.length){ noBattleOpen.value=false; noBattleRefreshed.value=false; openBattle(home.value.battles[0]); return }
+    noBattleRefreshed.value=true
+  } catch(e){ fail(e) } finally { noBattleRefreshing.value=false }
+}
 function battleRoute() {
   if (location.hash === '#/battles') return { battlesPage: true, battleId: null, tableId: null }
   const match = location.hash.match(/^#\/battle\/(\d+)(?:\/table\/(\d+))?$/)
@@ -1139,7 +1150,7 @@ onBeforeUnmount(() => {
     <div v-if="!(home.notices || []).length" class="c-empty">店内暂无活动，敬请期待</div>
     <div class="c-section"><h3>店内比赛</h3><span>{{ (home.battles || []).length }} 场</span></div>
     <button type="button" class="c-card battle battle-link" v-for="b in home.battles || []" :key="b.id" @click="openBattle(b)"><div><b>{{ b.name }}</b><p class="muted">{{ b.tableCount > 1 ? `${b.tableCount} 桌` : b.roomName }} · {{ b.playerCount }} 人</p></div><span class="tag gold">{{ battleStatus(b.status) }}</span></button>
-    <div v-if="!(home.battles || []).length" class="c-empty">当前暂无比赛</div>
+    <button v-if="!(home.battles || []).length" type="button" class="c-empty empty-battle-trigger" @click="openFirstBattle">当前暂无比赛 · 点击查看</button>
     <nav class="c-bottom"><button class="on" @click="loadPublicHome().catch(fail)"><i>⌂</i>首页</button><button @click="openLogin"><i>♛</i>荣誉榜</button><button @click="openLogin"><i>◈</i>段位</button><button @click="openLogin"><i>▤</i>服务</button><button @click="openLogin"><i>◉</i>我的</button></nav>
     <div v-if="storeModal" class="c-modal-bg" @click.self="storeModal=false"><div class="c-modal"><div class="c-row"><h3>选择门店</h3><button class="st-btn ghost sm" @click="storeModal=false">关闭</button></div><button class="store-option" :class="{current:s.id===storeId}" v-for="s in stores" :key="s.id" @click="changeStore(s.id)"><span><b>{{ s.name }}</b><small>{{ s.address || '暂无地址' }} · ID {{ s.id }}</small></span><strong>{{ s.id===storeId ? '当前门店' : '选择' }}</strong></button></div></div>
     <div v-if="registrationOpen" class="privacy-bg"><div class="register-card">
@@ -1239,7 +1250,7 @@ onBeforeUnmount(() => {
       <div v-if="!home.notices?.length" class="c-empty">店内暂无活动，敬请期待</div>
       <div class="c-section"><h3>店内比赛</h3><button class="privacy-link" @click="loadHome().catch(fail)">刷新</button><span>{{ home.battles?.length || 0 }} 场</span></div>
       <button type="button" class="c-card battle battle-link" v-for="b in home.battles || []" :key="b.id" @click="openBattle(b)"><div><b>{{ b.name }}</b><p class="muted">{{ b.tableCount > 1 ? `${b.tableCount} 桌` : b.roomName }} · {{ b.playerCount }} 人</p></div><span class="tag gold">{{ battleStatus(b.status) }}</span></button>
-      <div v-if="!home.battles?.length" class="c-empty">当前暂无比赛</div>
+      <button v-if="!home.battles?.length" type="button" class="c-empty empty-battle-trigger" @click="openFirstBattle">当前暂无比赛 · 点击查看</button>
     </template>
 
     <template v-if="tab==='ranking'">
@@ -1298,6 +1309,14 @@ onBeforeUnmount(() => {
 
 
   </div>
+
+    <div v-if="noBattleOpen" class="c-modal-bg no-battle-bg" @click.self="closeNoBattle"><div class="c-modal no-battle-modal" role="dialog" aria-modal="true" aria-labelledby="no-battle-title">
+      <div class="c-row"><h3 id="no-battle-title">暂无可参加的比赛</h3><button type="button" class="st-btn ghost sm" @click="closeNoBattle">关闭</button></div>
+      <p class="muted">当前门店暂时没有正在报名或进行中的比赛。</p>
+      <p class="muted">请稍后刷新查看，或联系门店工作人员了解近期赛程。</p>
+      <p v-if="noBattleRefreshed" class="no-battle-refresh-msg">刷新完成，当前仍暂无比赛。</p>
+      <div class="no-battle-actions"><button type="button" class="c-primary ghost" :disabled="noBattleRefreshing" @click="refreshNoBattle">{{ noBattleRefreshing ? '刷新中…' : '刷新比赛' }}</button><button type="button" class="c-primary" @click="closeNoBattle">知道了</button></div>
+    </div></div>
 
     <div v-if="noticeDetail" class="c-modal-bg notice-detail-bg" @click.self="closeNotice"><div class="c-modal notice-detail-modal" role="dialog" aria-modal="true" aria-labelledby="notice-detail-title">
       <div class="c-row notice-detail-head"><h3 id="notice-detail-title">公告详情</h3><button type="button" class="st-btn ghost sm" @click="closeNotice">关闭</button></div>
@@ -1373,7 +1392,7 @@ onBeforeUnmount(() => {
 .c-hero{margin:0 -14px;height:280px;position:relative;overflow:hidden}.c-hero img{width:100%;height:100%;object-fit:cover}.c-hero:after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,transparent 50%,#080808 100%)}.store-pill{position:absolute;left:14px;bottom:16px;z-index:2;background:rgba(10,10,10,.7);border:1px solid #ce4048;color:#f1cf78;border-radius:999px;padding:5px 10px;font-size:10px}
 .c-card{background:#151414;border:1px solid #f5ebdb14;border-radius:12px;padding:14px;margin-bottom:10px}.member{display:flex;justify-content:space-between;gap:10px;margin-top:12px}.asset-not-opened{border-color:#5a4a30;background:#181410}.asset-not-opened b{font-size:13px;color:#e8c47a}.asset-not-opened p{font-size:10px;color:#9a9288;margin:5px 0 0;line-height:1.6}.member h2{font-size:18px;margin:3px 0;display:flex;align-items:center;gap:6px}.member h2 span{font-size:9px;color:#d5ad74;border:1px solid #5a4a30;border-radius:999px;padding:2px 6px}.member p{font-size:10px;color:#9a9288;margin:0}.member-balance{text-align:right}.member-balance small{display:block;font-size:9px;color:#9a9288}.member-balance b{display:block;font-size:20px;color:#f1cf78}.member-balance span{font-size:8px;color:#6f6860}.asset-summary{display:flex;justify-content:space-around;gap:12px;font-size:11px;color:#9a9288}.asset-summary b{color:#e8c47a;margin-left:4px}
 .c-quick{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px}.quick-card{min-height:96px;position:relative;text-align:left;background:linear-gradient(140deg,#1c0e10,#0d0b0b);border:1px solid #4a2024;border-radius:12px;padding:12px;overflow:hidden}.quick-card b{font-size:14px;color:#f4ede1}.quick-card p{font-size:9px;color:#9a9288;margin:4px 0 0}.suit{position:absolute;right:-4px;bottom:-18px;font-size:62px;color:#ce4048;opacity:.4}.suit.gold{color:#d5ad74}.c-section{display:flex;justify-content:space-between;align-items:center;margin:14px 0 7px}.c-section h3{font-size:14px;margin:0;color:#ce4048}.c-section span{font-size:10px;color:#9a9288}
-.notice-title{display:flex;justify-content:space-between;gap:8px}.notice-title b{font-size:12px}.muted{font-size:10px;color:#9a9288;line-height:1.7;margin:4px 0 0}.tag{font-size:8px;border:1px solid #3d3d3d;color:#9a9288;border-radius:999px;padding:2px 6px;white-space:nowrap}.tag.gold{color:#d5ad74;border-color:#5a4a30;background:#181410}.notice-card{display:block;width:100%;box-sizing:border-box;text-align:left;color:#f4ede1;font:inherit;cursor:pointer;-webkit-appearance:none;appearance:none}.notice-card:active{background:#1a1817}.notice-more{display:block;margin-top:8px;font-size:10px;color:#d5ad74;text-align:right}.notice-detail-head{align-items:center}.notice-detail-meta{margin:4px 0 8px}.notice-detail-title{font-size:20px;line-height:1.4;margin:0 0 10px;color:#f4ede1}.notice-detail-image{display:block;width:100%;max-height:320px;object-fit:contain;border-radius:10px;background:#0b0b0b;margin:0 0 12px}.notice-detail-copy{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;line-height:1.8;color:#d8d0c4;margin:0 0 12px}.notice-detail-link{display:block;text-align:center;min-height:44px;line-height:44px;border:1px solid #d5ad74;border-radius:9px;color:#f1cf78;background:#211810;text-decoration:none;font-size:12px;margin-top:8px}.c-empty{text-align:center;color:#6f6860;font-size:11px;padding:20px 0}.battle{display:flex;justify-content:space-between;align-items:center}.battle b{font-size:12px}
+.notice-title{display:flex;justify-content:space-between;gap:8px}.notice-title b{font-size:12px}.muted{font-size:10px;color:#9a9288;line-height:1.7;margin:4px 0 0}.tag{font-size:8px;border:1px solid #3d3d3d;color:#9a9288;border-radius:999px;padding:2px 6px;white-space:nowrap}.tag.gold{color:#d5ad74;border-color:#5a4a30;background:#181410}.notice-card{display:block;width:100%;box-sizing:border-box;text-align:left;color:#f4ede1;font:inherit;cursor:pointer;-webkit-appearance:none;appearance:none}.notice-card:active{background:#1a1817}.notice-more{display:block;margin-top:8px;font-size:10px;color:#d5ad74;text-align:right}.notice-detail-head{align-items:center}.notice-detail-meta{margin:4px 0 8px}.notice-detail-title{font-size:20px;line-height:1.4;margin:0 0 10px;color:#f4ede1}.notice-detail-image{display:block;width:100%;max-height:320px;object-fit:contain;border-radius:10px;background:#0b0b0b;margin:0 0 12px}.notice-detail-copy{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;line-height:1.8;color:#d8d0c4;margin:0 0 12px}.notice-detail-link{display:block;text-align:center;min-height:44px;line-height:44px;border:1px solid #d5ad74;border-radius:9px;color:#f1cf78;background:#211810;text-decoration:none;font-size:12px;margin-top:8px}.empty-battle-trigger{border:0;background:transparent;width:100%;min-height:48px;cursor:pointer;font:inherit}.no-battle-refresh-msg{font-size:11px;color:#d5ad74;margin:10px 0 0}.no-battle-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:14px}.no-battle-actions .c-primary{margin-top:0}.c-empty{text-align:center;color:#6f6860;font-size:11px;padding:20px 0}.battle{display:flex;justify-content:space-between;align-items:center}.battle b{font-size:12px}
 .c-title{text-align:center;font-size:17px;font-weight:700;padding:14px 0 12px;color:#f4ede1}.c-seg{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:8px}.c-seg.three{grid-template-columns:repeat(3,1fr)}.c-seg button{height:42px;border-radius:8px;border:1px solid #5a4a30;background:#171412;color:#9a9288;font-size:12px}.c-seg button.on{background:#2a1b14;color:#e8c47a;border-color:#d5ad74;font-weight:700}
 .rank-head{margin:8px 0 10px}.rank-head h2{font-size:18px;margin:0}.rank-head p{font-size:9px;color:#9a9288;margin:4px 0 0}.rank-list{padding:4px 12px}.rank-row{display:flex;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid #ffffff0a}.rank-row:last-child{border-bottom:0}.rank-no{width:20px;text-align:center;font-size:13px;font-weight:800;color:#d5ad74}.rank-no.top{font-size:16px}.rank-avatar{width:34px;height:34px;border-radius:50%;background:linear-gradient(135deg,#3a1518,#171412);border:1px solid #5a4a30;display:grid;place-items:center;font-size:13px;color:#e8c47a}.rank-who{flex:1;min-width:0}.rank-who b{display:block;font-size:12px}.rank-who span{display:block;font-size:9px;color:#6f6860;margin-top:2px}.rank-score{text-align:right;font-size:12px;color:#e8c47a;font-weight:700}.rank-score small{display:block;font-size:8px;color:#6f6860;font-weight:400}
 .season{background:linear-gradient(150deg,#250708,#100a0a);border-color:#3a1a1c}.season h2{font-size:26px;margin:6px 0 3px}.season p{font-size:10px;color:#9a9288;margin:0}.progress{height:5px;background:#0b0b0b;border-radius:3px;margin:10px 0 5px;overflow:hidden}.progress i{display:block;height:100%;background:linear-gradient(90deg,#ce4048,#d5ad74)}.season small{font-size:9px;color:#9a9288}
