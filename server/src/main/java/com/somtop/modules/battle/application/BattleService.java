@@ -374,63 +374,19 @@ public class BattleService {
         return detail(id);
     }
 
-    /**
-     * 开局前把橙色“待付游戏卡”玩家统一确认报名：扣本场报名游戏卡并转为已落座。
-     * 任何一名待付玩家余额不足或占座已超时，都会阻止开局；整个 start 事务回滚。
-     */
-    private void settlePendingPlayersForStart(BattleEntity battle, List<BattlePlayerView> pending) {
-        if (pending == null || pending.isEmpty()) return;
-        JsonNode gameCard = parse(battle.snapshotJson).path("config").path("gameCard");
-        long itemId = gameCard.path("itemId").asLong(0);
-        int qty = gameCard.path("entryQty").asInt(0);
-        if (itemId <= 0 || qty <= 0) {
-            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "本场未配置游戏卡报名，无法确认待付玩家");
-        }
-        for (BattlePlayerView view : pending) {
-            if (view.seatedAt != null && !LocalDateTime.now().isBefore(
-                    view.seatedAt.plusSeconds(PendingSeatExpiryService.HOLD_SECONDS))) {
-                throw new BusinessException(ErrorCode.BUSINESS_ERROR,
-                        "待付玩家「" + view.name + "」占座已超时，请刷新后重试");
-            }
-        }
-        BattleConfig config = config(battle);
-        for (BattlePlayerView view : pending) {
-            BattlePlayerEntity bp = playerMapper.lock(TenantContext.tenantId(), TenantContext.storeId(), battle.id, view.playerId);
-            if (bp == null || !Objects.equals(bp.status, 5)) {
-                throw new BusinessException(ErrorCode.BUSINESS_ERROR, "待付玩家「" + view.name + "」状态已变化，请刷新后重试");
-            }
-            if (pendingExpired(bp)) {
-                throw new BusinessException(ErrorCode.BUSINESS_ERROR,
-                        "待付玩家「" + view.name + "」占座已超时，请刷新后重试");
-            }
-            try {
-                assetService.consumeItemForBiz(TenantContext.tenantId(), TenantContext.storeId(), bp.playerId,
-                        itemId, qty, "BATTLE_JOIN", "BATTLE-" + battle.id,
-                        "battle:" + battle.id + ":join:" + bp.playerId, "比赛开局自动确认报名扣游戏卡");
-            } catch (BusinessException e) {
-                throw new BusinessException(e.errorCode(),
-                        "待付玩家「" + view.name + "」无法完成游戏卡扣减：" + e.getMessage());
-            }
-            bp.status = 1; bp.ticketStatus = "PAID"; bp.chips = initialChips(battle, config);
-            bp.joinedAt = LocalDateTime.now();
-            playerMapper.updateById(bp);
-            action(battle.id, bp.playerId, "JOIN",
-                    Map.of("sid", view.sid, "ticketStatus", "PAID", "source", "START_AUTO"), null);
-            auditService.record("BATTLE_JOIN", "BATTLE", battle.id, 1,
-                    Map.of("playerId", bp.playerId, "ticketStatus", "PAID", "source", "START_AUTO"));
-        }
-    }
-
     @Transactional
     public BattleDetailVO start(Long id) {
         BattleEntity battle = lock(id);
         requireMultiController(battle);
         requireStatus(battle, 1, "只有开放落座中的比赛可开局");
+        int pendingCard = playerMapper.countPendingCard(TenantContext.tenantId(), TenantContext.storeId(), id);
+        if (pendingCard > 0) {
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR,
+                    "仍有 " + pendingCard + " 名橙色就绪玩家未消耗游戏卡，需完成游戏卡报名后才能开局");
+        }
         if (playerMapper.countSeated(TenantContext.tenantId(), TenantContext.storeId(), id) < 2) {
             throw new BusinessException(ErrorCode.BUSINESS_ERROR, "至少 2 人落座才能开局");
         }
-        settlePendingPlayersForStart(battle, playerMapper.lockPendingPlayers(
-                TenantContext.tenantId(), TenantContext.storeId(), id));
         battle.status = 2; battle.startTime = LocalDateTime.now();
         battleMapper.updateById(battle);
         workLog(battle);

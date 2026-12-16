@@ -82,6 +82,16 @@ class SingleTableSettlementTest {
         verify(battles, never()).updateById(any(BattleEntity.class));
     }
 
+    @Test void refusesStartWhenOrangePendingPlayersExist() {
+        BattleEntity opening = new BattleEntity(); opening.id = 88L; opening.tenantId = 1L; opening.storeId = 11L;
+        opening.status = 1;
+        when(battles.lock(88L, 1L, 11L)).thenReturn(opening);
+        when(players.countPendingCard(1L, 11L, 88L)).thenReturn(2);
+        BusinessException error = assertThrows(BusinessException.class, () -> service.start(88L));
+        assertEquals("仍有 2 名橙色就绪玩家未消耗游戏卡，需完成游戏卡报名后才能开局", error.getMessage());
+        verify(battles, never()).updateById(any(BattleEntity.class));
+    }
+
     @Test void refusesReplacementAndUnaccountedPlayers() {
         when(jdbc.queryForList(contains("FROM bt_battle_action"), eq(1L), eq(11L), eq(88L))).thenReturn(List.of(
                 Map.of("id", 30L, "player_id", 101L, "action_type", "JOIN"),

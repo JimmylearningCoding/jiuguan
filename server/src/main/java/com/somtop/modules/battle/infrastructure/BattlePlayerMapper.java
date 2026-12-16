@@ -64,12 +64,6 @@ public interface BattlePlayerMapper extends BaseMapper<BattlePlayerEntity> {
     int countPendingCard(@Param("tenantId") Long tenantId, @Param("storeId") Long storeId, @Param("battleId") Long battleId);
 
     @InterceptorIgnore(tenantLine = "true")
-    @Select("SELECT p.id,p.player_id AS playerId,pl.sid,pl.name,pl.phone,pl.avatar_url AS avatarUrl,p.table_id AS tableId,p.seat_no AS seatNo,p.status,p.chips,p.rebuy_count AS rebuyCount,p.add_on_count AS addOnCount,p.rank_no AS rankNo,p.score,p.ticket_status AS ticketStatus,p.joined_at AS joinedAt,p.seated_at AS seatedAt " +
-            "FROM bt_battle_player p JOIN as_player pl ON pl.id=p.player_id " +
-            "WHERE p.tenant_id=#{tenantId} AND p.store_id=#{storeId} AND p.battle_id=#{battleId} AND p.status=5 AND p.deleted_at IS NULL ORDER BY p.id FOR UPDATE")
-    List<BattlePlayerView> lockPendingPlayers(@Param("tenantId") Long tenantId, @Param("storeId") Long storeId, @Param("battleId") Long battleId);
-
-    @InterceptorIgnore(tenantLine = "true")
     @Update("UPDATE bt_battle_player SET table_id=NULL, seat_no=NULL, status=#{status}, updated_at=NOW(3), version=version+1 " +
             "WHERE tenant_id=#{tenantId} AND store_id=#{storeId} AND battle_id=#{battleId} AND player_id=#{playerId}")
     int clearSeat(@Param("tenantId") Long tenantId, @Param("storeId") Long storeId, @Param("battleId") Long battleId,
