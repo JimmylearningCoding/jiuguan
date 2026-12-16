@@ -1,7 +1,9 @@
+> **2026-12-16 后续修订**：趋势粒度已移除，趋势固定按日；玩家筛选默认全部玩家并显示查询范围；资产统计统一为游戏卡（GAME_CARD）与酒卡（DRINK_CARD），旧 TICKET 不计入；详见 `BUSINESS_DATA_GAMECARD_FILTER_UPDATE.md`。
+
 # 经营数据汇总复刻记录
 
 **对照**：`https://manager.somtop.tv/finance/business-data`（只读查看）  
-**目标**：按日期/玩家汇总实收、消费、资产、券卡消耗、趋势、榜单和业务明细。
+**目标**：按日期/玩家汇总实收、消费、资产、游戏卡/酒卡消耗、趋势、榜单和业务明细。
 
 ## 一、线上页面
 
@@ -12,13 +14,12 @@
 筛选
   开始日期 / 结束日期（含当天）
   玩家 ID / 玩家昵称
-  趋势粒度：按日 / 按周 / 按月
   查询
   快捷日期：今日 / 昨日 / 本周 / 本月 / 近30天
 
 指标卡
   在线净实收 / 在线收款 / 现金退款 /
-  已结算消费净额 / 余额消费退回 / 券卡净消耗
+  已结算消费净额 / 余额消费退回 / 游戏卡与酒卡净消耗
 
 Tab
   经营概览 / 经营趋势 / 消费榜单 /
@@ -49,7 +50,7 @@ GET /api/v1/business-data/summary
 参数：
 
 ```text
-start / end / groupBy / playerSid / nickname
+start / end / playerSid / nickname
 ```
 
 返回：
@@ -57,8 +58,9 @@ start / end / groupBy / playerSid / nickname
 ```text
 summary
 currentAssets
+playerFilter
 trend
-ticketConsumption
+assetConsumption
 rankings
 details
 rules
@@ -74,8 +76,8 @@ pm_payment          已确认收款
 pm_refund           成功退款
 pm_recharge         充值
 as_wallet_log       余额消费/退回/人工入账
-as_item_log         券卡核销/退还
-as_item_batch       当前有效券卡
+as_item_log         游戏卡/酒卡核销/退还
+as_item_batch       当前有效游戏卡/酒卡
 mk_gift_voucher     有效礼包
 as_debt             待补欠费
 as_player           玩家
@@ -85,11 +87,16 @@ it_item             道具类型/名称
 ## 五、统计口径
 
 - 实收：系统确认充值与商品直接付款，扣除现金退款。
-- 余额、券卡消费不重复计实收。
+- 余额、游戏卡、酒卡消费不重复计实收。
 - 消费净额：直接付款 + 钱包消费 − 退款。
-- 券卡只统计数量，不折算现金。
+- 游戏卡按张统计，酒卡按 Units 统计并转换为张展示（1000 Units = 1 张），不折算现金。
 - 当前资产/库存是快照，不随日期回溯。
 - 日期按北京时间自然日。
+- 玩家筛选留空 = 全部玩家；SID 精确匹配，昵称包含匹配；找不到玩家时接口返回错误，不再静默统计全部玩家。
+- 玩家 SID 与昵称同时填写时，以 SID 为准；页面显示后端实际应用的玩家范围。
+- 游戏卡按张统计（入场/报名/Rebuy/Add-on）；酒卡按 Units 统计，前端按 1000 Units = 1 张展示。
+- 旧 TICKET 券类型不再归入游戏卡或酒卡统计；历史资产数据不会被静默当成游戏卡。
+- 趋势固定按日生成，不再提供周/月聚合参数。
 
 ## 六、验证
 
@@ -104,9 +111,9 @@ BASE_URL=http://127.0.0.1:8080 python3 server/scripts/business_data_smoke.py
 - 登录
 - 汇总接口
 - 指标字段
-- 趋势
+- 趋势（按日）
 - 当前资产
-- 票卡消耗
+- 游戏卡/酒卡消耗
 - 消费榜单
 - 业务明细
 - 统计口径
@@ -122,5 +129,6 @@ BASE_URL=http://127.0.0.1:8080 python3 server/scripts/business_data_smoke.py
 | 在线支付 | 本期不接，线上实收为 0 |
 | 团购平台销售/手续费 | 未接入，不计入 |
 | 消费者榜单 | 当前按钱包消费聚合；直接付款榜后续可补 |
-| 周/月趋势 | 参数支持，后端当前按日生成 |
+| 趋势粒度 | 已移除；趋势固定按日 |
+| 游戏卡 / 酒卡口径 | 游戏卡=入场券，酒卡=饮品兑换；旧 TICKET 不再计入 |
 | 详情导出 | 走报表导出模块，不在本页 |

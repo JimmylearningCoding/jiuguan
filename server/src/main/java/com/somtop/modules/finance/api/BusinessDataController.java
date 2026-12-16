@@ -17,9 +17,8 @@ public class BusinessDataController {
     @PreAuthorize("@perm.has('finance:view')")
     public ApiResult<Map<String, Object>> summary(@RequestParam(required = false) String start,
                                                    @RequestParam(required = false) String end,
-                                                   @RequestParam(required = false) String groupBy,
                                                    @RequestParam(required = false) String playerSid,
                                                    @RequestParam(required = false) String nickname) {
-        return ApiResult.ok(service.summary(start, end, groupBy, playerSid, nickname));
+        return ApiResult.ok(service.summary(start, end, playerSid, nickname));
     }
 }
