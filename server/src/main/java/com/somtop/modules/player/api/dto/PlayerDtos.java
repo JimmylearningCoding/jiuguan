@@ -19,7 +19,7 @@ public final class PlayerDtos {
                            Integer status, Integer specialScore, Long principalCent, Long bonusCent,
                            Long frozenCent, String createdAt) {}
     public record AssetSummary(PlayerVO player, WalletEntity wallet, List<BonusBatchEntity> bonusBatches,
-                               List<ItemBatchView> itemBatches, List<DebtEntity> debts) {}
+                               List<ItemBatchView> itemBatches, List<DebtEntity> debts, Long todayGameCardUsedCount) {}
     public record WalletAdjustRequest(@NotBlank String direction, @NotNull Long amountCent,
                                       Long principalCent, Long bonusCent, Integer bonusDays,
                                       @NotBlank String reason) {}

@@ -18,7 +18,9 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 
@@ -56,8 +58,13 @@ public class AssetService {
     public AssetSummary summary(String sid) {
         PlayerView player = playerMapper.findBySid(TenantContext.tenantId(), TenantContext.storeId(), sid);
         if (player == null) throw new BusinessException(ErrorCode.NOT_FOUND, "玩家不存在");
+        ZoneId zone = ZoneId.of("Asia/Shanghai");
+        LocalDateTime startAt = LocalDate.now(zone).atStartOfDay();
+        LocalDateTime endAt = startAt.plusDays(1);
+        Long todayGameCardUsed = itemLogMapper.todayGameCardUsed(player.tenantId, player.storeId, player.id, startAt, endAt);
         return new AssetSummary(toVO(player), wallet(player.id), bonusBatchMapper.listUsable(player.tenantId, player.storeId, player.id),
-                itemBatchMapper.listUsable(player.tenantId, player.storeId, player.id), debtMapper.listByPlayer(player.tenantId, player.storeId, player.id));
+                itemBatchMapper.listUsable(player.tenantId, player.storeId, player.id), debtMapper.listByPlayer(player.tenantId, player.storeId, player.id),
+                todayGameCardUsed == null ? 0L : todayGameCardUsed);
     }
 
     @Transactional
