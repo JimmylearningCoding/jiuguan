@@ -16,7 +16,7 @@ let disconnected = false;
 let shownSeconds;
 let transition;
 const transitionDuration = 700;
-const playbackDelay = 1500;
+const playbackDelay = 2000;
 const lateTolerance = 250;
 let clockOffset;
 let latestSample;
