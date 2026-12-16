@@ -51,9 +51,10 @@ public class GiftService {
 
     @Transactional
     public Map<String, Object> createGift(GiftRequest req) {
+        String unit = req.unit() == null || req.unit().isBlank() ? "份" : req.unit().trim();
         long id = insert("INSERT INTO mk_gift(tenant_id,store_id,name,category,description,icon_url,unit,status) VALUES(?,?,?,?,?,?,?,?)",
                 tenantId(), storeId(), req.name(), req.category() == null ? "GENERAL" : req.category(),
-                req.description(), req.iconUrl(), req.unit(), req.status() == null ? 1 : req.status());
+                req.description(), req.iconUrl(), unit, req.status() == null ? 1 : req.status());
         saveContents(id, req.contents());
         auditService.record("GIFT_CREATE", "GIFT", id, 1, Map.of("name", req.name()));
         return Map.of("id", id, "name", req.name());
@@ -61,8 +62,9 @@ public class GiftService {
 
     @Transactional
     public void updateGift(Long id, GiftRequest req) {
+        String unit = req.unit() == null || req.unit().isBlank() ? "份" : req.unit().trim();
         int n = jdbc.update("UPDATE mk_gift SET name=?,category=?,description=?,icon_url=?,unit=?,status=?,updated_at=NOW(3) WHERE id=? AND tenant_id=? AND store_id=? AND deleted_at IS NULL",
-                req.name(), req.category() == null ? "GENERAL" : req.category(), req.description(), req.iconUrl(), req.unit(),
+                req.name(), req.category() == null ? "GENERAL" : req.category(), req.description(), req.iconUrl(), unit,
                 req.status() == null ? 1 : req.status(), id, tenantId(), storeId());
         if (n == 0) throw new BusinessException(ErrorCode.NOT_FOUND, "礼包不存在");
         jdbc.update("DELETE FROM mk_gift_content WHERE tenant_id=? AND store_id=? AND gift_id=?", tenantId(), storeId(), id);
@@ -177,7 +179,7 @@ public class GiftService {
             int qty = c.get("quantity") == null ? 1 : ((Number) c.get("quantity")).intValue();
             Integer expireDays = c.get("expireDays") == null ? null : ((Number) c.get("expireDays")).intValue();
             long contentId = c.get("contentId") == null ? 0 : ((Number) c.get("contentId")).longValue();
-            if (itemId != null && ("TICKET".equals(type) || "DRINK_CARD".equals(type) || "PACKAGE".equals(type))) {
+            if (itemId != null && ("GAME_CARD".equals(type) || "TICKET".equals(type) || "DRINK_CARD".equals(type) || "PACKAGE".equals(type))) {
                 assetService.grantItemForBiz(tenantId(), storeId(), playerId, ((Number) itemId).longValue(), qty,
                         "GIFT_REDEEM", "VOUCHER-" + voucherId, idemKey + ":" + index + ":" + contentId, "礼包核销", expireDays);
             } else if (itemId != null && ("PHYSICAL".equals(type) || "PRODUCT".equals(type))) {
@@ -201,6 +203,43 @@ public class GiftService {
 
     public List<Map<String, Object>> rewardProducts() {
         return jdbc.queryForList("SELECT id,name,unit,stock,allow_redeem AS allowRedeem,status FROM mk_reward_product WHERE tenant_id=? AND store_id=? AND deleted_at IS NULL ORDER BY id", tenantId(), storeId());
+    }
+
+    @Transactional
+    public Map<String, Object> createRewardProduct(RewardProductRequest req) {
+        String name = req.name().trim();
+        String unit = req.unit() == null || req.unit().isBlank() ? "件" : req.unit().trim();
+        int stock = req.stock() == null ? 0 : req.stock();
+        if (stock < 0) throw new BusinessException(ErrorCode.BAD_REQUEST, "库存不能小于 0");
+        int allowRedeem = req.allowRedeem() == null || req.allowRedeem() != 0 ? 1 : 0;
+        int status = req.status() == null || req.status() != 0 ? 1 : 0;
+        long id = insert("INSERT INTO mk_reward_product(tenant_id,store_id,name,unit,stock,allow_redeem,status) VALUES(?,?,?,?,?,?,?)",
+                tenantId(), storeId(), name, unit, stock, allowRedeem, status);
+        auditService.record("REWARD_PRODUCT_CREATE", "REWARD_PRODUCT", id, 1, Map.of("name", name, "stock", stock, "unit", unit));
+        return Map.of("id", id, "name", name);
+    }
+
+    @Transactional
+    public void updateRewardProduct(Long id, RewardProductRequest req) {
+        List<Map<String, Object>> rows = jdbc.queryForList("SELECT id,name,unit,stock,allow_redeem AS allowRedeem,status FROM mk_reward_product WHERE id=? AND tenant_id=? AND store_id=? AND deleted_at IS NULL FOR UPDATE", id, tenantId(), storeId());
+        if (rows.isEmpty()) throw new BusinessException(ErrorCode.NOT_FOUND, "奖励物品不存在");
+        Map<String, Object> old = rows.get(0);
+        String name = req.name().trim();
+        String oldUnit = old.get("unit") == null ? "件" : String.valueOf(old.get("unit"));
+        String unit = req.unit() == null || req.unit().isBlank() ? oldUnit : req.unit().trim();
+        int oldStock = ((Number) old.get("stock")).intValue();
+        int stock = req.stock() == null ? oldStock : req.stock();
+        if (stock < 0) throw new BusinessException(ErrorCode.BAD_REQUEST, "库存不能小于 0");
+        int allowRedeem = req.allowRedeem() == null ? ((Number) old.get("allowRedeem")).intValue() : (req.allowRedeem() != 0 ? 1 : 0);
+        int status = req.status() == null ? ((Number) old.get("status")).intValue() : (req.status() != 0 ? 1 : 0);
+        int n = jdbc.update("UPDATE mk_reward_product SET name=?,unit=?,stock=?,allow_redeem=?,status=?,updated_at=NOW(3) WHERE id=? AND tenant_id=? AND store_id=? AND deleted_at IS NULL",
+                name, unit, stock, allowRedeem, status, id, tenantId(), storeId());
+        if (n == 0) throw new BusinessException(ErrorCode.NOT_FOUND, "奖励物品不存在");
+        if (stock != oldStock) {
+            jdbc.update("INSERT INTO mk_reward_product_log(tenant_id,store_id,product_id,stock_before,change_qty,stock_after,operation_type,biz_id,operator_id,remark) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                    tenantId(), storeId(), id, oldStock, stock - oldStock, stock, "ADJUST", "ADMIN-EDIT", TenantContext.userId(), "后台编辑奖励物品库存");
+        }
+        auditService.record("REWARD_PRODUCT_UPDATE", "REWARD_PRODUCT", id, 1, Map.of("name", name, "stock", stock, "unit", unit));
     }
 
     public List<Map<String, Object>> customerVouchers(Long customerId) {
@@ -270,9 +309,24 @@ public class GiftService {
         if (contents == null) return;
         for (GiftContentRequest c : contents) {
             if (c.rewardType() == null || c.rewardType().isBlank()) throw new BusinessException(ErrorCode.BAD_REQUEST, "奖励类型不能为空");
+            String type = c.rewardType().trim().toUpperCase();
+            if (!Set.of("GAME_CARD", "DRINK_CARD", "PHYSICAL").contains(type)) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "礼包奖励仅支持游戏卡、酒卡或实物");
+            }
+            if (c.rewardItemId() == null) throw new BusinessException(ErrorCode.BAD_REQUEST, "请选择奖励物品");
             if (c.quantity() == null || c.quantity() <= 0) throw new BusinessException(ErrorCode.BAD_REQUEST, "数量必须大于 0");
+            if (c.expireDays() != null && c.expireDays() < 0) throw new BusinessException(ErrorCode.BAD_REQUEST, "有效天数不能小于 0");
+            if ("PHYSICAL".equals(type)) {
+                Integer count = jdbc.queryForObject("SELECT COUNT(1) FROM mk_reward_product WHERE id=? AND tenant_id=? AND store_id=? AND deleted_at IS NULL",
+                        Integer.class, c.rewardItemId(), tenantId(), storeId());
+                if (count == null || count == 0) throw new BusinessException(ErrorCode.BAD_REQUEST, "实物奖励不存在");
+            } else {
+                Integer count = jdbc.queryForObject("SELECT COUNT(1) FROM it_item WHERE id=? AND tenant_id=? AND store_id=? AND item_type=? AND deleted_at IS NULL",
+                        Integer.class, c.rewardItemId(), tenantId(), storeId(), type);
+                if (count == null || count == 0) throw new BusinessException(ErrorCode.BAD_REQUEST, "奖励物品类型不匹配或不存在");
+            }
             insert("INSERT INTO mk_gift_content(tenant_id,store_id,gift_id,reward_type,reward_item_id,quantity,expire_days) VALUES(?,?,?,?,?,?,?)",
-                    tenantId(), storeId(), giftId, c.rewardType().toUpperCase(), c.rewardItemId(), c.quantity(), c.expireDays());
+                    tenantId(), storeId(), giftId, type, c.rewardItemId(), c.quantity(), c.expireDays());
         }
     }
 

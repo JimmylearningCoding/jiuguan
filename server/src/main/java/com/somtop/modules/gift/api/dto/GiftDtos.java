@@ -12,6 +12,8 @@ public final class GiftDtos {
     public record GiftRequest(@NotBlank String name, String category, String description, String iconUrl, String unit,
                               Integer status, List<GiftContentRequest> contents) {}
     public record GiftStatusRequest(Boolean enabled, Integer status) {}
+    public record RewardProductRequest(@NotBlank String name, String unit, Integer stock,
+                                       Integer allowRedeem, Integer status) {}
     public record IssueRequest(@NotBlank String playerSid, Long giftId,
                                Integer expireDays, String remark) {}
     public record RedeemRequest(@NotBlank String code) {}

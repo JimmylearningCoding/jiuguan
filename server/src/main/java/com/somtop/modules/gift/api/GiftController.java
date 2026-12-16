@@ -50,6 +50,19 @@ public class GiftController {
     @PreAuthorize("@perm.has('gift:view')")
     public ApiResult<List<Map<String, Object>>> rewardProducts() { return ApiResult.ok(service.rewardProducts()); }
 
+    @PostMapping("/reward-products")
+    @PreAuthorize("@perm.has('gift:create')")
+    public ApiResult<Map<String, Object>> createRewardProduct(@Valid @RequestBody RewardProductRequest req) {
+        return ApiResult.ok(service.createRewardProduct(req));
+    }
+
+    @PutMapping("/reward-products/{id}")
+    @PreAuthorize("@perm.has('gift:create')")
+    public ApiResult<Void> updateRewardProduct(@PathVariable Long id, @Valid @RequestBody RewardProductRequest req) {
+        service.updateRewardProduct(id, req);
+        return ApiResult.ok(null);
+    }
+
     @GetMapping("/holdings")
     @PreAuthorize("@perm.has('gift:view')")
     public ApiResult<Map<String, Object>> holdings(@RequestParam(required = false) String playerSid,

@@ -1,3 +1,5 @@
+> **2026-12-16 后续修订**：礼包内容统一为游戏卡/酒卡/实物；历史 TICKET 内容通过 V39 迁移为游戏卡；礼包单位改为下拉；奖励物品支持新增/编辑/库存调整；详见 `GIFT_MANAGEMENT_IMPROVEMENT.md`。
+
 # 礼包管理 / 段位系统复刻记录
 
 **对照**：`https://manager.somtop.tv/orders/rewards`、`/activity/rank-system`（只读查看）  
@@ -71,6 +73,8 @@ POST  /api/v1/gifts
 PUT   /api/v1/gifts/{id}
 PATCH /api/v1/gifts/{id}/status
 GET   /api/v1/gifts/reward-products
+POST  /api/v1/gifts/reward-products
+PUT   /api/v1/gifts/reward-products/{id}
 GET   /api/v1/gifts/holdings
 GET   /api/v1/gifts/records
 GET   /api/v1/gifts/vouchers?playerSid=
@@ -210,7 +214,8 @@ BASE_URL=http://127.0.0.1:8080 python3 server/scripts/gift_rank_smoke.py
 | 项 | 当前 |
 | --- | --- |
 | 碎片 | 线上是独立 itemType=8；当前礼包模块以礼包/奖励物品为主，碎片独立页暂未展开 |
-| 奖励物品 CRUD | 展示库存/状态；新增/编辑库存后续补 |
+| 礼包内容类型 | 游戏卡 GAME_CARD / 酒卡 DRINK_CARD / 实物 PHYSICAL；旧 TICKET 内容已迁移 |
+| 奖励物品 CRUD | 已完成：新增、编辑、库存调整、状态/允许兑换；库存调整写流水 |
 | 礼包持有明细/变动记录 | 已完成：按玩家/礼包聚合 + 发放/核销流水 |
 | 段位头像/头像框 | 支持 URL，未做图片裁剪/上传组件 |
 | 门店连续规则 | config_json 保留并读取；UI 未完整展开奖励/扣分配置 |
