@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { http, type ApiResult } from '@somtop/api-client'
+import DateTimePicker from '@somtop/ui/src/DateTimePicker.vue'
 const props = defineProps<{ mode: string; sid?: string; permissions?: string[] }>()
 const emit = defineEmits<{ 'open-assets': [sid: string] }>()
 const players = ref<any[]>([]); const total = ref(0); const listPage = ref(1); const pageSize = 20
@@ -12,16 +13,18 @@ const editOpen = ref(false); const editSaving = ref(false); const editErr = ref(
 const customerAccount = ref<any>(null); const customerAccountLoading = ref(false); const customerAccountErr = ref('')
 const resetPwdOpen = ref(false); const resetPwd = ref(''); const resetPwdConfirm = ref(''); const resetPwdErr = ref(''); const resetPwdSaving = ref(false)
 const canResetCustomerPassword = computed(()=> (props.permissions || []).includes('customer:password:reset'))
+const canAdjustAssetExpiry = computed(()=> { const p=props.permissions || []; return p.includes('player:asset:expiry') || p.includes('*:*:*') })
 const PASSWORD_RULE = '密码须为 8-32 位，同时包含大写字母、小写字母和数字，不能包含空格'
 function validPassword(value:string){ return /^(?=.*[A-Z])(?=.*[a-z])(?=.*[0-9])\S{8,32}$/.test(value || '') }
 const editForm = ref<any>({ sid:'', name:'', phone:'', specialScore:0, specialDelta:0 })
 const searchSid = ref(''); const tab = ref('overview')
 const wallet = ref({ direction:'CREDIT', amount:0, principal:0, bonus:0, reason:'' })
-const itemGame = ref({ direction:'CREDIT', quantity:1, reason:'' })
-const itemDrink = ref({ direction:'CREDIT', quantity:1, reason:'' })
+const itemGame = ref({ direction:'CREDIT', quantity:1, expireDays:30, reason:'' })
+const itemDrink = ref({ direction:'CREDIT', quantity:1, expireDays:30, reason:'' })
 const adjustConfirm = ref<any>(null)
 const adjustSaving = ref(false)
 const adjustErr = ref('')
+const expiryBatch = ref<any>(null); const expiryDate = ref(''); const expirySaving = ref(false); const expiryErr = ref('')
 const catalogItems = ref<any[]>([])
 const rankInfo = ref<any>(null)
 const transactions = ref<any>(null)
@@ -163,6 +166,13 @@ function openAdjustConfirm(kind:'game'|'drink') {
   if(kind==='game' && !Number.isInteger(qty)){ err.value='游戏卡数量必须为整数'; return }
   if(kind==='drink' && Math.abs(qty*2-Math.round(qty*2))>1e-9){ err.value='酒卡数量须为 0.5 张的倍数'; return }
   if(!String(form.reason || '').trim()){ err.value='请填写调整原因，原因会写入玩家资产流水'; return }
+  let expireDays:number|null = 30
+  if(canAdjustAssetExpiry.value && form.direction === 'CREDIT') {
+    const days = Number(form.expireDays)
+    if(!Number.isInteger(days) || days < 0){ err.value='有效期天数必须为不小于 0 的整数（0=长期有效）'; return }
+    expireDays = days
+  }
+  if(form.direction === 'DEBIT') expireDays = null
   const itemId=kind==='game'?Number(gameCardItemId.value):Number(drinkCardItemId.value)
   const item= catalogItems.value.find((i:any)=>Number(i.id)===itemId)
   adjustConfirm.value={
@@ -174,8 +184,25 @@ function openAdjustConfirm(kind:'game'|'drink') {
     direction: form.direction,
     quantity: qty,
     units: kind==='drink' ? Math.round(qty*1000) : Math.round(qty),
+    expireDays,
     reason: String(form.reason || '').trim()
   }
+}
+function openBatchExpiry(b:any){
+  if(!canAdjustAssetExpiry.value) return
+  expiryErr.value=''; expiryBatch.value=b
+  expiryDate.value=b.expireAt ? String(b.expireAt).replace(' ','T').slice(0,10) : ''
+}
+function closeBatchExpiry(){ if(expirySaving.value) return; expiryBatch.value=null; expiryErr.value='' }
+async function saveBatchExpiry(){
+  if(!expiryBatch.value || expirySaving.value) return
+  expirySaving.value=true; expiryErr.value=''
+  try {
+    const r=await http.patch<ApiResult<any>>(`/v1/players/${assets.value.player.sid}/item-batches/${expiryBatch.value.id}/expiry`,{expireDate: expiryDate.value || null})
+    if(r.code!==0) throw new Error(r.message)
+    assets.value=r.data; msg.value='卡批次有效期已更新'; expiryBatch.value=null; await loadLogs('item')
+  } catch(e){ expiryErr.value=e instanceof Error?e.message:'有效期调整失败' }
+  finally { expirySaving.value=false }
 }
 
 async function confirmAdjustItem() {
@@ -183,7 +210,8 @@ async function confirmAdjustItem() {
   adjustSaving.value=true; adjustErr.value=''
   const c=adjustConfirm.value
   try {
-    const r=await http.post<ApiResult<any>>(`/v1/players/${c.playerSid}/item-adjustments`,{itemId:c.itemId,direction:c.direction,quantity:c.units,reason:c.reason,expireDays:30},{headers:{'Idempotency-Key':idem('admin-item')}})
+    const body:any={itemId:c.itemId,direction:c.direction,quantity:c.units,reason:c.reason}; if(c.expireDays !== null && c.expireDays !== undefined) body.expireDays=c.expireDays
+    const r=await http.post<ApiResult<any>>(`/v1/players/${c.playerSid}/item-adjustments`,body,{headers:{'Idempotency-Key':idem('admin-item')}})
     if(r.code!==0) throw new Error(r.message)
     assets.value=r.data
     msg.value=c.kind==='game'?'游戏卡已调整':'酒卡已调整'
@@ -251,8 +279,8 @@ onMounted(()=>{ loadCatalog(); if(isAssets.value && props.sid) loadAssets(props.
 
           <div v-if="tab==='overview'" class="asset-overview">
             <div class="st-grid-2">
-              <div class="st-panel inner"><div class="st-panel-head"><h2>游戏卡调整</h2><button class="st-btn primary sm" @click="openAdjustConfirm('game')">调整游戏卡</button></div><div class="st-tiny">当前 {{ gameCards }} 张 · 道具 #{{ gameCardItemId }}</div><div class="st-filterbar" style="margin-top:8px"><select v-model="itemGame.direction" class="st-select" aria-label="游戏卡调整方向"><option value="CREDIT">增加</option><option value="DEBIT">扣减</option></select><input v-model.number="itemGame.quantity" class="st-input" type="number" min="1" step="1" placeholder="张数" aria-label="游戏卡调整数量"/><input v-model="itemGame.reason" class="st-input" maxlength="80" placeholder="调整原因（如：活动补发、录错更正）" aria-label="游戏卡调整原因"/></div><div class="st-tiny" style="margin-top:5px">增加或扣减游戏卡会立即写入玩家资产流水，请填写具体原因。</div></div>
-              <div class="st-panel inner"><div class="st-panel-head"><h2>酒卡调整</h2><button class="st-btn primary sm" @click="openAdjustConfirm('drink')">调整酒卡</button></div><div class="st-tiny">当前 {{ drinkCards.toFixed(1) }} 张 · 道具 #{{ drinkCardItemId }} · 输入张数</div><div class="st-filterbar" style="margin-top:8px"><select v-model="itemDrink.direction" class="st-select" aria-label="酒卡调整方向"><option value="CREDIT">增加</option><option value="DEBIT">扣减</option></select><input v-model.number="itemDrink.quantity" class="st-input" type="number" min="0.5" step="0.5" placeholder="张数" aria-label="酒卡调整数量"/><input v-model="itemDrink.reason" class="st-input" maxlength="80" placeholder="调整原因（如：活动赠送、现场补录）" aria-label="酒卡调整原因"/></div><div class="st-tiny" style="margin-top:5px">增加或扣减酒卡会立即写入玩家资产流水，请填写具体原因。</div></div>
+              <div class="st-panel inner"><div class="st-panel-head"><h2>游戏卡调整</h2><button class="st-btn primary sm" @click="openAdjustConfirm('game')">调整游戏卡</button></div><div class="st-tiny">当前 {{ gameCards }} 张 · 道具 #{{ gameCardItemId }}</div><div class="st-filterbar" style="margin-top:8px"><select v-model="itemGame.direction" class="st-select" aria-label="游戏卡调整方向"><option value="CREDIT">增加</option><option value="DEBIT">扣减</option></select><input v-model.number="itemGame.quantity" class="st-input" type="number" min="1" step="1" placeholder="张数" aria-label="游戏卡调整数量"/><input v-if="canAdjustAssetExpiry && itemGame.direction==='CREDIT'" v-model.number="itemGame.expireDays" class="st-input" type="number" min="0" step="1" placeholder="有效期（天，0=长期）" aria-label="游戏卡有效期天数"/><input v-model="itemGame.reason" class="st-input" maxlength="80" placeholder="调整原因（如：活动补发、录错更正）" aria-label="游戏卡调整原因"/></div><div class="st-tiny" style="margin-top:5px">增加或扣减游戏卡会立即写入玩家资产流水，请填写具体原因。<span v-if="canAdjustAssetExpiry"> 有效期 0 = 长期有效；仅老板/店长及以上可调整。</span></div></div>
+              <div class="st-panel inner"><div class="st-panel-head"><h2>酒卡调整</h2><button class="st-btn primary sm" @click="openAdjustConfirm('drink')">调整酒卡</button></div><div class="st-tiny">当前 {{ drinkCards.toFixed(1) }} 张 · 道具 #{{ drinkCardItemId }} · 输入张数</div><div class="st-filterbar" style="margin-top:8px"><select v-model="itemDrink.direction" class="st-select" aria-label="酒卡调整方向"><option value="CREDIT">增加</option><option value="DEBIT">扣减</option></select><input v-model.number="itemDrink.quantity" class="st-input" type="number" min="0.5" step="0.5" placeholder="张数" aria-label="酒卡调整数量"/><input v-if="canAdjustAssetExpiry && itemDrink.direction==='CREDIT'" v-model.number="itemDrink.expireDays" class="st-input" type="number" min="0" step="1" placeholder="有效期（天，0=长期）" aria-label="酒卡有效期天数"/><input v-model="itemDrink.reason" class="st-input" maxlength="80" placeholder="调整原因（如：活动赠送、现场补录）" aria-label="酒卡调整原因"/></div><div class="st-tiny" style="margin-top:5px">增加或扣减酒卡会立即写入玩家资产流水，请填写具体原因。<span v-if="canAdjustAssetExpiry"> 有效期 0 = 长期有效；仅老板/店长及以上可调整。</span></div></div>
             </div>
             <div class="st-panel inner" style="margin-top:10px">
               <div class="st-panel-head"><h2>排位积分与段位</h2><span class="st-tag green">{{ rankInfo?.season?.name || '当前赛季' }}</span></div>
@@ -265,8 +293,8 @@ onMounted(()=>{ loadCatalog(); if(isAssets.value && props.sid) loadAssets(props.
             <div class="tx-summary"><div><small>累计消费</small><b>{{ money(transactions?.summary?.consumptionCent) }}</b></div><div><small>累计收款</small><b>{{ money(transactions?.summary?.receiptCent) }}</b></div><div><small>退款</small><b>{{ money(transactions?.summary?.refundCent) }}</b></div><div><small>净收款</small><b>{{ money(transactions?.summary?.netCent) }}</b></div></div>
             <div class="st-table-wrap"><table class="st-table"><thead><tr><th>时间</th><th>类型</th><th>单号/订单</th><th>商品/说明</th><th>金额</th><th>方式</th><th>状态</th></tr></thead><tbody><tr v-for="row in transactions?.rows || []" :key="row.kind + '-' + row.id"><td>{{ time(row.occurredAt) }}</td><td><span class="st-tag" :class="row.kind==='PAYMENT'?'green':row.kind==='REFUND'?'gray':'gold'">{{ txKind(row) }}</span></td><td>{{ row.kind==='ORDER' ? 'ORDER-' + row.id : (row.bizId || '—') }}</td><td>{{ row.description || row.deliveryPosition || '—' }}</td><td :class="{green:Number(row.amountCent)>0}">{{ txAmount(row) }}</td><td>{{ txMethod(row) }}</td><td>{{ txStatus(row) }}</td></tr></tbody></table><div v-if="!(transactions?.rows || []).length" class="st-empty">暂无消费与收款记录</div></div>
           </div>
-          <div v-if="tab==='gameBatches'"><div class="st-table-wrap"><table class="st-table"><thead><tr><th>ID</th><th>道具</th><th>剩余</th><th>批次</th><th>到期</th></tr></thead><tbody><tr v-for="b in gameCardBatches" :key="b.id"><td>{{ b.id }}</td><td>{{ b.itemName }}</td><td>{{ b.remaining }}</td><td>{{ b.batchNo }}</td><td>{{ time(b.expireAt) }}</td></tr></tbody></table><div v-if="!gameCardBatches.length" class="st-empty">无游戏卡批次</div></div></div>
-          <div v-if="tab==='drinkBatches'"><div class="st-table-wrap"><table class="st-table"><thead><tr><th>ID</th><th>道具</th><th>剩余</th><th>批次</th><th>到期</th></tr></thead><tbody><tr v-for="b in drinkCardBatches" :key="b.id"><td>{{ b.id }}</td><td>{{ b.itemName }}</td><td>{{ (b.remaining/1000).toFixed(3) }} 张</td><td>{{ b.batchNo }}</td><td>{{ time(b.expireAt) }}</td></tr></tbody></table><div v-if="!drinkCardBatches.length" class="st-empty">无酒卡批次</div></div></div>
+          <div v-if="tab==='gameBatches'"><div class="st-table-wrap"><table class="st-table"><thead><tr><th>ID</th><th>道具</th><th>剩余</th><th>批次</th><th>到期</th><th v-if="canAdjustAssetExpiry">操作</th></tr></thead><tbody><tr v-for="b in gameCardBatches" :key="b.id"><td>{{ b.id }}</td><td>{{ b.itemName }}</td><td>{{ b.remaining }}</td><td>{{ b.batchNo }}</td><td>{{ time(b.expireAt) }}</td><td v-if="canAdjustAssetExpiry"><button class="st-btn link" @click="openBatchExpiry(b)">调整有效期</button></td></tr></tbody></table><div v-if="!gameCardBatches.length" class="st-empty">无游戏卡批次</div></div></div>
+          <div v-if="tab==='drinkBatches'"><div class="st-table-wrap"><table class="st-table"><thead><tr><th>ID</th><th>道具</th><th>剩余</th><th>批次</th><th>到期</th><th v-if="canAdjustAssetExpiry">操作</th></tr></thead><tbody><tr v-for="b in drinkCardBatches" :key="b.id"><td>{{ b.id }}</td><td>{{ b.itemName }}</td><td>{{ (b.remaining/1000).toFixed(3) }} 张</td><td>{{ b.batchNo }}</td><td>{{ time(b.expireAt) }}</td><td v-if="canAdjustAssetExpiry"><button class="st-btn link" @click="openBatchExpiry(b)">调整有效期</button></td></tr></tbody></table><div v-if="!drinkCardBatches.length" class="st-empty">无酒卡批次</div></div></div>
           <div v-if="tab==='gameLogs'"><div class="st-table-wrap"><table class="st-table"><thead><tr><th>ID</th><th>道具</th><th>变动</th><th>业务</th><th>时间</th></tr></thead><tbody><tr v-for="l in gameCardLogs" :key="l.id"><td>{{ l.id }}</td><td>{{ l.itemId }}</td><td>{{ l.changeQty }}</td><td>{{ l.bizType }}</td><td>{{ time(l.createdAt) }}</td></tr></tbody></table><div v-if="!gameCardLogs.length" class="st-empty">暂无游戏卡流水</div></div></div>
           <div v-if="tab==='drinkLogs'"><div class="st-table-wrap"><table class="st-table"><thead><tr><th>ID</th><th>道具</th><th>变动</th><th>业务</th><th>时间</th></tr></thead><tbody><tr v-for="l in drinkCardLogs" :key="l.id"><td>{{ l.id }}</td><td>{{ l.itemId }}</td><td>{{ (l.changeQty/1000).toFixed(3) }} 张</td><td>{{ l.bizType }}</td><td>{{ time(l.createdAt) }}</td></tr></tbody></table><div v-if="!drinkCardLogs.length" class="st-empty">暂无酒卡流水</div></div></div>
           <div v-if="tab==='rankLogs'"><div class="st-table-wrap"><table class="st-table"><thead><tr><th>赛季</th><th>来源</th><th>积分变动</th><th>时间</th></tr></thead><tbody><tr v-for="l in rankInfo?.logs || []" :key="l.createdAt + '-' + l.source"><td>{{ rankInfo?.season?.name || '—' }}</td><td>{{ l.source }}</td><td :class="{green:Number(l.score)>0}">{{ Number(l.score)>0?'+':'' }}{{ l.score }}</td><td>{{ time(l.createdAt) }}</td></tr></tbody></table><div v-if="!(rankInfo?.logs || []).length" class="st-empty">暂无排位流水</div></div></div>
@@ -279,10 +307,22 @@ onMounted(()=>{ loadCatalog(); if(isAssets.value && props.sid) loadAssets(props.
       <div class="st-modal">
         <div class="st-panel-head"><h2>确认调整{{ adjustConfirm.kind==='game' ? '游戏卡' : '酒卡' }}</h2><button class="st-btn ghost sm" :disabled="adjustSaving" @click="!adjustSaving && (adjustConfirm=null)">关闭</button></div>
         <p class="st-tiny" style="margin:8px 0">玩家 {{ adjustConfirm.playerName }} · SID {{ adjustConfirm.playerSid }}</p>
-        <div class="st-filterbar" style="margin:8px 0"><span>道具：{{ adjustConfirm.itemName }}（#{{ adjustConfirm.itemId }}）</span><span>方向：{{ directionText(adjustConfirm.direction) }}</span><span>数量：{{ adjustConfirm.quantity }} 张</span><span>原因：{{ adjustConfirm.reason }}</span></div>
+        <div class="st-filterbar" style="margin:8px 0"><span>道具：{{ adjustConfirm.itemName }}（#{{ adjustConfirm.itemId }}）</span><span>方向：{{ directionText(adjustConfirm.direction) }}</span><span>数量：{{ adjustConfirm.quantity }} 张</span><span v-if="adjustConfirm.expireDays !== null && adjustConfirm.expireDays !== undefined">有效期：{{ adjustConfirm.expireDays===0?'长期有效':`${adjustConfirm.expireDays} 天` }}</span><span>原因：{{ adjustConfirm.reason }}</span></div>
         <p v-if="adjustErr" class="st-notice red" style="margin-bottom:10px">{{ adjustErr }}</p>
         <p class="st-tiny" style="margin:8px 0">确认后将立即写入玩家资产并生成流水，请核对道具、方向和数量。</p>
         <div class="st-filterbar" style="justify-content:flex-end;margin-top:12px"><button class="st-btn ghost" :disabled="adjustSaving" @click="adjustSaving || (adjustConfirm=null)">取消</button><button class="st-btn primary" :disabled="adjustSaving" @click="confirmAdjustItem">{{ adjustSaving ? '调整中…' : '确认调整' }}</button></div>
+      </div>
+    </div>
+
+    <div v-if="expiryBatch" class="st-modal-bg" @click.self="closeBatchExpiry">
+      <div class="st-modal" style="max-width:520px">
+        <div class="st-panel-head"><h2>调整卡批次有效期</h2><button class="st-btn ghost sm" :disabled="expirySaving" @click="closeBatchExpiry">关闭</button></div>
+        <div class="st-tiny" style="margin:8px 0">玩家 {{ playerName }} · SID {{ playerSid }}</div>
+        <div class="st-filterbar" style="margin:8px 0"><span>资产：{{ expiryBatch.itemName }}（{{ expiryBatch.itemType }}）</span><span>批次：{{ expiryBatch.batchNo }}</span><span>当前到期：{{ expiryBatch.expireAt ? time(expiryBatch.expireAt) : '长期有效' }}</span></div>
+        <div class="form-row"><label>新的到期日期</label><DateTimePicker v-model="expiryDate" mode="date" placeholder="留空 = 长期有效" /><div class="st-inline" style="margin-top:6px"><button type="button" class="st-btn ghost sm" @click="expiryDate=''">设为长期有效</button><span class="st-tiny">留空或清除 = 长期有效；设置日期后当天 23:59:59 到期</span></div></div>
+        <p v-if="expiryErr" class="st-notice red" style="margin-bottom:10px">{{ expiryErr }}</p>
+        <p class="st-tiny">调整会直接修改当前批次到期时间，立即影响该批次剩余卡片的可用状态，并写入审计。</p>
+        <div class="st-filterbar" style="justify-content:flex-end;margin-top:12px"><button class="st-btn ghost" :disabled="expirySaving" @click="closeBatchExpiry">取消</button><button class="st-btn primary" :disabled="expirySaving" @click="saveBatchExpiry">{{ expirySaving ? '保存中…' : '保存有效期' }}</button></div>
       </div>
     </div>
 

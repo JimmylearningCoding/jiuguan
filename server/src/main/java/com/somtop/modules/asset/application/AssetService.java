@@ -21,8 +21,10 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 @Service
 public class AssetService {
@@ -65,6 +67,33 @@ public class AssetService {
         return new AssetSummary(toVO(player), wallet(player.id), bonusBatchMapper.listUsable(player.tenantId, player.storeId, player.id),
                 itemBatchMapper.listUsable(player.tenantId, player.storeId, player.id), debtMapper.listByPlayer(player.tenantId, player.storeId, player.id),
                 todayGameCardUsed == null ? 0L : todayGameCardUsed);
+    }
+
+    @Transactional
+    public AssetSummary updateItemBatchExpiry(String sid, Long batchId, String expireDate) {
+        PlayerView player = requirePlayer(sid);
+        ItemBatchView batch = itemBatchMapper.findEditable(player.tenantId, player.storeId, player.id, batchId);
+        if (batch == null) throw new BusinessException(ErrorCode.NOT_FOUND, "卡批次不存在或已失效");
+        if (!Set.of("GAME_CARD", "DRINK_CARD").contains(String.valueOf(batch.itemType))) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "仅支持调整游戏卡或酒卡批次有效期");
+        }
+        LocalDateTime expireAt = null;
+        if (expireDate != null && !expireDate.isBlank()) {
+            try {
+                expireAt = LocalDate.parse(expireDate.trim()).atTime(23, 59, 59);
+            } catch (Exception e) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "有效期日期格式不正确");
+            }
+        }
+        int updated = itemBatchMapper.updateExpiry(player.tenantId, player.storeId, player.id, batchId, expireAt);
+        if (updated == 0) throw new BusinessException(ErrorCode.NOT_FOUND, "卡批次不存在或已失效");
+        Map<String, Object> detail = new LinkedHashMap<>();
+        detail.put("batchId", batchId);
+        detail.put("itemId", batch.itemId);
+        detail.put("itemType", batch.itemType);
+        detail.put("expireAt", expireAt == null ? null : expireAt.toString());
+        auditService.record("ASSET_ITEM_EXPIRY", "PLAYER", player.id, 2, detail);
+        return summary(sid);
     }
 
     @Transactional
@@ -141,6 +170,7 @@ public class AssetService {
         Long batchId = null;
         long change;
         if ("CREDIT".equals(direction)) {
+            if (req.expireDays() != null && req.expireDays() < 0) throw new BusinessException(ErrorCode.BAD_REQUEST, "有效期天数不能小于 0");
             ItemBatchEntity batch = new ItemBatchEntity();
             batch.tenantId = player.tenantId;
             batch.storeId = player.storeId;
@@ -149,7 +179,7 @@ public class AssetService {
             batch.quantity = req.quantity();
             batch.remaining = req.quantity();
             batch.batchNo = req.batchNo() == null || req.batchNo().isBlank() ? "ADJ-" + idemKey : req.batchNo();
-            batch.expireAt = req.expireDays() == null || req.expireDays() <= 0 ? null : LocalDateTime.now().plusDays(req.expireDays());
+            batch.expireAt = req.expireDays() == null || req.expireDays() == 0 ? null : LocalDateTime.now().plusDays(req.expireDays());
             itemBatchMapper.insert(batch);
             batchId = batch.id;
             change = req.quantity();

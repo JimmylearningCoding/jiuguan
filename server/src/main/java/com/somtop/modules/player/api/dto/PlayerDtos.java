@@ -26,6 +26,7 @@ public final class PlayerDtos {
     public record ItemAdjustRequest(@NotNull Long itemId, @NotBlank String direction,
                                     @NotNull Long quantity, Integer expireDays, String batchNo,
                                     @NotBlank String reason) {}
+    public record ItemBatchExpiryRequest(String expireDate) {}
     public record DebtCreateRequest(@NotBlank String bizType, @NotNull Long amountCent, String remark) {}
     public record DebtClearRequest(@NotNull Long amountCent, String remark) {}
     public record DebtVoidRequest(@NotBlank String reason) {}

@@ -26,4 +26,19 @@ public interface ItemBatchMapper extends BaseMapper<ItemBatchEntity> {
     @InterceptorIgnore(tenantLine = "true")
     @Update("UPDATE as_item_batch SET remaining=remaining-#{qty}, updated_at=NOW(3), version=version+1 WHERE id=#{id} AND remaining>=#{qty}")
     int consume(@Param("id") Long id, @Param("qty") Long qty);
+
+    @InterceptorIgnore(tenantLine = "true")
+    @Select("SELECT b.id,b.item_id AS itemId,i.name AS itemName,i.item_type AS itemType,i.unit AS unit,b.quantity,b.remaining,b.batch_no AS batchNo,b.expire_at AS expireAt " +
+            "FROM as_item_batch b JOIN it_item i ON i.id=b.item_id " +
+            "WHERE b.id=#{batchId} AND b.tenant_id=#{tenantId} AND b.store_id=#{storeId} AND b.player_id=#{playerId} " +
+            "AND b.remaining>0 AND b.deleted_at IS NULL LIMIT 1")
+    ItemBatchView findEditable(@Param("tenantId") Long tenantId, @Param("storeId") Long storeId,
+                               @Param("playerId") Long playerId, @Param("batchId") Long batchId);
+
+    @InterceptorIgnore(tenantLine = "true")
+    @Update("UPDATE as_item_batch SET expire_at=#{expireAt,jdbcType=TIMESTAMP}, updated_at=NOW(3), version=version+1 " +
+            "WHERE id=#{batchId} AND tenant_id=#{tenantId} AND store_id=#{storeId} AND player_id=#{playerId} AND deleted_at IS NULL")
+    int updateExpiry(@Param("tenantId") Long tenantId, @Param("storeId") Long storeId,
+                     @Param("playerId") Long playerId, @Param("batchId") Long batchId,
+                     @Param("expireAt") java.time.LocalDateTime expireAt);
 }

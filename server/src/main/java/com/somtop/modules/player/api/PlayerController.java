@@ -1,6 +1,9 @@
 package com.somtop.modules.player.api;
 
 import com.somtop.common.api.ApiResult;
+import com.somtop.common.api.ErrorCode;
+import com.somtop.common.exception.BusinessException;
+import com.somtop.common.security.PermissionChecker;
 import com.somtop.modules.asset.application.AssetService;
 import com.somtop.modules.player.api.dto.PlayerDtos.*;
 import com.somtop.modules.player.application.PlayerService;
@@ -18,11 +21,14 @@ public class PlayerController {
     private final PlayerService playerService;
     private final AssetService assetService;
     private final RankSystemService rankSystemService;
+    private final PermissionChecker permissionChecker;
 
-    public PlayerController(PlayerService playerService, AssetService assetService, RankSystemService rankSystemService) {
+    public PlayerController(PlayerService playerService, AssetService assetService, RankSystemService rankSystemService,
+                            PermissionChecker permissionChecker) {
         this.playerService = playerService;
         this.assetService = assetService;
         this.rankSystemService = rankSystemService;
+        this.permissionChecker = permissionChecker;
     }
 
     @GetMapping
@@ -121,7 +127,21 @@ public class PlayerController {
     public ApiResult<AssetSummary> adjustItem(@PathVariable String sid,
                                               @Valid @RequestBody ItemAdjustRequest request,
                                               @RequestHeader(value = "Idempotency-Key", required = false) String idemKey) {
+        if (!permissionChecker.has("player:asset:expiry")) {
+            if (request.expireDays() != null && request.expireDays() != 30) {
+                throw new BusinessException(ErrorCode.FORBIDDEN, "当前角色不能调整卡片有效期");
+            }
+            request = new ItemAdjustRequest(request.itemId(), request.direction(), request.quantity(), 30,
+                    request.batchNo(), request.reason());
+        }
         return ApiResult.ok(assetService.adjustItem(sid, request, idemKey));
+    }
+
+    @PatchMapping("/{sid}/item-batches/{batchId}/expiry")
+    @PreAuthorize("@perm.has('player:asset:expiry')")
+    public ApiResult<AssetSummary> updateItemBatchExpiry(@PathVariable String sid, @PathVariable Long batchId,
+                                                          @RequestBody(required = false) ItemBatchExpiryRequest request) {
+        return ApiResult.ok(assetService.updateItemBatchExpiry(sid, batchId, request == null ? null : request.expireDate()));
     }
 
     @PostMapping("/{sid}/debts")
