@@ -2,6 +2,7 @@
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { http, type ApiResult } from '@somtop/api-client'
 import { getQrBlob, setQrBlob } from './qrCache'
+import { cacheKey, getPageCache, setPageCache } from './pageCache'
 
 const tab = ref<'rooms'|'booths'>('rooms')
 const rooms = ref<any[]>([])
@@ -23,6 +24,10 @@ const roomForm = ref({ tableId: null as number|null, name:'', seatCount:9 })
 const boothForm = ref<any>({ id:null, boothNo:null, name:'', sort:0, status:1 })
 const msg = ref(''); const err = ref('')
 const envs = [{value:'release',label:'正式版'},{value:'trial',label:'H5版'},{value:'develop',label:'H5测试版'}]
+const SEATS_CACHE='seats'
+type SeatsCache={rooms:any[];booths:any[]}
+function readSeatsCache(){ const c=getPageCache<SeatsCache>(cacheKey(SEATS_CACHE)); if(!c) return false; rooms.value=c.rooms||[]; booths.value=c.booths||[]; return true }
+function writeSeatsCache(){ setPageCache(cacheKey(SEATS_CACHE),{rooms:rooms.value,booths:booths.value} as SeatsCache) }
 
 function fmt(s:any){ return s ? String(s).replace('T',' ').slice(0,16) : '—' }
 function typeLabel(v:any){ return String(v).toUpperCase()==='MULTI'?'多桌':'单桌' }
@@ -31,7 +36,7 @@ async function load(){
   try {
     const [r,b] = await Promise.all([http.get<ApiResult<any[]>>('/v1/rooms'), http.get<ApiResult<any[]>>('/v1/booths')])
     if(r.code!==0) throw new Error(r.message); if(b.code!==0) throw new Error(b.message)
-    rooms.value=r.data||[]; booths.value=b.data||[]
+    rooms.value=r.data||[]; booths.value=b.data||[]; writeSeatsCache()
   } catch(e){ err.value=e instanceof Error?e.message:'加载失败' }
 }
 function openRoomModal(){ roomForm.value={ tableId:null, name:'', seatCount:9 }; roomModal.value=true }
@@ -149,7 +154,7 @@ async function copyLink(s:any){
   try { await navigator.clipboard.writeText(s.qrUrl); msg.value='座位链接已复制' } catch { err.value='复制失败，请手动复制' }
 }
 function shortLink(s:any){ return `s=${11}&t=${selectedRoom.value.tableId||selectedRoom.value.id}&p=${s.seatNo}` }
-onMounted(load)
+onMounted(async()=>{ const cached=readSeatsCache(); if(cached) load(); else await load() })
 onBeforeUnmount(() => {
   revokeSeatImages()
   if(boothQrImage.value) URL.revokeObjectURL(boothQrImage.value)

@@ -2,12 +2,17 @@
 import { nextTick, onMounted, ref } from 'vue'
 import { http, type ApiResult } from '@somtop/api-client'
 import DateTimePicker from '@somtop/ui/src/DateTimePicker.vue'
+import { cacheKey, getPageCache, setPageCache } from './pageCache'
 const rows = ref<any[]>([])
 const modal = ref(false)
 const editing = ref<any>(null)
 const err = ref(''); const msg = ref(''); const loading = ref(false)
 const form = ref<any>({ title:'', type:1, sort:0, expireTime:'', content:'', content2:'', url:'', remark:'', imgUrl:'', status:0 })
 const fileInput = ref<HTMLInputElement | null>(null)
+const NOTICES_CACHE='notices'
+type NoticesCache={rows:any[]}
+function readNoticesCache(){ const c=getPageCache<NoticesCache>(cacheKey(NOTICES_CACHE)); if(!c) return false; rows.value=c.rows||[]; return true }
+function writeNoticesCache(){ setPageCache(cacheKey(NOTICES_CACHE),{rows:rows.value} as NoticesCache) }
 const preview = ref<any | null>(null)
 const previewIsDraft = ref(false)
 const previewCloseButton = ref<HTMLButtonElement | null>(null)
@@ -30,7 +35,7 @@ function previewStatus(notice:any){
 }
 async function load() {
   loading.value=true; err.value=''
-  try { const r=await http.get<ApiResult<any[]>>('/v1/notices'); if(r.code!==0) throw new Error(r.message); rows.value=r.data||[] }
+  try { const r=await http.get<ApiResult<any[]>>('/v1/notices'); if(r.code!==0) throw new Error(r.message); rows.value=r.data||[]; writeNoticesCache() }
   catch(e){ err.value=e instanceof Error?e.message:'加载失败' } finally { loading.value=false }
 }
 function open(n?:any) {
@@ -58,7 +63,7 @@ function setExpire(days: number | null) {
 }
 function typeLabel(t:any){ return Number(t)===1?'活动角标':'普通公告' }
 function fmt(s:any){ return s?String(s).replace('T',' ').slice(0,19):'—' }
-onMounted(load)
+onMounted(async()=>{ const cached=readNoticesCache(); if(cached) load(); else await load() })
 </script>
 
 <template>

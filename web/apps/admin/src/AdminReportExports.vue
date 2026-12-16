@@ -2,6 +2,7 @@
 import { onMounted, ref } from 'vue'
 import { http, type ApiResult } from '@somtop/api-client'
 import DateTimePicker from '@somtop/ui/src/DateTimePicker.vue'
+import { cacheKey, getPageCache, setPageCache } from './pageCache'
 
 const products = ref<any[]>([])
 const tickets = ref<any[]>([])
@@ -11,12 +12,16 @@ const selections = ref<Record<string, number[]>>({})
 const showRules = ref<Record<string, boolean>>({})
 const loading = ref<Record<string, boolean>>({})
 const msg = ref(''); const err = ref('')
+const REPORTS_CACHE='reports'
+type ReportsCache={products:any[];tickets:any[];reports:any[]}
+function readReportsCache(){ const c=getPageCache<ReportsCache>(cacheKey(REPORTS_CACHE)); if(!c) return false; products.value=c.products||[]; tickets.value=c.tickets||[]; reports.value=c.reports||[]; return true }
+function writeReportsCache(){ setPageCache(cacheKey(REPORTS_CACHE),{products:products.value,tickets:tickets.value,reports:reports.value} as ReportsCache) }
 const today=()=>{ const d=new Date(); const p=(x:number)=>String(x).padStart(2,'0'); return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}` }
 const monthStart=()=>{ const d=new Date(); const p=(x:number)=>String(x).padStart(2,'0'); return `${d.getFullYear()}-${p(d.getMonth()+1)}-01` }
 const options=(r:any)=>r.filter==='product'?products.value:r.filter==='ticket'?tickets.value:[]
 const selected=(key:string,id:number)=>(selections.value[key]||[]).includes(id)
 function toggle(key:string,id:number){ const a=selections.value[key]||[]; selections.value[key]=a.includes(id)?a.filter(x=>x!==id):[...a,id] }
-async function load(){ try { const r=await http.get<ApiResult<any>>('/v1/reports'); if(r.code!==0) throw new Error(r.message); products.value=r.data.products||[]; tickets.value=r.data.tickets||[]; reports.value=r.data.reports||[] } catch(e){ err.value=e instanceof Error?e.message:'加载失败' } }
+async function load(){ try { const r=await http.get<ApiResult<any>>('/v1/reports'); if(r.code!==0) throw new Error(r.message); products.value=r.data.products||[]; tickets.value=r.data.tickets||[]; reports.value=r.data.reports||[]; writeReportsCache() } catch(e){ err.value=e instanceof Error?e.message:'加载失败' } }
 async function exportReport(r:any){
   loading.value[r.key]=true; err.value=''; msg.value=''
   try { const token=sessionStorage.getItem('somtop.accessToken')||''; const q=new URLSearchParams(); if(r.dated){q.set('start',start.value);q.set('end',end.value)}; for(const id of selections.value[r.key]||[]){q.append(r.filter==='product'?'productIds':'ticketIds',String(id))}
@@ -25,7 +30,7 @@ async function exportReport(r:any){
     const blob=await res.blob(); if(!blob.size) throw new Error('导出文件为空'); const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=`${r.title}.xlsx`; a.click(); URL.revokeObjectURL(a.href); msg.value=`${r.title} 已导出`
   } catch(e){ err.value=e instanceof Error?e.message:'导出失败' } finally { loading.value[r.key]=false }
 }
-onMounted(()=>{start.value=monthStart();end.value=today();load()})
+onMounted(async()=>{start.value=monthStart();end.value=today(); const cached=readReportsCache(); if(cached) load(); else await load()})
 </script>
 
 <template>

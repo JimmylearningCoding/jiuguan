@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { http, type ApiResult } from '@somtop/api-client'
+import { cacheKey, getPageCache, setPageCache } from './pageCache'
 
 const categories = ref<any[]>([])
 const items = ref<any[]>([])
@@ -14,6 +15,10 @@ const itemForm = ref<any>({ categoryId:null, itemType:'PRODUCT', name:'', descri
 const productSkus = ref<any[]>([])
 const uploadTarget = ref<'cat'|'item'>('item')
 const uploadInput = ref<HTMLInputElement | null>(null)
+const CATALOG_CACHE='catalog'
+type CatalogCache={categories:any[];items:any[]}
+function readCatalogCache(){ const c=getPageCache<CatalogCache>(cacheKey(CATALOG_CACHE)); if(!c) return false; categories.value=c.categories||[]; items.value=c.items||[]; return true }
+function writeCatalogCache(){ setPageCache(cacheKey(CATALOG_CACHE),{categories:categories.value,items:items.value} as CatalogCache) }
 
 const visibleCategories = computed(() => categories.value.filter(c => c.status === 1))
 const productItems = computed(() => items.value.filter(i => i.itemType !== 'DRINK_CARD'))
@@ -29,7 +34,7 @@ function count(cat:number|null){ return cat === null ? items.value.length : item
 
 async function load() {
   loading.value = true; err.value = ''
-  try { const r = await http.get<ApiResult<any>>('/v1/catalog'); if (r.code !== 0) throw new Error(r.message); categories.value = r.data.categories || []; items.value = r.data.items || [] }
+  try { const r = await http.get<ApiResult<any>>('/v1/catalog'); if (r.code !== 0) throw new Error(r.message); categories.value = r.data.categories || []; items.value = r.data.items || []; writeCatalogCache() }
   catch (e) { err.value = e instanceof Error ? e.message : '加载失败' } finally { loading.value = false }
 }
 function openCat(c?: any) {
@@ -89,7 +94,7 @@ async function onFile(e:Event) {
   try { const token=sessionStorage.getItem('somtop.accessToken')||''; const res=await fetch('/api/v1/files',{method:'POST',headers:{Authorization:`Bearer ${token}`},body:fd}); const j=await res.json(); if(j.code!==0) throw new Error(j.message); if(uploadTarget.value==='cat') catForm.value.iconUrl=j.data.url; else itemForm.value.iconUrl=j.data.url; msg.value='图片已上传' } catch(e){ err.value=e instanceof Error?e.message:'上传失败' }
   ;(e.target as HTMLInputElement).value=''
 }
-onMounted(load)
+onMounted(async()=>{ const cached=readCatalogCache(); if(cached) load(); else await load() })
 </script>
 
 <template>

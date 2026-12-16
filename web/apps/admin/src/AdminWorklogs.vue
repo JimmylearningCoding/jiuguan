@@ -2,12 +2,18 @@
 import { computed, onMounted, ref } from 'vue'
 import { http, type ApiResult } from '@somtop/api-client'
 import DateTimePicker from '@somtop/ui/src/DateTimePicker.vue'
+import { cacheKey, getPageCache, setPageCache } from './pageCache'
 
 const rows = ref<any[]>([]); const total = ref(0); const page = ref(1); const pageSize = 20
 const admins = ref<any[]>([])
 const filter = ref<any>({ battleId:'', battleType:'', status:'', gmId:'', start:'', end:'' })
 const loading = ref(false); const err = ref(''); const msg = ref('')
 const editing = ref(false); const battle = ref<any>(null); const workRows = ref<any[]>([]); const totalMinutes = ref<number|null>(null); const canEdit = ref(false); const saving = ref(false)
+const WORKLOGS_CACHE='worklogs'
+type WorklogsCache={filter:any;page:number;rows:any[];total:number;admins:any[]}
+function readWorklogsCache(){ const c=getPageCache<WorklogsCache>(cacheKey(WORKLOGS_CACHE)); if(!c) return false; filter.value={...emptyFilter(),...(c.filter||{})}; page.value=Number(c.page)||1; rows.value=c.rows||[]; total.value=Number(c.total)||0; admins.value=c.admins||[]; return true }
+function emptyFilter(){ return { battleId:'', battleType:'', status:'', gmId:'', start:'', end:'' } }
+function writeWorklogsCache(){ setPageCache(cacheKey(WORKLOGS_CACHE),{filter:{...filter.value},page:page.value,rows:rows.value,total:total.value,admins:admins.value} as WorklogsCache) }
 const typeLabel=(t:any)=>String(t).toUpperCase()==='LEAGUE'?'联赛':String(t).toUpperCase()==='HIGH_STAKES'?'高阶赛':String(t).toUpperCase()==='ENTERTAINMENT'?'娱乐赛':(t||'—')
 const statusLabel=(s:any)=>Number(s)===1?'已完成':Number(s)===2?'已作废':'进行中'
 const statusTag=(s:any)=>Number(s)===1?'green':Number(s)===2?'gray':'gold'
@@ -16,7 +22,7 @@ const fmt=(s:any)=>s?String(s).replace('T',' ').slice(0,16):'—'
 async function load(){
   loading.value=true; err.value=''
   try { const params:any={page:page.value,pageSize}; for(const k of ['battleId','battleType','status','gmId','start','end']) if(filter.value[k]!=='') params[k]=filter.value[k]
-    const r=await http.get<ApiResult<any>>('/v1/dealer-work-logs',{params}); if(r.code!==0) throw new Error(r.message); rows.value=r.data.rows||[]; total.value=r.data.total||0; admins.value=r.data.administrators||[]
+    const r=await http.get<ApiResult<any>>('/v1/dealer-work-logs',{params}); if(r.code!==0) throw new Error(r.message); rows.value=r.data.rows||[]; total.value=r.data.total||0; admins.value=r.data.administrators||[]; writeWorklogsCache()
   } catch(e){ err.value=e instanceof Error?e.message:'加载失败' } finally { loading.value=false }
 }
 function reset(){ filter.value={battleId:'',battleType:'',status:'',gmId:'',start:'',end:''}; page.value=1; load() }
@@ -35,7 +41,7 @@ async function save(){
   saving.value=true; err.value=''
   try { const r=await http.put<ApiResult<any>>(`/v1/battles/${battle.value.battleId}/dealer-work-hours`,{totalDurationMinutes:Number(totalMinutes.value),rows:workRows.value.map(x=>({dealerId:Number(x.dealerId),durationMinutes:Number(x.durationMinutes)||0}))}); if(r.code!==0) throw new Error(r.message); editing.value=false; msg.value='工时已更新'; await load() } catch(e){ err.value=e instanceof Error?e.message:'保存失败' } finally { saving.value=false }
 }
-onMounted(load)
+onMounted(async()=>{ const cached=readWorklogsCache(); if(cached) load(); else await load() })
 </script>
 
 <template>

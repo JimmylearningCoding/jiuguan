@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { http, type ApiResult } from '@somtop/api-client'
 import DateTimePicker from '@somtop/ui/src/DateTimePicker.vue'
+import { cacheKey, getPageCache, setPageCache } from './pageCache'
 
 const data = ref<any>({ currentSeason:null, nextSeason:null, templates:[] })
 const which = ref<'current'|'next'>('current')
@@ -22,11 +23,23 @@ const templateEnabled = (id:any) => templates.value.find((t:any)=>Number(t.id)==
 function toggleSection(key:'tiers'|'rules'|'templates'){ openSection.value=openSection.value===key?null:key }
 function arrangeDisable(){ msg.value='当前版本固定段位模式；安排停用/模式切换将在生产版接入' }
 const templateName = (id:any) => templates.value.find((t:any)=>Number(t.id)===Number(id))?.name || `#${id}`
+const RANK_CACHE='rank-system'
+type RankCache={data:any;items:any[]}
+const rankDirty=ref(false); let rankHydrating=false
+function clone(v:any){ return JSON.parse(JSON.stringify(v)) }
+function readRankCache(){ const c=getPageCache<RankCache>(cacheKey(RANK_CACHE)); if(!c?.data) return false; rankHydrating=true; data.value=clone(c.data); items.value=clone(c.items||[]); rankDirty.value=false; nextTick(()=>{rankHydrating=false}); return true }
+function writeRankCache(){ if(!data.value) return; setPageCache(cacheKey(RANK_CACHE),{data:clone(data.value),items:clone(items.value)} as RankCache) }
+function applyRankData(v:any){ rankHydrating=true; data.value=v; rankDirty.value=false; nextTick(()=>{rankHydrating=false}); writeRankCache() }
+watch(data,()=>{ if(!rankHydrating) rankDirty.value=true },{deep:true})
 
-async function load(){
+async function load(background=false){
   err.value=''
-  try { const r=await http.get<ApiResult<any>>('/v1/rank/system'); if(r.code!==0) throw new Error(r.message); data.value=r.data
+  try {
+    const r=await http.get<ApiResult<any>>('/v1/rank/system'); if(r.code!==0) throw new Error(r.message)
+    if(background && rankDirty.value) return
+    applyRankData(r.data)
     try { const c=await http.get<ApiResult<any>>('/v1/catalog'); items.value=c.code===0?c.data.items||[]:[] } catch { items.value=[] }
+    writeRankCache()
   } catch(e){ err.value=e instanceof Error?e.message:'加载失败' }
 }
 const itemName=(id:any)=>items.value.find(i=>Number(i.id)===Number(id))?.name || (id?`#${id}`:'未选择')
@@ -50,17 +63,17 @@ async function save(){
   const s=JSON.parse(JSON.stringify(season.value))
   s.seasonName=s.seasonName||'赛季'; s.startAt=s.startAt?String(s.startAt).replace('T',' '):null; s.endAt=s.endAt?String(s.endAt).replace('T',' '):null
   saving.value=true; err.value=''
-  try { const r=await http.put<ApiResult<any>>('/v1/rank/system',{season:s}); if(r.code!==0) throw new Error(r.message); data.value=r.data; msg.value='段位配置已保存' } catch(e){ err.value=e instanceof Error?e.message:'保存失败' } finally { saving.value=false }
+  try { const r=await http.put<ApiResult<any>>('/v1/rank/system',{season:s}); if(r.code!==0) throw new Error(r.message); applyRankData(r.data); msg.value='段位配置已保存' } catch(e){ err.value=e instanceof Error?e.message:'保存失败' } finally { saving.value=false }
 }
 async function importDefaults(){
   if(!season.value?.id) return
   if(!window.confirm('导入后将替换当前赛季全部段位，原有礼包/复活筹码会清空，是否继续？')) return
-  try { const r=await http.post<ApiResult<any>>(`/v1/rank/system/import-defaults?seasonId=${season.value.id}`); if(r.code!==0) throw new Error(r.message); data.value=r.data; msg.value='默认段位已导入' } catch(e){ err.value=e instanceof Error?e.message:'导入失败' }
+  try { const r=await http.post<ApiResult<any>>(`/v1/rank/system/import-defaults?seasonId=${season.value.id}`); if(r.code!==0) throw new Error(r.message); applyRankData(r.data); msg.value='默认段位已导入' } catch(e){ err.value=e instanceof Error?e.message:'导入失败' }
 }
 async function syncNext(){
-  try { const r=await http.post<ApiResult<any>>('/v1/rank/system/sync-next'); if(r.code!==0) throw new Error(r.message); data.value=r.data; msg.value='已同步到下个赛季' } catch(e){ err.value=e instanceof Error?e.message:'同步失败' }
+  try { const r=await http.post<ApiResult<any>>('/v1/rank/system/sync-next'); if(r.code!==0) throw new Error(r.message); applyRankData(r.data); msg.value='已同步到下个赛季' } catch(e){ err.value=e instanceof Error?e.message:'同步失败' }
 }
-onMounted(load)
+onMounted(async()=>{ const cached=readRankCache(); if(cached) load(true); else await load() })
 </script>
 
 <template>

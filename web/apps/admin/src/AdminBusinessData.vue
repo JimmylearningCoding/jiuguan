@@ -2,11 +2,16 @@
 import { computed, onMounted, ref } from 'vue'
 import { http, type ApiResult } from '@somtop/api-client'
 import DateTimePicker from '@somtop/ui/src/DateTimePicker.vue'
+import { cacheKey, getPageCache, setPageCache } from './pageCache'
 
 const start = ref(''); const end = ref(''); const playerSid = ref(''); const nickname = ref('')
 const data = ref<any>({ summary:{}, currentAssets:{holdings:[]}, playerFilter:{mode:'ALL'}, trend:[], rankings:[], fundDetails:[], details:[], assetConsumption:[], rules:[] })
 const tab = ref<'overview'|'trend'|'rank'|'details'|'stock'|'split'>('overview')
 const loading = ref(false); const err = ref('')
+const BUSINESS_CACHE='business-data'
+type BusinessCache={start:string;end:string;playerSid:string;nickname:string;data:any}
+function readBusinessCache(){ const c=getPageCache<BusinessCache>(cacheKey(BUSINESS_CACHE)); if(!c) return false; start.value=c.start||''; end.value=c.end||''; playerSid.value=c.playerSid||''; nickname.value=c.nickname||''; data.value=c.data; return true }
+function writeBusinessCache(){ setPageCache(cacheKey(BUSINESS_CACHE),{start:start.value,end:end.value,playerSid:playerSid.value,nickname:nickname.value,data:data.value} as BusinessCache) }
 const money=(c:any)=>'¥'+((Number(c)||0)/100).toFixed(2)
 const num=(n:any)=>Number(n||0).toLocaleString('zh-CN')
 const today=()=>{ const d=new Date(); const p=(x:number)=>String(x).padStart(2,'0'); return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}` }
@@ -26,12 +31,12 @@ const maxTrend=computed(()=>Math.max(1,...(data.value.trend||[]).map((x:any)=>Ma
 async function load(){
   loading.value=true; err.value=''
   try { const params:any={start:start.value,end:end.value}; if(playerSid.value.trim()) params.playerSid=playerSid.value.trim(); if(nickname.value.trim()) params.nickname=nickname.value.trim()
-    const r=await http.get<ApiResult<any>>('/v1/business-data/summary',{params}); if(r.code!==0) throw new Error(r.message); data.value=r.data
+    const r=await http.get<ApiResult<any>>('/v1/business-data/summary',{params}); if(r.code!==0) throw new Error(r.message); data.value=r.data; writeBusinessCache()
   } catch(e){ err.value=e instanceof Error?e.message:'加载失败' } finally { loading.value=false }
 }
 function quick(kind:string){ const d=new Date(); const p=(x:number)=>String(x).padStart(2,'0'); const f=(x:Date)=>`${x.getFullYear()}-${p(x.getMonth()+1)}-${p(x.getDate())}`; if(kind==='today'){start.value=f(d);end.value=f(d)} else if(kind==='yesterday'){d.setDate(d.getDate()-1);start.value=f(d);end.value=f(d)} else if(kind==='week'){const day=(d.getDay()+6)%7;d.setDate(d.getDate()-day);start.value=f(d);end.value=f(new Date())} else if(kind==='month'){start.value=monthStart();end.value=today()} else {d.setDate(d.getDate()-29);start.value=f(d);end.value=today()} load() }
 function clearPlayerFilter(){ playerSid.value=''; nickname.value=''; load() }
-onMounted(()=>{ start.value=monthStart(); end.value=today(); load() })
+onMounted(async()=>{ const cached=readBusinessCache(); if(cached) load(); else { start.value=monthStart(); end.value=today(); await load() } })
 </script>
 
 <template>

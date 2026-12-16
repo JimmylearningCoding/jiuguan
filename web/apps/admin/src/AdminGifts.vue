@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { http, type ApiResult } from '@somtop/api-client'
+import { cacheKey, getPageCache, setPageCache } from './pageCache'
 const tab = ref<'gifts'|'rewards'>('gifts')
 const cat = ref<'active'|'disabled'>('active')
 const category = ref('')
@@ -17,6 +18,10 @@ const msg = ref(''); const err = ref(''); const formErr = ref('')
 const rewardModal = ref(false); const editingProduct = ref<any>(null); const productSaving = ref(false); const productErr = ref('')
 const productForm = ref<any>({ name:'', unit:'枚', stock:0, allowRedeem:1, status:1 })
 const fileInput = ref<HTMLInputElement|null>(null)
+const GIFTS_CACHE='gifts'
+type GiftsCache={gifts:any[];products:any[];items:any[]}
+function readGiftsCache(){ const c=getPageCache<GiftsCache>(cacheKey(GIFTS_CACHE)); if(!c) return false; gifts.value=c.gifts||[]; products.value=c.products||[]; items.value=c.items||[]; return true }
+function writeGiftsCache(){ setPageCache(cacheKey(GIFTS_CACHE),{gifts:gifts.value,products:products.value,items:items.value} as GiftsCache) }
 const categoryLabel = (c:any) => c==='MATCH'?'比赛':c==='MEMBER'?'会员':'通用'
 const typeLabel = (t:any) => ({GAME_CARD:'游戏卡',DRINK_CARD:'酒卡',PHYSICAL:'实物',TICKET:'旧券',PACKAGE:'套餐',PRODUCT:'商品'} as any)[t] || t
 const contentTypes = [['GAME_CARD','游戏卡'],['DRINK_CARD','酒卡'],['PHYSICAL','实物']] as const
@@ -32,7 +37,7 @@ const defaultContentQuantity=(type:string)=>type==='DRINK_CARD' ? 1000 : 1
 function onContentTypeChange(c:any){ const opts=contentOptions(c.rewardType); c.rewardItemId=opts[0]?.value ?? null; c.quantity = defaultContentQuantity(c.rewardType) }
 async function load(){
   err.value=''
-  try { const [g,p,c]=await Promise.all([http.get<ApiResult<any[]>>('/v1/gifts'),http.get<ApiResult<any[]>>('/v1/gifts/reward-products'),http.get<ApiResult<any>>('/v1/catalog')]); if(g.code!==0) throw new Error(g.message); gifts.value=g.data||[]; products.value=p.code===0?p.data||[]:[]; items.value=c.code===0?c.data.items||[]:[] } catch(e){ err.value=e instanceof Error?e.message:'加载失败' }
+  try { const [g,p,c]=await Promise.all([http.get<ApiResult<any[]>>('/v1/gifts'),http.get<ApiResult<any[]>>('/v1/gifts/reward-products'),http.get<ApiResult<any>>('/v1/catalog')]); if(g.code!==0) throw new Error(g.message); gifts.value=g.data||[]; products.value=p.code===0?p.data||[]:[]; items.value=c.code===0?c.data.items||[]:[]; writeGiftsCache() } catch(e){ err.value=e instanceof Error?e.message:'加载失败' }
 }
 async function loadPanel(kind:'holdings'|'records'){
   panel.value=kind; page.value=1; await queryPanel()
@@ -88,7 +93,7 @@ async function saveProduct(){
   } catch(e){ productErr.value=e instanceof Error?e.message:'保存失败' }
   finally { productSaving.value=false }
 }
-onMounted(load)
+onMounted(async()=>{ const cached=readGiftsCache(); if(cached) load(); else await load() })
 </script>
 
 <template>

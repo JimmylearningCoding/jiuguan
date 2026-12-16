@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { http, type ApiResult } from '@somtop/api-client'
+import { cacheKey, getPageCache, setPageCache } from './pageCache'
 
 const tab = ref<'tickets'|'packages'|'home'>('tickets')
 const pkgStatus = ref<'active'|'disabled'>('active')
@@ -13,6 +14,10 @@ const ticketForm = ref<any>({ name:'', description:'', unit:'张', sellStatus:1 
 const packageForm = ref<any>({ name:'', description:'', priceYuan:'', gameCardItemId:null, gameQty:1, drinkQty:1, sellStatus:1 })
 const uploadTarget = ref<{kind:'home',position:number}|null>(null)
 const fileInput = ref<HTMLInputElement|null>(null)
+const WINE_CACHE='wine-packages'
+type WineCache={items:any[];home:any[]}
+function readWineCache(){ const c=getPageCache<WineCache>(cacheKey(WINE_CACHE)); if(!c) return false; items.value=c.items||[]; home.value=c.home||[]; normalizeHome(); return true }
+function writeWineCache(){ setPageCache(cacheKey(WINE_CACHE),{items:items.value,home:home.value} as WineCache) }
 
 const tickets = computed(()=>items.value.filter(i=>i.itemType==='GAME_CARD'))
 const packages = computed(()=>items.value.filter(i=>i.itemType==='PACKAGE'))
@@ -26,7 +31,7 @@ const nameOf=(id:any)=>items.value.find(i=>Number(i.id)===Number(id))?.name||`#$
 
 async function load(){
   err.value=''
-  try { const [c,h]=await Promise.all([http.get<ApiResult<any>>('/v1/catalog'),http.get<ApiResult<any>>('/v1/wine/home')]); if(c.code!==0) throw new Error(c.message); items.value=c.data.items||[]; if(h.code===0) home.value=h.data.positions||[]; normalizeHome() } catch(e){ err.value=e instanceof Error?e.message:'加载失败' }
+  try { const [c,h]=await Promise.all([http.get<ApiResult<any>>('/v1/catalog'),http.get<ApiResult<any>>('/v1/wine/home')]); if(c.code!==0) throw new Error(c.message); items.value=c.data.items||[]; if(h.code===0) home.value=h.data.positions||[]; normalizeHome(); writeWineCache() } catch(e){ err.value=e instanceof Error?e.message:'加载失败' }
 }
 function normalizeHome(){ const out=[]; for(let i=1;i<=4;i++){ const p=home.value.find((x:any)=>Number(x.position)===i); out.push({position:i,itemId:p?.itemId||null,imageUrl:p?.imageUrl||''}) } home.value=out }
 function openTicket(t?:any){ editing.value=t||null; ticketForm.value=t?{name:t.name,description:t.description||'',unit:t.unit||'张',sellStatus:Number(t.sellStatus)}:{name:'',description:'',unit:'张',sellStatus:1}; ticketModal.value=true }
@@ -49,7 +54,7 @@ async function removeItem(i:any){ if(!window.confirm(`确认删除「${i.name}�
 function chooseHomeImage(position:number){ uploadTarget.value={kind:'home',position}; fileInput.value?.click() }
 async function onFile(e:Event){ const f=(e.target as HTMLInputElement).files?.[0]; if(!f||!uploadTarget.value)return; const fd=new FormData(); fd.append('file',f); try { const token=sessionStorage.getItem('somtop.accessToken')||''; const res=await fetch('/api/v1/files',{method:'POST',headers:{Authorization:`Bearer ${token}`},body:fd}); const j=await res.json(); if(j.code!==0) throw new Error(j.message); home.value[uploadTarget.value.position-1].imageUrl=j.data.url; msg.value='图片已上传' } catch(e){ err.value=e instanceof Error?e.message:'上传失败' } ;(e.target as HTMLInputElement).value='' }
 async function saveHome(){ try { const r=await http.put<ApiResult<any>>('/v1/wine/home',{positions:home.value}); if(r.code!==0) throw new Error(r.message); msg.value='首页配置已保存'; await load() } catch(e){ err.value=e instanceof Error?e.message:'保存失败' } }
-onMounted(load)
+onMounted(async()=>{ const cached=readWineCache(); if(cached) load(); else await load() })
 </script>
 
 <template>
