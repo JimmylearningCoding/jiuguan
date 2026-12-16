@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { http, type ApiResult } from '@somtop/api-client'
+import { getQrBlob, setQrBlob } from './qrCache'
 
 const tab = ref<'rooms'|'booths'>('rooms')
 const rooms = ref<any[]>([])
@@ -56,16 +57,23 @@ async function deleteBooth(b:any){
   try { const x=await http.delete<ApiResult<any>>(`/v1/booths/${b.id}`); if(x.code!==0) throw new Error(x.message); msg.value='卡座已删除'; await load() } catch(e){ err.value=e instanceof Error?e.message:'删除失败' }
 }
 async function openBoothQr(b:any){
-  err.value=''; boothQr.value=b; boothQrOpen.value=true; boothQrUrl.value=''; boothQrImage.value=''; boothQrBlob.value=null
+  err.value=''; boothQr.value=b; boothQrOpen.value=true; boothQrUrl.value=''
+  if(boothQrImage.value) URL.revokeObjectURL(boothQrImage.value)
+  boothQrImage.value=''; boothQrBlob.value=null
   try {
     const r=await http.get<ApiResult<{url:string}>>(`/v1/admin/qrcodes/booth/link?boothId=${b.id}`)
     if(r.code!==0) throw new Error(r.message)
     boothQrUrl.value=r.data.url
-    const token=sessionStorage.getItem('somtop.accessToken')||''
-    const res=await fetch(`/api/v1/admin/qrcodes/booth?boothId=${b.id}`,{headers:{Authorization:`Bearer ${token}`}})
-    if(!res.ok) throw new Error('二维码生成失败')
-    boothQrBlob.value=await res.blob()
-    boothQrImage.value=URL.createObjectURL(boothQrBlob.value)
+    const key=`booth:${sessionStorage.getItem('somtop.storeId')||'0'}:${b.id}`
+    let blob=getQrBlob(key)
+    if(!blob){
+      const token=sessionStorage.getItem('somtop.accessToken')||''
+      const res=await fetch(`/api/v1/admin/qrcodes/booth?boothId=${b.id}`,{headers:{Authorization:`Bearer ${token}`}})
+      if(!res.ok) throw new Error('二维码生成失败')
+      blob=await res.blob(); setQrBlob(key,blob)
+    }
+    boothQrBlob.value=blob
+    boothQrImage.value=URL.createObjectURL(blob)
   } catch(e){ err.value=e instanceof Error?e.message:'二维码生成失败' }
 }
 function closeBoothQr(){
@@ -84,21 +92,39 @@ async function copyBoothLink(){
 async function openSeats(r:any){
   selectedRoom.value=r; seatOpen.value=true; await loadSeats()
 }
+function revokeSeatImages(){
+  for(const url of Object.values(seatImages.value)){
+    if(url) URL.revokeObjectURL(url)
+  }
+}
 async function loadSeats(){
-  seats.value=[]; seatImages.value={}; seatBlobs.value={}
+  revokeSeatImages(); seats.value=[]; seatImages.value={}; seatBlobs.value={}
   try {
     const r=await http.get<ApiResult<any>>(`/v1/admin/qrcodes/room/${selectedRoom.value.id}/seats?env=${env.value}`)
     if(r.code!==0) throw new Error(r.message)
     seats.value=r.data.seats||[]
-    for(const s of seats.value) if(s.generated) await loadSeatImage(s.seatNo)
+    const seatNos=seats.value.filter((s:any)=>s.generated).map((s:any)=>s.seatNo)
+    let next=0
+    const workers=Array.from({length:Math.min(4,seatNos.length)}, async()=>{
+      while(next<seatNos.length){
+        const seatNo=seatNos[next++]
+        await loadSeatImage(seatNo)
+      }
+    })
+    await Promise.all(workers)
   } catch(e){ err.value=e instanceof Error?e.message:'座位码加载失败' }
 }
 async function loadSeatImage(seatNo:number){
   try {
-    const token=sessionStorage.getItem('somtop.accessToken')||''
-    const res=await fetch(`/api/v1/admin/qrcodes/seat?roomId=${selectedRoom.value.id}&seatNo=${seatNo}&env=${env.value}`,{headers:{Authorization:`Bearer ${token}`}})
-    if(!res.ok) return
-    const blob=await res.blob(); seatBlobs.value[seatNo]=blob; seatImages.value[seatNo]=URL.createObjectURL(blob)
+    const key=`seat:${sessionStorage.getItem('somtop.storeId')||'0'}:${selectedRoom.value.id}:${env.value}:${seatNo}`
+    let blob=getQrBlob(key)
+    if(!blob){
+      const token=sessionStorage.getItem('somtop.accessToken')||''
+      const res=await fetch(`/api/v1/admin/qrcodes/seat?roomId=${selectedRoom.value.id}&seatNo=${seatNo}&env=${env.value}`,{headers:{Authorization:`Bearer ${token}`}})
+      if(!res.ok) return
+      blob=await res.blob(); setQrBlob(key,blob)
+    }
+    seatBlobs.value[seatNo]=blob; seatImages.value[seatNo]=URL.createObjectURL(blob)
   } catch { /* ignore preview */ }
 }
 async function switchEnv(e:any){ env.value=e; await loadSeats() }
@@ -106,7 +132,11 @@ async function generateAll(){
   try { const r=await http.post<ApiResult<any>>(`/v1/admin/qrcodes/room/${selectedRoom.value.id}/generate?env=${env.value}`); if(r.code!==0) throw new Error(r.message); msg.value='本桌座位码已生成'; await loadSeats() } catch(e){ err.value=e instanceof Error?e.message:'生成失败' }
 }
 async function regenerate(s:any){
-  try { const token=sessionStorage.getItem('somtop.accessToken')||''; const res=await fetch(`/api/v1/admin/qrcodes/seat?roomId=${selectedRoom.value.id}&seatNo=${s.seatNo}&env=${env.value}`,{headers:{Authorization:`Bearer ${token}`}}); if(!res.ok) throw new Error('生成失败'); msg.value=`${s.seatNo} 号位已重新生成`; await loadSeats() } catch(e){ err.value=e instanceof Error?e.message:'生成失败' }
+  try {
+    const r=await http.post<ApiResult<any>>(`/v1/admin/qrcodes/seat?roomId=${selectedRoom.value.id}&seatNo=${s.seatNo}&env=${env.value}`)
+    if(r.code!==0) throw new Error(r.message)
+    msg.value=`${s.seatNo} 号位已重新生成`; await loadSeats()
+  } catch(e){ err.value=e instanceof Error?e.message:'生成失败' }
 }
 function downloadSeat(s:any){
   const blob=seatBlobs.value[s.seatNo]; if(!blob) return
@@ -120,6 +150,10 @@ async function copyLink(s:any){
 }
 function shortLink(s:any){ return `s=${11}&t=${selectedRoom.value.tableId||selectedRoom.value.id}&p=${s.seatNo}` }
 onMounted(load)
+onBeforeUnmount(() => {
+  revokeSeatImages()
+  if(boothQrImage.value) URL.revokeObjectURL(boothQrImage.value)
+})
 </script>
 
 <template>

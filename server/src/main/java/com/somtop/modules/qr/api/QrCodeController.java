@@ -42,8 +42,14 @@ public class QrCodeController {
     @PreAuthorize("@perm.has('battle:view')")
     public ResponseEntity<byte[]> seat(@RequestParam Long roomId, @RequestParam Integer seatNo,
                                         @RequestParam(required = false) String env) {
-        qr.ensureSeatCode(roomId, seatNo, env);
         return ResponseEntity.ok().contentType(MediaType.IMAGE_PNG).body(qr.seatPng(roomId, seatNo));
+    }
+
+    @PostMapping("/seat")
+    @PreAuthorize("@perm.has('battle:create')")
+    public ApiResult<Map<String, String>> generateSeat(@RequestParam Long roomId, @RequestParam Integer seatNo,
+                                                        @RequestParam(required = false) String env) {
+        return ApiResult.ok(Map.of("url", qr.ensureSeatCode(roomId, seatNo, env)));
     }
 
     @GetMapping("/room/{roomId}/seats")

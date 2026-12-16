@@ -21,12 +21,18 @@ import java.io.ByteArrayOutputStream;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 @Service
 public class QrCodeService {
     private final JdbcTemplate jdbc;
     private final String h5BaseUrl;
     private final String defaultEnv;
+    private final Map<String, CachedPng> pngCache = new ConcurrentHashMap<>();
+    private static final int PNG_CACHE_MAX = 2000;
+    private static final long PNG_CACHE_TTL_MS = 60L * 60 * 1000;
+
+    private record CachedPng(byte[] bytes, long expiresAt) {}
 
     public QrCodeService(JdbcTemplate jdbc,
                          @Value("${somtop.h5.base-url:http://localhost:5276}") String h5BaseUrl,
@@ -88,6 +94,11 @@ public class QrCodeService {
     public byte[] storePng() { return png(storeUrl(), 320); }
 
     public byte[] seatPng(Long roomId, Integer seatNo) {
+        Map<String, Object> room = room(roomId);
+        int seatCount = ((Number) room.get("seatCount")).intValue();
+        if (seatNo == null || seatNo < 1 || seatNo > seatCount) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "座位号超出范围");
+        }
         return png(seatUrl(roomId, seatNo), 320);
     }
 
@@ -143,6 +154,20 @@ public class QrCodeService {
     public String getDefaultEnv() { return defaultEnv; }
 
     public byte[] png(String content, int size) {
+        String cacheKey = size + ":" + content;
+        long now = System.currentTimeMillis();
+        CachedPng cached = pngCache.get(cacheKey);
+        if (cached != null && cached.expiresAt() > now) return cached.bytes();
+        byte[] bytes = renderPng(content, size);
+        if (pngCache.size() >= PNG_CACHE_MAX) {
+            pngCache.entrySet().removeIf(entry -> entry.getValue().expiresAt() <= now);
+            if (pngCache.size() >= PNG_CACHE_MAX) pngCache.clear();
+        }
+        pngCache.put(cacheKey, new CachedPng(bytes, now + PNG_CACHE_TTL_MS));
+        return bytes;
+    }
+
+    private byte[] renderPng(String content, int size) {
         try {
             Map<EncodeHintType, Object> hints = new HashMap<>();
             hints.put(EncodeHintType.CHARACTER_SET, "UTF-8");

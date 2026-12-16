@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { http, type ApiResult } from '@somtop/api-client'
+import { getQrBlob, setQrBlob } from './qrCache'
 const d = ref<any>({})
 const emit = defineEmits<{ (e:'navigate', view:'orders'|'battles', status?:number):void }>()
 const msg = ref('')
@@ -31,14 +32,21 @@ async function changeLogo() {
   const url = window.prompt('门店 Logo 图片 URL（可先上传到 /uploads）', d.value.store?.logoUrl || ''); if (url === null) return
   try { const r = await http.put<ApiResult<any>>('/v1/admin/store-logo', { logoUrl: url }); if (r.code !== 0) throw new Error(r.message); d.value.store.logoUrl = url; msg.value = 'Logo 已更新'; setTimeout(() => msg.value = '', 1600) } catch (e) { err.value = e instanceof Error ? e.message : '保存失败' }
 }
-async function loadQr() {
+async function loadQr(force = false) {
+  const storeId = d.value.store?.id || sessionStorage.getItem('somtop.storeId') || '0'
+  const cacheKey = `store:${storeId}`
   try {
-    const token = sessionStorage.getItem('somtop.accessToken') || ''
-    const res = await fetch('/api/v1/admin/qrcodes/store', { headers: { Authorization: `Bearer ${token}` } })
-    if (!res.ok) throw new Error('二维码生成失败')
-    qrBlob.value = await res.blob()
+    let blob = force ? undefined : getQrBlob(cacheKey)
+    if (!blob) {
+      const token = sessionStorage.getItem('somtop.accessToken') || ''
+      const res = await fetch('/api/v1/admin/qrcodes/store', { headers: { Authorization: `Bearer ${token}` } })
+      if (!res.ok) throw new Error('二维码生成失败')
+      blob = await res.blob()
+      setQrBlob(cacheKey, blob)
+    }
+    qrBlob.value = blob
     if (qrObjectUrl.value) URL.revokeObjectURL(qrObjectUrl.value)
-    qrObjectUrl.value = URL.createObjectURL(qrBlob.value)
+    qrObjectUrl.value = URL.createObjectURL(blob)
   } catch (e) { err.value = e instanceof Error ? e.message : '二维码生成失败' }
 }
 function downloadQr() {
@@ -66,6 +74,7 @@ const metricIcons: Record<string,string> = {
 function metricIcon(name:string){ return metricIcons[name] || metricIcons.users }
 function money(c: number | undefined) { return '¥' + ((c || 0) / 100).toFixed(2) }
 onMounted(async () => { await load(); await loadQr() })
+onBeforeUnmount(() => { if (qrObjectUrl.value) URL.revokeObjectURL(qrObjectUrl.value) })
 </script>
 
 <template>
@@ -93,7 +102,7 @@ onMounted(async () => { await load(); await loadQr() })
         <div class="st-panel-head"><div class="st-kicker">门店二维码</div><span class="st-tiny">H5 版</span></div>
         <div class="qr-box"><img v-if="qrObjectUrl" :src="qrObjectUrl" alt="门店二维码" class="qr-img" /><div v-else class="st-tiny" style="color:#666;padding:30px">生成中…</div></div>
         <div class="st-tiny" style="text-align:center;margin-top:8px">扫码进入当前门店</div>
-        <div class="st-inline" style="justify-content:center;margin-top:8px"><button class="st-btn ghost sm" @click="loadQr">重新生成</button><button class="st-btn ghost sm" @click="downloadQr">下载</button></div>
+        <div class="st-inline" style="justify-content:center;margin-top:8px"><button class="st-btn ghost sm" @click="loadQr(true)">重新生成</button><button class="st-btn ghost sm" @click="downloadQr">下载</button></div>
       </div>
 
       <div class="st-panel mode-panel">
