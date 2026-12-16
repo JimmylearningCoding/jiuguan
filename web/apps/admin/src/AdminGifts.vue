@@ -25,7 +25,7 @@ const productUnitOptions = computed(()=>{ const base=['枚','个','份','瓶','�
 const giftRows = computed(()=>gifts.value.filter(g=>Number(g.status)===(cat.value==='active'?1:0) && (!category.value || (g.category||'GENERAL')===category.value)))
 function contentOptions(type:string){ if(type==='PHYSICAL') return products.value.map(p=>({value:p.id,label:`${p.name}（${p.unit||'件'}）`})); return items.value.filter(i=>i.itemType===type).map(i=>({value:i.id,label:i.name})) }
 function contentUnit(c:any){ if(c.rewardType==='GAME_CARD') return '张'; if(c.rewardType==='DRINK_CARD') return 'Units'; if(c.rewardType==='PHYSICAL') return products.value.find(p=>Number(p.id)===Number(c.rewardItemId))?.unit || '件'; return '' }
-function contentQty(c:any,qty:any){ const n=Number(qty)||0; if(c.rewardType==='DRINK_CARD') return `${(n/1000).toFixed(1)} 张`; if(c.rewardType==='GAME_CARD') return `${n.toLocaleString('zh-CN')} 张`; return `${n.toLocaleString('zh-CN')} ${contentUnit(c)}` }
+function contentQty(c:any,qty:any){ const n=Number(qty)||0; if(c.rewardType==='DRINK_CARD') return `${(n/1000).toFixed(2)} 张`; if(c.rewardType==='GAME_CARD') return `${n.toLocaleString('zh-CN')} 张`; return `${n.toLocaleString('zh-CN')} ${contentUnit(c)}` }
 function contentItemName(c:any){ if(c.rewardType==='PHYSICAL') return products.value.find(p=>Number(p.id)===Number(c.rewardItemId))?.name || '—'; return items.value.find(i=>Number(i.id)===Number(c.rewardItemId))?.name || '—' }
 function giftContentSummary(g:any){ return (g.contents||[]).length ? (g.contents||[]).map((c:any)=>`${contentItemName(c)}×${contentQty(c,c.quantity)}`).join(' / ') : '—' }
 function onContentTypeChange(c:any){ const opts=contentOptions(c.rewardType); c.rewardItemId=opts[0]?.value ?? null; c.quantity = c.rewardType==='DRINK_CARD' ? 1000 : 1 }
@@ -115,7 +115,7 @@ onMounted(load)
       <div v-for="(c,i) in form.contents" :key="i" class="content-row">
         <select v-model="c.rewardType" class="st-select" @change="onContentTypeChange(c)"><option v-for="t in contentTypes" :key="t[0]" :value="t[0]">{{ t[1] }}</option><option v-if="!contentTypes.some(t=>t[0]===c.rewardType)" :value="c.rewardType">{{ typeLabel(c.rewardType) }}（历史）</option></select>
         <select v-model.number="c.rewardItemId" class="st-select wide"><option :value="null">请选择</option><option v-for="o in contentOptions(c.rewardType)" :key="o.value" :value="o.value">{{ o.label }}</option></select>
-        <input v-model.number="c.quantity" type="number" min="1" step="1" class="st-input tiny" placeholder="数量"/>
+        <input v-model.number="c.quantity" type="number" :min="c.rewardType==='DRINK_CARD'?50:1" :step="c.rewardType==='DRINK_CARD'?50:1" class="st-input tiny" placeholder="数量" :title="c.rewardType==='DRINK_CARD'?'酒卡数量按 Units，步频 50 Units':'数量步频 1'"/>
         <span class="content-unit">{{ contentUnit(c) }}<small v-if="c.rewardType==='DRINK_CARD'"> ≈ {{ contentQty(c,c.quantity) }}</small></span>
         <input v-model.number="c.expireDays" type="number" min="0" step="1" class="st-input tiny" placeholder="有效天数"/>
         <button class="st-btn link danger-text" @click="removeContent(i)">删除</button>
