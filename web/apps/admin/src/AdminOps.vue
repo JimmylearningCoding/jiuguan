@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { http, type ApiResult } from '@somtop/api-client'
+import DateTimePicker from '@somtop/ui/src/DateTimePicker.vue'
 const props = defineProps<{ mode: string }>()
 const gifts = ref<any[]>([])
 const products = ref<any[]>([])
@@ -21,7 +22,26 @@ const rows = ref<any[]>([])
 const noticeModal = ref(false)
 const nf = ref({ title:'', type:'NORMAL', body:'', sort:10, enabled:true })
 const err = ref(''); const msg = ref('')
-const date = ref(new Date().toISOString().slice(0,10))
+const closeConfirmOpen = ref(false)
+const closeSubmitting = ref(false)
+const closeError = ref('')
+const financeClosedForSelectedDate = computed(() => finance.value?.date === date.value && !!finance.value?.closed)
+
+function localDateString(value: Date = new Date()) {
+  const y = value.getFullYear()
+  const m = String(value.getMonth() + 1).padStart(2, '0')
+  const d = String(value.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+const date = ref(localDateString())
+
+function shiftFinanceDate(days: number) {
+  const base = date.value ? new Date(`${date.value}T00:00:00`) : new Date()
+  if (Number.isNaN(base.getTime())) return
+  base.setDate(base.getDate() + days)
+  date.value = localDateString(base)
+}
+function setFinanceDateToday() { date.value = localDateString() }
 const issue = ref({ giftId: 1, playerSid: '1005204' })
 const issued = ref<any>(null)
 const modal = ref(false)
@@ -32,7 +52,14 @@ async function load() {
   err.value=''
   try {
     if (props.mode==='gifts') { gifts.value = await get('/v1/gifts'); products.value = await get('/v1/gifts/reward-products') }
-    else if (props.mode==='finance') { finance.value = await get(`/v1/finance/reconciliation?date=${date.value}`); const c:any = await get('/v1/finance/closes?page=1&pageSize=20'); closes.value = c.rows||[] }
+    else if (props.mode==='finance') {
+      const requestedDate = date.value
+      const f = await get(`/v1/finance/reconciliation?date=${requestedDate}`)
+      const c:any = await get('/v1/finance/closes?page=1&pageSize=20')
+      if (requestedDate !== date.value) return
+      finance.value = f
+      closes.value = c.rows||[]
+    }
     else if (props.mode==='rank') rank.value = await get('/v1/rank/overview')
     else if (props.mode==='battles') { const r:any = await get('/v1/battles?page=1&pageSize=50'); battles.value = r.rows||[] }
     else if (props.mode==='catalog') { const r:any = await get('/v1/catalog'); items.value = r.items||[] }
@@ -51,14 +78,53 @@ async function createGift() {
   try { const contents = [{rewardType:gf.value.rewardType,rewardItemId:gf.value.rewardItemId,quantity:gf.value.quantity,expireDays:gf.value.expireDays}]; const r = await http.post<ApiResult<any>>('/v1/gifts',{...gf.value,status:1,contents}); if(r.code!==0) throw new Error(r.message); modal.value=false; msg.value='礼包已创建'; await load() } catch(e){ err.value=e instanceof Error?e.message:'创建失败' }
 }
 async function issueGift() { try { const r = await http.post<ApiResult<any>>(`/v1/gifts/${issue.value.giftId}/issue`,{playerSid:issue.value.playerSid,expireDays:30},{headers:{'Idempotency-Key':`issue:${Date.now()}`}}); if(r.code!==0) throw new Error(r.message); issued.value=r.data; msg.value='已发放'; await load() } catch(e){ err.value=e instanceof Error?e.message:'发放失败' } }
-async function close() { try { const r = await http.post<ApiResult<any>>('/v1/finance/closes',{date:date.value,remark:'后台日结'}); if(r.code!==0) throw new Error(r.message); msg.value='日结完成'; await load() } catch(e){ err.value=e instanceof Error?e.message:'日结失败' } }
+async function openCloseConfirm() {
+  if (closeConfirmOpen.value || closeSubmitting.value) return
+  err.value=''; closeError.value=''
+  if (finance.value.date !== date.value) {
+    await load()
+    if (err.value) return
+  }
+  if (finance.value.date !== date.value) { err.value='请先查询当前日期的对账数据'; return }
+  if (finance.value.closed) { err.value='该营业日已日结'; return }
+  closeConfirmOpen.value = true
+}
+function cancelCloseConfirm() {
+  if (closeSubmitting.value) return
+  closeConfirmOpen.value = false
+  closeError.value = ''
+}
+async function confirmClose() {
+  if (closeSubmitting.value) return
+  const targetDate = finance.value.date || date.value
+  closeSubmitting.value = true
+  closeError.value = ''
+  try {
+    const r = await http.post<ApiResult<any>>('/v1/finance/closes',{date:targetDate,remark:'后台日结'})
+    if (r.code !== 0) throw new Error(r.message)
+    closeConfirmOpen.value = false
+    msg.value = `${targetDate} 日结完成`
+    await load()
+  } catch (e) {
+    closeError.value = e instanceof Error ? e.message : '日结失败'
+  } finally {
+    closeSubmitting.value = false
+  }
+}
 async function csv() { const token=sessionStorage.getItem('somtop.accessToken')||''; const res=await fetch(`/api/v1/finance/export?date=${date.value}`,{headers:{Authorization:`Bearer ${token}`}}); if(!res.ok){err.value='导出失败';return} const b=await res.blob(); const a=document.createElement('a'); a.href=URL.createObjectURL(b); a.download=`finance-${date.value}.csv`; a.click(); URL.revokeObjectURL(a.href) }
 async function createNotice(){ try { const r=await http.post<ApiResult<any>>('/v1/notices',nf.value); if(r.code!==0) throw new Error(r.message); noticeModal.value=false; msg.value='公告已创建'; await load() } catch(e){ err.value=e instanceof Error?e.message:'创建失败' } }
 async function deleteNotice(id:number){ if(!window.confirm('确认删除该公告？')) return; try { const r=await http.delete<ApiResult<any>>('/v1/notices/'+id); if(r.code!==0) throw new Error(r.message); msg.value='公告已删除'; await load() } catch(e){ err.value=e instanceof Error?e.message:'删除失败' } }
 function money(c:number|undefined){return '¥'+((c||0)/100).toFixed(2)}
 function bstatus(s:number){return ({0:'未开始',1:'开放落座',2:'进行中',3:'已结算',4:'已作废'} as any)[s]||'—'}
 function pstatus(s:number){return ({0:'待确认',1:'已确认',2:'已作废',3:'已退款'} as any)[s]||'—'}
-watch(()=>props.mode, load); onMounted(load)
+watch(()=>props.mode, load)
+watch(date, () => {
+  if (props.mode !== 'finance') return
+  closeConfirmOpen.value = false
+  closeError.value = ''
+  load()
+})
+onMounted(load)
 </script>
 
 <template>
@@ -91,11 +157,49 @@ watch(()=>props.mode, load); onMounted(load)
     </template>
 
     <template v-if="mode==='finance'">
-      <div class="st-panel"><div class="st-filterbar"><input v-model="date" type="date" class="st-input" /><button class="st-btn primary" @click="load">查询</button><button class="st-btn ghost" @click="csv">导出 CSV</button><span class="st-spacer"></span><button class="st-btn primary" @click="close">日结</button></div>
+      <div class="st-panel">
+        <div class="st-filterbar finance-filterbar">
+          <div class="finance-date-control">
+            <span class="finance-date-label">对账日期</span>
+            <div class="finance-date-picker"><DateTimePicker v-model="date" mode="date" placeholder="选择对账日期" :clearable="false" /></div>
+            <div class="finance-date-shortcuts">
+              <button type="button" class="st-btn ghost sm" @click="shiftFinanceDate(-1)">前一天</button>
+              <button type="button" class="st-btn ghost sm" @click="setFinanceDateToday">今天</button>
+              <button type="button" class="st-btn ghost sm" @click="shiftFinanceDate(1)">后一天</button>
+            </div>
+          </div>
+          <button class="st-btn primary" @click="load">查询</button>
+          <button class="st-btn ghost" @click="csv">导出 CSV</button>
+          <span class="st-spacer"></span>
+          <button class="st-btn primary" :disabled="financeClosedForSelectedDate" @click="openCloseConfirm">{{ financeClosedForSelectedDate ? '已日结' : '日结' }}</button>
+        </div>
         <div class="st-metrics"><div class="st-metric"><div class="k">毛收款</div><div class="v">{{ money(finance.grossCent) }}</div></div><div class="st-metric"><div class="k">退款</div><div class="v">{{ money(finance.refundCent) }}</div></div><div class="st-metric"><div class="k">净额</div><div class="v">{{ money(finance.netCent) }}</div></div><div class="st-metric"><div class="k">状态</div><div class="v">{{ finance.closed?'已日结':'未日结' }}</div></div></div>
         <table class="st-table"><thead><tr><th>收款方式</th><th>笔数</th><th>金额</th></tr></thead><tbody><tr v-for="m in finance.methods||[]" :key="m.method"><td>{{ m.method }}</td><td>{{ m.count }}</td><td>{{ money(m.amountCent) }}</td></tr></tbody></table>
       </div>
       <div class="st-panel"><div class="st-panel-head"><h2>日结历史</h2></div><table class="st-table"><thead><tr><th>日期</th><th>毛收</th><th>退款</th><th>净额</th><th>状态</th></tr></thead><tbody><tr v-for="c in closes" :key="c.id"><td>{{ c.bizDate }}</td><td>{{ money(c.grossCent) }}</td><td>{{ money(c.refundCent) }}</td><td>{{ money(c.netCent) }}</td><td><span class="st-tag green">已结</span></td></tr></tbody></table></div>
+      <div v-if="closeConfirmOpen" class="st-modal-bg close-confirm-bg" role="dialog" aria-modal="true" aria-labelledby="close-confirm-title" @click.self="cancelCloseConfirm">
+        <div class="st-modal close-confirm-modal">
+          <div class="st-panel-head">
+            <div><h2 id="close-confirm-title">确认日结</h2><span class="st-tiny">请核对营业日数据后再提交</span></div>
+            <button class="st-btn ghost sm" :disabled="closeSubmitting" @click="cancelCloseConfirm">关闭</button>
+          </div>
+          <div class="close-confirm-date">营业日 <b>{{ finance.date || date }}</b></div>
+          <div class="close-confirm-grid">
+            <div><span>毛收款</span><b>{{ money(finance.grossCent) }}</b></div>
+            <div><span>退款</span><b>{{ money(finance.refundCent) }}</b></div>
+            <div><span>净额</span><b>{{ money(finance.netCent) }}</b></div>
+            <div><span>订单数</span><b>{{ finance.orderCount ?? 0 }}</b></div>
+            <div><span>收款笔数</span><b>{{ finance.paymentCount ?? 0 }}</b></div>
+            <div><span>退款笔数</span><b>{{ finance.refundCount ?? 0 }}</b></div>
+          </div>
+          <p class="close-confirm-note">日结会生成该营业日的结算记录；生成后该日期不能重复日结。请确认线下 POS、现金、转账、酒卡等记录已经核对。</p>
+          <p v-if="closeError" class="st-notice red" role="alert">{{ closeError }}</p>
+          <div class="close-confirm-actions">
+            <button class="st-btn ghost" :disabled="closeSubmitting" @click="cancelCloseConfirm">取消</button>
+            <button class="st-btn primary" :disabled="closeSubmitting" @click="confirmClose">{{ closeSubmitting ? '日结中…' : '确认日结' }}</button>
+          </div>
+        </div>
+      </div>
     </template>
 
     <template v-if="mode==='rank'">
@@ -121,5 +225,5 @@ watch(()=>props.mode, load); onMounted(load)
 </template>
 
 <style scoped>
-pre.code{background:#0b0b0b;border:1px solid var(--st-border);border-radius:6px;padding:10px;font-size:10px;color:var(--st-text-2);overflow:auto}.st-modal-bg{position:fixed;inset:0;background:#000000c9;backdrop-filter:blur(6px);z-index:50;display:flex;align-items:center;justify-content:center;padding:20px}.st-modal{width:min(560px,100%);background:#111;border:1px solid var(--st-border-2);border-radius:12px;padding:16px}
+.finance-filterbar{align-items:center}.finance-date-control{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.finance-date-label{font-size:11px;color:var(--st-muted);white-space:nowrap}.finance-date-picker{width:180px;flex:0 0 180px}.finance-date-shortcuts{display:flex;gap:4px;flex-wrap:wrap}.st-modal-bg.close-confirm-bg{z-index:120}.st-modal.close-confirm-modal{width:min(500px,100%)}.close-confirm-date{display:flex;justify-content:space-between;align-items:center;background:#0b0b0b;border:1px solid var(--st-border);border-radius:7px;padding:10px 12px;margin:12px 0;color:var(--st-muted);font-size:11px}.close-confirm-date b{color:var(--st-text);font-size:14px}.close-confirm-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.close-confirm-grid>div{display:flex;flex-direction:column;gap:4px;background:#0b0b0b;border:1px solid var(--st-border);border-radius:6px;padding:9px 10px}.close-confirm-grid span{font-size:10px;color:var(--st-muted)}.close-confirm-grid b{font-size:13px;color:var(--st-text)}.close-confirm-note{font-size:11px;line-height:1.7;color:var(--st-muted);background:#1b1510;border:1px solid #4a3a26;border-radius:6px;padding:9px 10px;margin:12px 0 0}.close-confirm-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}@media(max-width:700px){.finance-date-picker{width:160px;flex-basis:160px}.close-confirm-grid{grid-template-columns:1fr 1fr}}pre.code{background:#0b0b0b;border:1px solid var(--st-border);border-radius:6px;padding:10px;font-size:10px;color:var(--st-text-2);overflow:auto}.st-modal-bg{position:fixed;inset:0;background:#000000c9;backdrop-filter:blur(6px);z-index:50;display:flex;align-items:center;justify-content:center;padding:20px}.st-modal{width:min(560px,100%);background:#111;border:1px solid var(--st-border-2);border-radius:12px;padding:16px}
 </style>
