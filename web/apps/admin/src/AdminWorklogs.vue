@@ -7,7 +7,7 @@ import { cacheKey, getPageCache, setPageCache } from './pageCache'
 const rows = ref<any[]>([]); const total = ref(0); const page = ref(1); const pageSize = 20
 const admins = ref<any[]>([])
 const filter = ref<any>({ battleId:'', battleType:'', status:'', gmId:'', start:'', end:'' })
-const loading = ref(false); const err = ref(''); const msg = ref('')
+const loading = ref(false); const err = ref(''); const msg = ref(''); const editErr = ref('')
 const editing = ref(false); const battle = ref<any>(null); const workRows = ref<any[]>([]); const totalMinutes = ref<number|null>(null); const canEdit = ref(false); const saving = ref(false)
 const WORKLOGS_CACHE='worklogs'
 type WorklogsCache={filter:any;page:number;rows:any[];total:number;admins:any[]}
@@ -27,19 +27,19 @@ async function load(){
 }
 function reset(){ filter.value={battleId:'',battleType:'',status:'',gmId:'',start:'',end:''}; page.value=1; load() }
 async function openEdit(r:any){
-  editing.value=true; battle.value=r; workRows.value=[]; totalMinutes.value=null; canEdit.value=false; err.value=''
-  try { const x=await http.get<ApiResult<any>>(`/v1/battles/${r.battleId}/dealer-work-hours`); if(x.code!==0) throw new Error(x.message); battle.value={...r,...x.data}; totalMinutes.value=x.data.totalDurationMinutes; canEdit.value=!!x.data.canEdit; workRows.value=(x.data.rows||[]).map((v:any)=>({...v,durationMinutes:Number(v.durationMinutes)||0})); if(!workRows.value.length) workRows.value.push({dealerId:r.startGmId||null,durationMinutes:0}); if(!canEdit.value) err.value='该比赛无法计算总工时，暂不能编辑'
-  } catch(e){ err.value=e instanceof Error?e.message:'工时加载失败' }
+  editing.value=true; battle.value=r; workRows.value=[]; totalMinutes.value=null; canEdit.value=false; editErr.value=''
+  try { const x=await http.get<ApiResult<any>>(`/v1/battles/${r.battleId}/dealer-work-hours`); if(x.code!==0) throw new Error(x.message); battle.value={...r,...x.data}; totalMinutes.value=x.data.totalDurationMinutes; canEdit.value=!!x.data.canEdit; workRows.value=(x.data.rows||[]).map((v:any)=>({...v,durationMinutes:Number(v.durationMinutes)||0})); if(!workRows.value.length) workRows.value.push({dealerId:r.startGmId||null,durationMinutes:0}); if(!canEdit.value) editErr.value='该比赛无法计算总工时，暂不能编辑'
+  } catch(e){ editErr.value=e instanceof Error?e.message:'工时加载失败' }
 }
 function addRow(){ const used=new Set(workRows.value.map(r=>r.dealerId)); const d=(battle.value?.dealers||[]).find((x:any)=>!used.has(x.id)); workRows.value.push({dealerId:d?.id||null,durationMinutes:0}) }
 function removeRow(i:number){ if(workRows.value.length>1) workRows.value.splice(i,1) }
 const minuteSum=computed(()=>workRows.value.reduce((s,r)=>s+(Number(r.durationMinutes)||0),0))
 async function save(){
   if(!canEdit.value) return
-  if(minuteSum.value!==Number(totalMinutes.value)){ err.value='裁判员工时总和必须等于比赛总时长'; return }
-  if(workRows.value.some(r=>!r.dealerId)){ err.value='请选择裁判员'; return }
-  saving.value=true; err.value=''
-  try { const r=await http.put<ApiResult<any>>(`/v1/battles/${battle.value.battleId}/dealer-work-hours`,{totalDurationMinutes:Number(totalMinutes.value),rows:workRows.value.map(x=>({dealerId:Number(x.dealerId),durationMinutes:Number(x.durationMinutes)||0}))}); if(r.code!==0) throw new Error(r.message); editing.value=false; msg.value='工时已更新'; await load() } catch(e){ err.value=e instanceof Error?e.message:'保存失败' } finally { saving.value=false }
+  if(minuteSum.value!==Number(totalMinutes.value)){ editErr.value='裁判员工时总和必须等于比赛总时长'; return }
+  if(workRows.value.some(r=>!r.dealerId)){ editErr.value='请选择裁判员'; return }
+  saving.value=true; editErr.value=''
+  try { const r=await http.put<ApiResult<any>>(`/v1/battles/${battle.value.battleId}/dealer-work-hours`,{totalDurationMinutes:Number(totalMinutes.value),rows:workRows.value.map(x=>({dealerId:Number(x.dealerId),durationMinutes:Number(x.durationMinutes)||0}))}); if(r.code!==0) throw new Error(r.message); editing.value=false; msg.value='工时已更新'; await load() } catch(e){ editErr.value=e instanceof Error?e.message:'保存失败' } finally { saving.value=false }
 }
 onMounted(async()=>{ const cached=readWorklogsCache(); if(cached) load(); else await load() })
 </script>
@@ -54,7 +54,7 @@ onMounted(async()=>{ const cached=readWorklogsCache(); if(cached) load(); else a
       <div class="st-pagination"><span>Total {{ total }}</span><span>{{ pageSize }}/page</span><button class="st-btn ghost sm" :disabled="page<=1" @click="page--;load()">上一页</button><span>{{ page }} / {{ Math.max(1,Math.ceil(total/pageSize)) }}</span><button class="st-btn ghost sm" :disabled="page*pageSize>=total" @click="page++;load()">下一页</button></div>
     </div>
 
-    <div v-if="editing" class="st-modal-bg" @click.self="editing=false"><div class="st-modal"><div class="st-panel-head"><div><h2>编辑裁判员工时</h2><span class="st-tiny">{{ battle?.roomName }}</span></div><button class="st-btn ghost sm" @click="editing=false">关闭</button></div><div class="hint">每名裁判员单独填写实际工作时长（分钟），可点击增加裁判员新增一行。</div><div class="battle-id">比赛 ID <b>{{ battle?.battleId }}</b></div><div class="work-rows"><div v-for="(r,i) in workRows" :key="i" class="work-row"><span>裁判员</span><select v-model.number="r.dealerId" class="st-select"><option v-for="d in battle?.dealers||[]" :key="d.id" :value="d.id">{{ d.name }} ({{ d.id }})</option></select><span>工作时长</span><input v-model.number="r.durationMinutes" type="number" min="0" class="st-input small" aria-label="工作时长（分钟）"/><span class="unit">分钟</span><button class="st-btn link danger-text" @click="removeRow(i)" :disabled="workRows.length<=1">删除</button></div><button class="st-btn ghost sm" @click="addRow">+ 增加裁判员</button></div><div class="sum">比赛总时长 {{ duration(totalMinutes) }} · 已分配 {{ duration(minuteSum) }}</div><div class="st-inline" style="justify-content:flex-end;margin-top:12px"><button class="st-btn ghost" @click="editing=false">取消</button><button class="st-btn primary" :disabled="!canEdit||saving" @click="save">{{ saving?'保存中…':'保存' }}</button></div></div></div>
+    <div v-if="editing" class="st-modal-bg" @click.self="editing=false"><div class="st-modal"><div class="st-panel-head"><div><h2>编辑裁判员工时</h2><span class="st-tiny">{{ battle?.roomName }}</span></div><button class="st-btn ghost sm" @click="editing=false">关闭</button></div><div class="hint">每名裁判员单独填写实际工作时长（分钟），可点击增加裁判员新增一行。</div><p v-if="editErr" class="st-notice red" role="alert" style="margin:0 0 9px">{{ editErr }}</p><div class="battle-id">比赛 ID <b>{{ battle?.battleId }}</b></div><div class="work-rows"><div v-for="(r,i) in workRows" :key="i" class="work-row"><span>裁判员</span><select v-model.number="r.dealerId" class="st-select"><option v-for="d in battle?.dealers||[]" :key="d.id" :value="d.id">{{ d.name }} ({{ d.id }})</option></select><span>工作时长</span><input v-model.number="r.durationMinutes" type="number" min="0" class="st-input small" aria-label="工作时长（分钟）"/><span class="unit">分钟</span><button class="st-btn link danger-text" @click="removeRow(i)" :disabled="workRows.length<=1">删除</button></div><button class="st-btn ghost sm" @click="addRow">+ 增加裁判员</button></div><div class="sum">比赛总时长 {{ duration(totalMinutes) }} · 已分配 {{ duration(minuteSum) }}</div><div class="st-inline" style="justify-content:flex-end;margin-top:12px"><button class="st-btn ghost" @click="editing=false">取消</button><button class="st-btn primary" :disabled="!canEdit||saving" @click="save">{{ saving?'保存中…':'保存' }}</button></div></div></div>
   </div>
 </template>
 
