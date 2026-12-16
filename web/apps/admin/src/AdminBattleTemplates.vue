@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { http, type ApiResult } from '@somtop/api-client'
+import { cacheKey, getPageCache, setPageCache } from './pageCache'
 
 const props = defineProps<{ request?: any }>()
 const emit = defineEmits<{ (e:'consumed'): void }>()
@@ -15,6 +16,10 @@ const saving = ref(false)
 const msg = ref(''); const err = ref('')
 const form = ref<any>({})
 const cfg = computed(() => form.value.config || {})
+const BATTLE_TEMPLATES_CACHE = 'battle-templates'
+type BattleTemplatesCache = { templates:any[]; items:any[]; rankMode:boolean }
+function readTemplatesCache(){ const c=getPageCache<BattleTemplatesCache>(cacheKey(BATTLE_TEMPLATES_CACHE)); if(!c) return false; templates.value=c.templates||[]; items.value=c.items||[]; rankMode.value=!!c.rankMode; return true }
+function writeTemplatesCache(){ setPageCache(cacheKey(BATTLE_TEMPLATES_CACHE), {templates:templates.value,items:items.value,rankMode:rankMode.value} as BattleTemplatesCache) }
 
 const typeOptions = [
   { value:'SNG', label:'SNG（单桌）', api:3 },
@@ -69,6 +74,7 @@ async function load(){
     templates.value = t.data || []
     if (c.code===0) items.value = c.data.items || []
     try { const rs = await http.get<ApiResult<any>>('/v1/rank/system'); rankMode.value = rs.code===0 && rs.data?.store?.currentMode==='RANK' } catch { rankMode.value=false }
+    writeTemplatesCache()
   } catch(e){ err.value=e instanceof Error?e.message:'加载失败' }
 }
 function blankConfig(){
@@ -216,7 +222,7 @@ function openRequest(){
 function back(){ if(returnToRank.value){ window.dispatchEvent(new CustomEvent('somtop:open-rank-system')) } else { editor.value=false } }
 function goRankSystem(){ window.dispatchEvent(new CustomEvent('somtop:open-rank-system')) }
 watch(()=>props.request,()=>{ if(editor.value) return; openRequest() },{deep:true})
-onMounted(async()=>{ await load(); openRequest() })
+onMounted(async()=>{ const cached=readTemplatesCache(); if(cached){ openRequest(); load() } else { await load(); openRequest() } })
 </script>
 
 <template>

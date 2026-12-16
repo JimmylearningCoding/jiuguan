@@ -11,6 +11,7 @@ import AdminNotices from './AdminNotices.vue'
 import AdminBattleTemplates from './AdminBattleTemplates.vue'
 import AdminBattleRecords from './AdminBattleRecords.vue'
 import AdminGifts from './AdminGifts.vue'
+import { clearPageCache } from './pageCache'
 import AdminRankSystem from './AdminRankSystem.vue'
 import AdminWinePackages from './AdminWinePackages.vue'
 import AdminBusinessData from './AdminBusinessData.vue'
@@ -108,7 +109,7 @@ async function doLogin() {
   try { await login(username.value,password.value,false,tenantCode.value); token.value=sessionStorage.getItem('somtop.accessToken')||''; user.value=await me(); view.value='dashboard'; resetTabs() }
   catch(e){ error.value=e instanceof Error?e.message:'登录失败' } finally { loading.value=false }
 }
-async function doLogout(){ await logout(); token.value=''; user.value=null; tabOrder.value=[]; try{sessionStorage.removeItem(tabStorageKey);sessionStorage.removeItem(activeViewStorageKey)}catch{} }
+async function doLogout(){ clearPageCache(); await logout(); token.value=''; user.value=null; tabOrder.value=[]; try{sessionStorage.removeItem(tabStorageKey);sessionStorage.removeItem(activeViewStorageKey)}catch{} }
 async function switchAccount(){ await doLogout(); username.value=''; password.value=''; view.value='dashboard' }
 function reload(){ window.location.reload() }
 function notificationTime(value:string){ return (value || '').replace('T',' ').slice(0,16) }

@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { http, type ApiResult } from '@somtop/api-client'
 import DateTimePicker from '@somtop/ui/src/DateTimePicker.vue'
+import { cacheKey, getPageCache, setPageCache } from './pageCache'
 
 const props = defineProps<{ initialStatus?: number }>()
 const rows = ref<any[]>([])
@@ -17,6 +18,9 @@ const detailOpen = ref(false); const detail = ref<any>(null); const detailLoadin
 const createOpen = ref(false); const createForm = ref<any>({templateId:0,roomId:0,name:'',openTime:'',startTime:'',rebuyLimit:0})
 const createErr = ref('')
 const workOpen = ref(false); const workBattleId = ref<number|null>(null); const workLogs = ref<any[]>([]); const workEdit = ref<any>(null)
+const BATTLE_RECORDS_CACHE = 'battle-records'
+type BattleRecordsCache = { filters:any; page:number; rows:any[]; total:number; templates:any[]; items:any[]; rooms:any[] }
+function writeRecordsCache(){ setPageCache(cacheKey(BATTLE_RECORDS_CACHE), {filters:{...filters.value},page:page.value,rows:rows.value,total:total.value,templates:templates.value,items:items.value,rooms:rooms.value} as BattleRecordsCache) }
 
 const statusOptions = [
   {value:0,label:'未开始'}, {value:1,label:'开放落座'}, {value:2,label:'进行中'},
@@ -70,6 +74,7 @@ async function load(){
     const r=await http.get<ApiResult<any>>('/v1/battles',{params:p})
     if(r.code!==0) throw new Error(r.message)
     rows.value=r.data.rows||[]; total.value=r.data.total||0
+    writeRecordsCache()
   } catch(e){ err.value=e instanceof Error?e.message:'加载失败' } finally { loading.value=false }
 }
 async function refresh(){
@@ -120,9 +125,28 @@ async function saveCreate(){
 }
 function closeDetail(){ detailOpen.value=false; detail.value=null }
 onMounted(async()=>{
-  if (props.initialStatus !== undefined) filters.value.status = props.initialStatus
-  await load()
-  try { const [t,c,r]=await Promise.all([http.get<ApiResult<any[]>>('/v1/battle-templates'),http.get<ApiResult<any>>('/v1/catalog'),http.get<ApiResult<any[]>>('/v1/rooms')]); if(t.code===0) templates.value=t.data||[]; if(c.code===0) items.value=c.data.items||[]; if(r.code===0) rooms.value=r.data||[] } catch { /* optional filters */ }
+  const cached=getPageCache<BattleRecordsCache>(cacheKey(BATTLE_RECORDS_CACHE))
+  const initialStatus=props.initialStatus
+  let showCached=false
+  if(cached){
+    const statusChanged=initialStatus !== undefined && Number(cached.filters?.status ?? '') !== Number(initialStatus)
+    if(statusChanged){
+      filters.value={...filters.value,...(cached.filters||{}),status:initialStatus}
+      page.value=1
+    } else {
+      filters.value={...cached.filters}
+      page.value=Number(cached.page)||1
+      rows.value=cached.rows||[]
+      total.value=Number(cached.total)||0
+      showCached=true
+    }
+    templates.value=cached.templates||[]
+    items.value=cached.items||[]
+    rooms.value=cached.rooms||[]
+  }
+  if(initialStatus !== undefined) filters.value.status = initialStatus
+  if(showCached) load(); else await load()
+  try { const [t,c,r]=await Promise.all([http.get<ApiResult<any[]>>('/v1/battle-templates'),http.get<ApiResult<any>>('/v1/catalog'),http.get<ApiResult<any[]>>('/v1/rooms')]); if(t.code===0) templates.value=t.data||[]; if(c.code===0) items.value=c.data.items||[]; if(r.code===0) rooms.value=r.data||[]; writeRecordsCache() } catch { /* optional filters */ }
 })
 </script>
 
