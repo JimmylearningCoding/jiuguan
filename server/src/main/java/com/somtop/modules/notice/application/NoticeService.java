@@ -1,12 +1,14 @@
 package com.somtop.modules.notice.application;
 
 import com.somtop.common.api.ErrorCode;
+import com.somtop.modules.audit.application.AuditService;
 import com.somtop.common.context.TenantContext;
 import com.somtop.common.exception.BusinessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.sql.PreparedStatement;
 import java.sql.Statement;
@@ -16,7 +18,8 @@ import java.util.*;
 @Service
 public class NoticeService {
     private final JdbcTemplate jdbc;
-    public NoticeService(JdbcTemplate jdbc) { this.jdbc = jdbc; }
+    private final AuditService auditService;
+    public NoticeService(JdbcTemplate jdbc, AuditService auditService) { this.jdbc = jdbc; this.auditService = auditService; }
 
     public List<Map<String, Object>> list() {
         List<Map<String, Object>> rows = jdbc.queryForList("SELECT id,title,type,image_url AS imgUrl,body1 AS content,body2 AS content2,sort,enabled,expire_at AS expireTime,external_url AS url,remark,created_at AS createdAt FROM mk_notice WHERE tenant_id=? AND store_id=? AND deleted_at IS NULL ORDER BY sort,id", TenantContext.tenantId(), TenantContext.storeId());
@@ -43,7 +46,7 @@ public class NoticeService {
         long id = insert("INSERT INTO mk_notice(tenant_id,store_id,title,type,image_url,body1,body2,sort,enabled,expire_at,external_url,remark) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                 TenantContext.tenantId(), TenantContext.storeId(), title, typeValue(body.get("type")),
                 value(body, "imgUrl", "imageUrl"), value(body, "content", "body1", "body"), value(body, "content2", "body2"),
-                num(body.get("sort"), 0), statusEnabled(body), parseTime(body.get("expireTime") == null ? body.get("expireAt") : body.get("expireTime")),
+                createSort(body), statusEnabled(body), parseTime(body.get("expireTime") == null ? body.get("expireAt") : body.get("expireTime")),
                 value(body, "url", "externalUrl"), value(body, "remark"));
         return Map.of("id", id);
     }
@@ -51,10 +54,54 @@ public class NoticeService {
     public void update(Long id, Map<String, Object> body) {
         int n = jdbc.update("UPDATE mk_notice SET title=?,type=?,image_url=?,body1=?,body2=?,sort=?,enabled=?,expire_at=?,external_url=?,remark=?,updated_at=NOW(3) WHERE id=? AND tenant_id=? AND store_id=? AND deleted_at IS NULL",
                 value(body, "title"), typeValue(body.get("type")), value(body, "imgUrl", "imageUrl"),
-                value(body, "content", "body1", "body"), value(body, "content2", "body2"), num(body.get("sort"), 0),
+                value(body, "content", "body1", "body"), value(body, "content2", "body2"), updateSort(body, id),
                 statusEnabled(body), parseTime(body.get("expireTime") == null ? body.get("expireAt") : body.get("expireTime")),
                 value(body, "url", "externalUrl"), value(body, "remark"), id, TenantContext.tenantId(), TenantContext.storeId());
         if (n == 0) throw new BusinessException(ErrorCode.NOT_FOUND, "公告不存在");
+    }
+
+    private int createSort(Map<String, Object> body) {
+        Object raw = body.get("sort");
+        if (raw != null && !String.valueOf(raw).isBlank()) return num(raw, 0);
+        Integer max = jdbc.queryForObject("SELECT COALESCE(MAX(sort),0) FROM mk_notice WHERE tenant_id=? AND store_id=? AND deleted_at IS NULL",
+                Integer.class, TenantContext.tenantId(), TenantContext.storeId());
+        return (max == null ? 0 : max) + 10;
+    }
+
+    private int updateSort(Map<String, Object> body, Long id) {
+        Object raw = body.get("sort");
+        if (raw != null && !String.valueOf(raw).isBlank()) return num(raw, 0);
+        List<Integer> sorts = jdbc.queryForList("SELECT sort FROM mk_notice WHERE id=? AND tenant_id=? AND store_id=? AND deleted_at IS NULL",
+                Integer.class, id, TenantContext.tenantId(), TenantContext.storeId());
+        if (sorts.isEmpty()) throw new BusinessException(ErrorCode.NOT_FOUND, "公告不存在");
+        Integer current = sorts.get(0);
+        return current == null ? 0 : current;
+    }
+
+    @Transactional
+    public void move(Long id, String direction) {
+        String dir = direction == null ? "" : direction.trim().toUpperCase(Locale.ROOT);
+        if (!"UP".equals(dir) && !"DOWN".equals(dir)) throw new BusinessException(ErrorCode.BAD_REQUEST, "排序方向必须是 UP 或 DOWN");
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT id FROM mk_notice WHERE tenant_id=? AND store_id=? AND deleted_at IS NULL ORDER BY sort,id FOR UPDATE",
+                TenantContext.tenantId(), TenantContext.storeId());
+        int index = -1;
+        for (int i = 0; i < rows.size(); i++) {
+            if (((Number) rows.get(i).get("id")).longValue() == id) { index = i; break; }
+        }
+        if (index < 0) throw new BusinessException(ErrorCode.NOT_FOUND, "公告不存在");
+        int target = index + ("UP".equals(dir) ? -1 : 1);
+        if (target < 0) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "已经是第一个公告，不能再上移");
+        if (target >= rows.size()) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "已经是最后一个公告，不能再下移");
+        List<Long> ids = new ArrayList<>();
+        for (Map<String, Object> row : rows) ids.add(((Number) row.get("id")).longValue());
+        Collections.swap(ids, index, target);
+        for (int i = 0; i < ids.size(); i++) {
+            jdbc.update("UPDATE mk_notice SET sort=?,updated_at=NOW(3) WHERE id=? AND tenant_id=? AND store_id=? AND deleted_at IS NULL",
+                    (i + 1) * 10, ids.get(i), TenantContext.tenantId(), TenantContext.storeId());
+        }
+        auditService.record("NOTICE_REORDER", "NOTICE", id, 1,
+                Map.of("direction", dir, "fromPosition", index + 1, "toPosition", target + 1));
     }
 
     public void delete(Long id) {

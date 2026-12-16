@@ -284,7 +284,7 @@ onUnmounted(()=>{ resetOrderNotificationPolling(false); document.removeEventList
         <AdminOrders v-else-if="view==='bar-orders'" :permissions="user?.permissions || []" live />
         <AdminCatalog v-else-if="view==='item-definitions'" />
         <AdminSeats v-else-if="view==='seats'" />
-        <AdminNotices v-else-if="view==='notices'" />
+        <AdminNotices v-else-if="view==='notices'" :permissions="user?.permissions || []" />
         <AdminBattleTemplates v-else-if="view==='battle-settings'" :request="templateRequest" @consumed="templateRequest=null" />
         <AdminBattleRecords v-else-if="view==='battles'" :key="dashboardBattleStatus ?? 'all'" :initial-status="dashboardBattleStatus" />
         <AdminGifts v-else-if="view==='gifts'" />

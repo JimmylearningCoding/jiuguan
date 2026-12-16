@@ -25,4 +25,10 @@ public class NoticeController {
 
     @DeleteMapping("/{id}") @PreAuthorize("@perm.has('store:update')")
     public ApiResult<Void> delete(@PathVariable Long id) { service.delete(id); return ApiResult.ok(null); }
+
+    @PatchMapping("/{id}/move") @PreAuthorize("@perm.has('store:update')")
+    public ApiResult<Void> move(@PathVariable Long id, @RequestBody Map<String, Object> body) {
+        service.move(id, body == null ? null : String.valueOf(body.get("direction")));
+        return ApiResult.ok(null);
+    }
 }
