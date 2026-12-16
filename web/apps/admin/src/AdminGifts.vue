@@ -28,7 +28,8 @@ function contentUnit(c:any){ if(c.rewardType==='GAME_CARD') return '张'; if(c.r
 function contentQty(c:any,qty:any){ const n=Number(qty)||0; if(c.rewardType==='DRINK_CARD') return `${(n/1000).toFixed(2)} 张`; if(c.rewardType==='GAME_CARD') return `${n.toLocaleString('zh-CN')} 张`; return `${n.toLocaleString('zh-CN')} ${contentUnit(c)}` }
 function contentItemName(c:any){ if(c.rewardType==='PHYSICAL') return products.value.find(p=>Number(p.id)===Number(c.rewardItemId))?.name || '—'; return items.value.find(i=>Number(i.id)===Number(c.rewardItemId))?.name || '—' }
 function giftContentSummary(g:any){ return (g.contents||[]).length ? (g.contents||[]).map((c:any)=>`${contentItemName(c)}×${contentQty(c,c.quantity)}`).join(' / ') : '—' }
-function onContentTypeChange(c:any){ const opts=contentOptions(c.rewardType); c.rewardItemId=opts[0]?.value ?? null; c.quantity = c.rewardType==='DRINK_CARD' ? 1000 : 1 }
+const defaultContentQuantity=(type:string)=>type==='DRINK_CARD' ? 1000 : 1
+function onContentTypeChange(c:any){ const opts=contentOptions(c.rewardType); c.rewardItemId=opts[0]?.value ?? null; c.quantity = defaultContentQuantity(c.rewardType) }
 async function load(){
   err.value=''
   try { const [g,p,c]=await Promise.all([http.get<ApiResult<any[]>>('/v1/gifts'),http.get<ApiResult<any[]>>('/v1/gifts/reward-products'),http.get<ApiResult<any>>('/v1/catalog')]); if(g.code!==0) throw new Error(g.message); gifts.value=g.data||[]; products.value=p.code===0?p.data||[]:[]; items.value=c.code===0?c.data.items||[]:[] } catch(e){ err.value=e instanceof Error?e.message:'加载失败' }
@@ -51,8 +52,8 @@ function closePanel(){ panel.value=null; filter.value={playerSid:'',giftId:'',st
 function prev(){ if(page.value>1){ page.value--; queryPanel() } }
 function next(){ if(page.value*pageSize<total.value){ page.value++; queryPanel() } }
 function openNew(){ editing.value=null; formErr.value=''; form.value={name:'',category:'GENERAL',description:'',iconUrl:'',unit:'份',status:Number(cat.value==='active'),contents:[]}; modal.value=true }
-function openEdit(g:any){ editing.value=g; formErr.value=''; form.value={name:g.name,category:g.category||'GENERAL',description:g.description||'',iconUrl:g.iconUrl||'',unit:g.unit||'份',status:Number(g.status)||0,contents:(g.contents||[]).map((c:any)=>({...c}))}; modal.value=true }
-function addContent(){ const opts=contentOptions('GAME_CARD'); form.value.contents.push({rewardType:'GAME_CARD',rewardItemId:opts[0]?.value ?? null,quantity:1,expireDays:30}) }
+function openEdit(g:any){ editing.value=g; formErr.value=''; form.value={name:g.name,category:g.category||'GENERAL',description:g.description||'',iconUrl:g.iconUrl||'',unit:g.unit||'份',status:Number(g.status)||0,contents:(g.contents||[]).map((c:any)=>({...c,quantity:c.quantity ?? defaultContentQuantity(c.rewardType)}))}; modal.value=true }
+function addContent(){ const opts=contentOptions('GAME_CARD'); form.value.contents.push({rewardType:'GAME_CARD',rewardItemId:opts[0]?.value ?? null,quantity:defaultContentQuantity('GAME_CARD'),expireDays:30}) }
 function removeContent(i:number){ form.value.contents.splice(i,1) }
 function chooseIcon(){ fileInput.value?.click() }
 async function onFile(e:Event){ const f=(e.target as HTMLInputElement).files?.[0]; if(!f)return; const fd=new FormData(); fd.append('file',f); try { const token=sessionStorage.getItem('somtop.accessToken')||''; const res=await fetch('/api/v1/files',{method:'POST',headers:{Authorization:`Bearer ${token}`},body:fd}); const j=await res.json(); if(j.code!==0) throw new Error(j.message); form.value.iconUrl=j.data.url; msg.value='图标已上传' } catch(e){ formErr.value=e instanceof Error?e.message:'上传失败' } }
@@ -121,7 +122,7 @@ onMounted(load)
         <button class="st-btn link danger-text" @click="removeContent(i)">删除</button>
       </div>
       <div v-if="!form.contents.length" class="st-tiny" style="margin-bottom:8px">尚未添加奖励内容</div>
-      <p class="contents-hint">游戏卡按张填写；酒卡按 Units 填写（1000 Units = 1 张）；实物数量单位取自奖励物品。</p>
+      <p class="contents-hint">游戏卡按张填写；酒卡按 Units 填写（1000 Units = 1 张，新增/切换默认 1000 Units）；已有礼包保留原数量；实物数量单位取自奖励物品。</p>
       <p v-if="formErr" class="st-notice red" role="alert">{{ formErr }}</p>
       <button class="st-btn primary" style="width:100%;margin-top:8px" @click="save">保存</button>
     </div></div>
