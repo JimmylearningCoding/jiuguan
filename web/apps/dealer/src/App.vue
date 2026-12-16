@@ -546,8 +546,10 @@ async function openSeating() {
 }
 async function startBattle() {
   const seated = selected.value.players.filter((p:any)=>p.status===1).length
+  const pending = selected.value.players.filter((p:any)=>p.status===5).length
   if (seated < 2) { error.value = '至少 2 人落座才能开局'; return }
-  if (!window.confirm(`确认开始「${selected.value.battle.name}」？目前 ${seated} 人落座，开始后顾客不能自行选座。`)) return
+  const pendingNote = pending ? `；另有 ${pending} 人待付游戏卡，开局时会自动扣卡并确认报名` : ''
+  if (!window.confirm(`确认开始「${selected.value.battle.name}」？目前 ${seated} 人已落座${pendingNote}。开始后顾客不能自行选座。`)) return
   try { await apiPost(`/v1/battles/${selected.value.battle.id}/start`); ok('已开局'); await reloadBattle() } catch (e) { fail(e) }
 }
 async function joinPlayer() {
