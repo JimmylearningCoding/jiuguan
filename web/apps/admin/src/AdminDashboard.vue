@@ -94,7 +94,7 @@ onBeforeUnmount(() => { if (qrObjectUrl.value) URL.revokeObjectURL(qrObjectUrl.v
 
       <div class="st-panel logo-panel">
         <div class="st-kicker">STORE LOGO</div>
-        <div class="logo-box"><img v-if="d.store?.logoUrl" :src="d.store.logoUrl" alt="logo" style="max-height:90px" /><template v-else><div class="brand-mark">S</div><b>听花</b></template></div>
+        <div class="logo-box"><img v-if="d.store?.logoUrl" :src="d.store.logoUrl" alt="logo" style="max-height:90px" /><template v-else><img src="/sr-logo.png" alt="STARRIVER" style="max-height:90px" /></template></div>
         <button class="st-btn ghost sm" @click="changeLogo">修改 Logo</button>
       </div>
 

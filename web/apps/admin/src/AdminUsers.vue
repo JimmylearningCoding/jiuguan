@@ -58,7 +58,7 @@ onUnmounted(()=>{if(messageTimer) clearTimeout(messageTimer)})
 <template>
   <div class="system-page">
     <p v-if="msg" class="st-notice green" style="margin-bottom:10px">{{ msg }}</p><p v-if="err" class="st-notice red" style="margin-bottom:10px">{{ err }}</p>
-    <div class="system-head"><div><h1>用户列表</h1><p>听花酒馆（桥南店）的后台与荷官端共用账号</p></div><div class="head-actions"><button class="st-btn ghost" @click="exportCsv">↓ 导出</button><button v-if="canCreate" class="st-btn primary" @click="openNew">+ 新增用户</button></div></div>
+    <div class="system-head"><div><h1>用户列表</h1><p>星河酒馆的后台与荷官端共用账号</p></div><div class="head-actions"><button class="st-btn ghost" @click="exportCsv">↓ 导出</button><button v-if="canCreate" class="st-btn primary" @click="openNew">+ 新增用户</button></div></div>
     <div class="system-card">
       <div class="filter-band"><input v-model="filter.username" class="sys-input" placeholder="用户名" @input="changeFilter" @keyup.enter="load"/><input v-model="filter.nickname" class="sys-input" placeholder="昵称" @input="changeFilter" @keyup.enter="load"/><button class="st-btn primary query-btn" @click="load">查询</button></div>
       <div class="table-scroll"><table class="sys-table user-table"><thead><tr><th style="width:90px">ID</th><th>用户名</th><th>昵称</th><th>角色</th><th style="width:150px">状态</th><th>登录 IP</th><th>登录时间</th><th style="width:250px">操作</th></tr></thead><tbody>

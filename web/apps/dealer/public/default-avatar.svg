@@ -9,5 +9,5 @@
   <circle cx="128" cy="128" r="116" fill="none" stroke="#c9aa6e" stroke-width="4" opacity=".8"/>
   <path d="M128 44c15 23 44 37 44 70 0 24-19 43-44 43s-44-19-44-43c0-33 29-47 44-70z" fill="#e7c889" opacity=".95"/>
   <path d="M107 158c4 16 10 28 21 40 11-12 17-24 21-40" fill="#e7c889" opacity=".95"/>
-  <text x="128" y="225" text-anchor="middle" fill="#c9aa6e" font-family="Georgia,serif" font-size="22" letter-spacing="4">SOMTOP</text>
+  <text x="128" y="225" text-anchor="middle" fill="#c9aa6e" font-family="Georgia,serif" font-size="18" letter-spacing="2.5">STARRIVER</text>
 </svg>

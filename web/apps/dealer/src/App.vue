@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { http, login, logout, me, newUuid, switchStore, type ApiResult } from '@somtop/api-client'
 import DateTimePicker from '@somtop/ui/src/DateTimePicker.vue'
 const token = ref(sessionStorage.getItem('somtop.accessToken') || '')
-const account = ref({ tenantCode: 'somtop', username: localStorage.getItem('somtop.dealer.username') || '', password: '' })
+const account = ref({ tenantCode: 'starriver', username: localStorage.getItem('somtop.dealer.username') || '', password: '' })
 const rememberUsername = ref(localStorage.getItem('somtop.dealer.remember') === '1')
 const profile = ref<any>(null)
 const tab = ref<'matches' | 'orders' | 'players' | 'packages' | 'gifts' | 'overview'>('matches')
@@ -927,8 +927,8 @@ onBeforeUnmount(() => {
 
 <template>
   <div v-if="!token" class="login">
-    <div class="login-brand"><div class="brand-mark">S</div><div><b>SOMTOP</b><small>DEALER CONSOLE</small></div></div>
-    <div class="st-kicker">SOMTOP · DEALER</div><h1>上头管理端</h1><p>SOMTOP · 荷官现场工作台</p>
+    <div class="login-brand"><div class="brand-mark">S</div><div><b>STARRIVER</b><small>DEALER CONSOLE</small></div></div>
+    <div class="st-kicker">STARRIVER · DEALER</div><h1>STARRIVER 管理端</h1><p>STARRIVER · 荷官现场工作台</p>
     <input v-model="account.username" autocomplete="username" placeholder="请输入账号" @keyup.enter="doLogin" />
     <input v-model="account.password" autocomplete="current-password" type="password" placeholder="请输入密码" @keyup.enter="doLogin" />
     <p v-if="!online" class="offline-banner" role="status">网络已断开：登录与业务写操作已暂停，恢复后可重试。</p>

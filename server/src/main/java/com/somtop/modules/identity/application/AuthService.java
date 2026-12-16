@@ -52,8 +52,10 @@ public class AuthService {
     }
 
     public SessionResult login(StaffLoginRequest req, HttpServletRequest http) {
-        String tenantCode = req.tenantCode() == null || req.tenantCode().isBlank() ? "somtop" : req.tenantCode().trim();
+        String tenantCode = req.tenantCode() == null || req.tenantCode().isBlank() ? "starriver" : req.tenantCode().trim();
         TenantEntity tenant = tenantMapper.findByCode(tenantCode);
+        // 兼容旧版客户端/凭据中仍使用 somtop 登录码；迁移后正式登录码为 starriver。
+        if (tenant == null && "somtop".equalsIgnoreCase(tenantCode)) tenant = tenantMapper.findByCode("starriver");
         if (tenant == null || tenant.status == null || tenant.status != 1) {
             throw new BusinessException(ErrorCode.UNAUTHORIZED, "租户不存在或已停用");
         }

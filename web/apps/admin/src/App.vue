@@ -21,7 +21,7 @@ import AdminUsers from './AdminUsers.vue'
 import AdminRoles from './AdminRoles.vue'
 
 const token = ref(sessionStorage.getItem('somtop.accessToken') || '')
-const username = ref(''); const password = ref(''); const tenantCode = ref('somtop')
+const username = ref(''); const password = ref(''); const tenantCode = ref('starriver')
 const error = ref(''); const loading = ref(false); const user = ref<any>(null)
 const view = ref('dashboard')
 const assetSid = ref('')
@@ -230,23 +230,25 @@ onUnmounted(()=>{ resetOrderNotificationPolling(false); document.removeEventList
 
 <template>
   <div v-if="!token" class="login-wrap">
-    <div class="login-brand"><div class="st-brand-mark">S</div><div><b>SOMTOP</b><small>MANAGER CONSOLE</small></div></div>
-    <form class="login-card" @submit.prevent="doLogin">
-      <div class="st-kicker">SOMTOP · MANAGER</div><h1>管理后台</h1><p class="st-muted">听花酒馆 · 单店经营与财务</p>
-      <label>租户码<input v-model="tenantCode" class="st-input" autocomplete="organization" /></label>
-      <label>账号<input v-model="username" class="st-input" autocomplete="username" /></label>
-      <label>密码<input v-model="password" class="st-input" type="password" autocomplete="current-password" /></label>
-      <p v-if="error" class="st-notice red">{{ error }}</p>
-      <button class="st-btn primary login-btn" :disabled="loading">{{ loading?'登录中…':'登录' }}</button>
-      <div class="login-foot">生产账号请从云服务器 /home/admin/somtop-prod-credentials.txt 获取</div>
-    </form>
+    <div class="login-panel">
+      <div class="login-brand"><img class="brand-logo" src="/sr-logo.png" alt="STARRIVER" /><small>MANAGER CONSOLE</small></div>
+      <form class="login-card" @submit.prevent="doLogin">
+        <div class="st-kicker">STARRIVER · MANAGER</div><h1>管理后台</h1><p class="st-muted">星河酒馆 · 单店经营与财务</p>
+        <label>租户码<input v-model="tenantCode" class="st-input" autocomplete="organization" /></label>
+        <label>账号<input v-model="username" class="st-input" autocomplete="username" /></label>
+        <label>密码<input v-model="password" class="st-input" type="password" autocomplete="current-password" /></label>
+        <p v-if="error" class="st-notice red">{{ error }}</p>
+        <button class="st-btn primary login-btn" :disabled="loading">{{ loading?'登录中…':'登录' }}</button>
+        <div class="login-foot">生产账号请从云服务器凭据文件获取</div>
+      </form>
+    </div>
   </div>
 
   <div v-else class="st-shell">
     <aside class="st-sidebar">
-      <div class="st-brand"><div class="st-brand-mark">S</div><div><b>SOMTOP</b><small>MANAGER</small></div></div>
+      <div class="st-brand"><img class="brand-logo" src="/sr-logo.png" alt="STARRIVER" /><small>MANAGER</small></div>
       <div class="st-store-switch" role="button" tabindex="0" :aria-expanded="storeMenuOpen" @click="storeMenuOpen=!storeMenuOpen" @keydown.enter.prevent="storeMenuOpen=!storeMenuOpen">
-        <span>{{ store?.name || '听花酒馆（桥南店）' }}</span><b>⌄</b>
+        <span>{{ store?.name || '星河酒馆' }}</span><b>⌄</b>
         <div v-if="storeMenuOpen" class="st-store-menu" @click.stop>
           <button v-for="s in (user?.stores || [])" :key="s.id" :class="{on:Number(s.id)===Number(store?.id)}" @click="switchAdminStore(s.id)">
             <span>{{ s.name }}</span><small>{{ s.address || '当前租户门店' }}</small>
@@ -264,7 +266,7 @@ onUnmounted(()=>{ resetOrderNotificationPolling(false); document.removeEventList
 
     <main class="st-main">
       <div class="st-topbar">
-        <div class="st-crumb"><span>门店</span><b>{{ store?.name || '听花酒馆' }}</b><span class="st-tiny">/ {{ titleMap[view] }}</span></div>
+        <div class="st-crumb"><span>门店</span><b>{{ store?.name || '星河酒馆' }}</b><span class="st-tiny">/ {{ titleMap[view] }}</span></div>
         <div class="st-top-actions"><button class="st-btn ghost sm" @click="reload">刷新</button><div class="st-avatar">{{ (user?.user?.displayName || '曼').slice(0,1) }}</div><span class="st-tiny">{{ user?.user?.displayName || '曼城' }} · {{ roleLabel }}</span><button class="st-btn ghost sm" @click="switchAccount">切换账号</button><button class="st-btn ghost sm" @click="doLogout">退出</button></div>
       </div>
       <div class="st-page-tabs" role="tablist" aria-label="已打开页面">
@@ -274,7 +276,7 @@ onUnmounted(()=>{ resetOrderNotificationPolling(false); document.removeEventList
         </button>
       </div>
       <div class="st-content">
-        <div v-if="view!=='users' && view!=='roles'" class="st-page-head"><div><div class="st-kicker">SOMTOP · MANAGER</div><h1>{{ titleMap[view] }}</h1><p>{{ subtitle[view] }}</p></div>
+        <div v-if="view!=='users' && view!=='roles'" class="st-page-head"><div><div class="st-kicker">STARRIVER · MANAGER</div><h1>{{ titleMap[view] }}</h1><p>{{ subtitle[view] }}</p></div>
           <div class="actions" id="page-actions"></div>
         </div>
         <AdminDashboard v-if="view==='dashboard'" @navigate="openDashboardTarget" />
@@ -318,9 +320,9 @@ onUnmounted(()=>{ resetOrderNotificationPolling(false); document.removeEventList
 </template>
 
 <style scoped>
-.login-wrap{min-height:100vh;display:grid;place-items:center;padding:30px;position:relative;z-index:1;background:radial-gradient(60% 80% at 50% 0%,#2a1114,#050505 70%)}
-.login-brand{position:absolute;top:28px;left:34px;display:flex;align-items:center;gap:10px}.login-brand b{display:block;font-size:13px;letter-spacing:.16em}.login-brand small{display:block;font-family:var(--st-mono);font-size:8px;color:var(--st-muted-2);letter-spacing:.18em}
-.login-card{width:380px;background:#111;border:1px solid var(--st-border);border-radius:12px;padding:30px;box-shadow:0 30px 80px #0008}.login-card h1{font-size:28px;margin:8px 0 2px}.login-card p{font-size:12px;margin:4px 0}
+.login-wrap{min-height:100vh;display:flex;align-items:center;justify-content:flex-end;padding:30px 7vw;position:relative;z-index:1;background:linear-gradient(90deg,rgba(0,0,0,.06) 0%,rgba(0,0,0,.30) 38%,rgba(0,0,0,.78) 62%,rgba(0,0,0,.92) 100%),url('/sr-login.jpg') left center/cover no-repeat}
+.login-panel{width:min(380px,100%);display:flex;flex-direction:column;gap:16px}.login-brand{display:flex;align-items:center;gap:12px}.login-brand .brand-logo{width:150px;height:auto;display:block}.login-brand small{font-family:var(--st-mono);font-size:8px;color:var(--st-muted-2);letter-spacing:.18em}.st-brand .brand-logo{height:38px;width:auto;display:block}
+.login-card{width:100%;background:#111;border:1px solid var(--st-border);border-radius:12px;padding:30px;box-shadow:0 30px 80px #0008}.login-card h1{font-size:28px;margin:8px 0 2px}.login-card p{font-size:12px;margin:4px 0}
 .login-card label{display:block;font-size:11px;color:var(--st-muted);margin-top:14px}.login-card .st-input{width:100%;margin-top:5px;height:38px}.login-btn{width:100%;margin-top:18px;height:40px}.login-foot{margin-top:14px;text-align:center;font-size:10px;color:var(--st-muted-2)}
 .st-page-tabs{display:flex;align-items:stretch;gap:2px;min-height:40px;padding:0 16px;background:#0b0b0c;border-bottom:1px solid var(--st-border);overflow-x:auto;overflow-y:hidden;scrollbar-width:thin}.st-page-tab{display:inline-flex;align-items:center;gap:7px;padding:0 13px;border:0;border-bottom:2px solid transparent;background:transparent;color:#8f8880;font-size:13px;white-space:nowrap;cursor:pointer;transition:color .15s,background .15s}.st-page-tab:hover{color:#e8e2d8;background:#151516}.st-page-tab.on{color:#f1cf78;border-bottom-color:var(--st-accent);background:#151311}.st-tab-home{font-size:15px;line-height:1}.st-tab-close{display:inline-grid;place-items:center;width:16px;height:16px;border-radius:3px;color:#756e66;font-size:14px;line-height:1}.st-tab-close:hover{background:#332a2a;color:#f0b3b3}
 .st-store-switch{position:relative;cursor:pointer}.st-store-menu{position:absolute;top:calc(100% + 6px);left:0;right:0;z-index:30;background:#111;border:1px solid var(--st-border-2);border-radius:8px;padding:4px;box-shadow:0 12px 30px #000a}.st-store-menu button{display:flex;flex-direction:column;align-items:flex-start;gap:1px;width:100%;border:0;background:transparent;color:var(--st-text-2);text-align:left;padding:7px 8px;border-radius:5px;font-size:12px}.st-store-menu button:hover,.st-store-menu button.on{background:var(--st-accent-soft);color:#fff}.st-store-menu button small{font-size:9px;color:var(--st-muted-2)}.st-store-menu-error{font-size:10px;color:#f08a8f;margin:5px 8px 3px}.st-store-menu-empty{font-size:10px;color:var(--st-muted-2);margin:5px 8px 3px}
@@ -333,4 +335,5 @@ onUnmounted(()=>{ resetOrderNotificationPolling(false); document.removeEventList
 .order-toast-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;border-top:1px solid #261e1c;margin-top:7px;padding-top:6px;font-size:10px;color:#8e7f74}.order-toast-foot .st-btn{min-height:26px;padding:3px 8px;font-size:11px}
 @keyframes order-toast-in{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
 @media(max-width:650px){.order-toast-stack{top:70px;right:10px;left:10px;width:auto;max-height:calc(100vh - 82px)}}
+@media(max-width:800px){.login-wrap{justify-content:center;padding:24px;background:linear-gradient(rgba(0,0,0,.55),rgba(0,0,0,.78)),url('/sr-login.jpg') center/cover no-repeat}.login-panel{width:min(380px,100%)}}
 </style>

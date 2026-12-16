@@ -37,7 +37,7 @@ onMounted(async()=>{start.value=monthStart();end.value=today(); const cached=rea
   <div>
     <p v-if="msg" class="st-notice green" style="margin-bottom:10px">{{ msg }}</p><p v-if="err" class="st-notice red" style="margin-bottom:10px">{{ err }}</p>
     <div class="st-panel">
-      <div class="st-panel-head"><div><h2>报表导出</h2><span class="st-tiny">听花酒馆（桥南店） · 门店经营与兑付对账</span></div><button class="st-btn ghost sm" @click="load">刷新报表</button></div>
+      <div class="st-panel-head"><div><h2>报表导出</h2><span class="st-tiny">星河酒馆 · 门店经营与兑付对账</span></div><button class="st-btn ghost sm" @click="load">刷新报表</button></div>
       <div class="intro">按需筛选，一键下载 Excel<br/><span>日期按北京时间计算，包含结束日全天。每份文件的第二个工作表「报表说明」列出筛选条件、统计规则和全部表头释义。</span></div>
       <div class="report-list"><div v-for="(r,i) in reports" :key="r.key" class="report-card">
         <div class="report-top"><div class="num">{{ String(i+1).padStart(2,'0') }}</div><div class="report-title"><h3>{{ r.title }}</h3><p>{{ r.description }}</p></div><span class="xlsx">.XLSX</span></div>

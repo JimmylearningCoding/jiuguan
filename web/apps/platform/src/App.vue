@@ -13,15 +13,15 @@ onMounted(async()=>{ if(token.value){ try{ user.value=await me(true) }catch{ doL
 
 <template>
   <div v-if="!token" class="login-wrap">
-    <div class="login-brand"><div class="st-brand-mark">P</div><div><b>SOMTOP</b><small>PLATFORM OPS</small></div></div>
-    <form class="login-card" @submit.prevent="doLogin"><div class="st-kicker">SOMTOP · PLATFORM OPS</div><h1>平台运营端</h1><p class="st-muted">超级管理员 · 租户/门店/套餐/授权/审计</p>
+    <div class="login-brand"><div class="st-brand-mark">P</div><div><b>STARRIVER</b><small>PLATFORM OPS</small></div></div>
+    <form class="login-card" @submit.prevent="doLogin"><div class="st-kicker">STARRIVER · PLATFORM OPS</div><h1>平台运营端</h1><p class="st-muted">超级管理员 · 租户/门店/套餐/授权/审计</p>
       <label>账号<input v-model="username" class="st-input" autocomplete="username" /></label><label>密码<input v-model="password" class="st-input" type="password" autocomplete="current-password" /></label>
       <p v-if="error" class="st-notice red">{{ error }}</p><button class="st-btn primary login-btn" :disabled="loading">{{ loading?'登录中…':'登录' }}</button><div class="login-foot">平台账号使用账号密码登录；MFA 当前暂时关闭</div>
     </form>
   </div>
   <div v-else class="st-shell">
     <aside class="st-sidebar">
-      <div class="st-brand"><div class="st-brand-mark">P</div><div><b>SOMTOP</b><small>PLATFORM OPS</small></div></div>
+      <div class="st-brand"><div class="st-brand-mark">P</div><div><b>STARRIVER</b><small>PLATFORM OPS</small></div></div>
       <div class="st-store-switch"><span>全平台</span><b>⌄</b></div>
       <div class="st-side-group"><div class="label">PLATFORM</div><a v-for="k in ['dashboard','tenants','stores','onboarding']" :key="k" :class="{on:view===k}" @click="view=k">{{ titles[k] }}</a></div>
       <div class="st-side-group"><div class="label">BILLING & CONFIG</div><a v-for="k in ['plans','features','templates']" :key="k" :class="{on:view===k}" @click="view=k">{{ titles[k] }}</a></div>

@@ -1,6 +1,6 @@
-# SOMTOP「上头酒馆」复刻工程
+# STARRIVER 星河酒馆四端系统
 
-Java 17 + Spring Boot 3.3 + Vue 3 的 SOMTOP 四端复刻系统：管理后台、平台运营、荷官 H5、顾客 H5。  
+Java 17 + Spring Boot 3.3 + Vue 3 的 STARRIVER 四端系统：管理后台、平台运营、荷官 H5、顾客 H5。  
 本 README 面向**第一次拿到代码、需要在本地部署运行**的同学。
 
 - 代码仓库：<https://github.com/JimmylearningCoding/jiuguan>

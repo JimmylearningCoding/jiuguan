@@ -1,4 +1,4 @@
-/* SOMTOP dealer H5 service worker：静态缓存优先；API 永远走网络。 */
+/* STARRIVER dealer H5 service worker：静态缓存优先；API 永远走网络。 */
 const CACHE = 'somtop-dealer-v1'
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(['/', '/index.html', '/manifest.webmanifest'])).then(() => self.skipWaiting()))
