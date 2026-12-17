@@ -32,7 +32,7 @@ const clockPage = ref(false)
 const clockState = ref<any>(null)
 const clockFetchedAt = ref(0)
 const clockSubmitting = ref(false)
-let battleTouchStart: { x: number; y: number } | null = null
+let battleTouchStart: { x: number; y: number; pullToRefresh: boolean } | null = null
 const assignmentBoard = ref<any>({ assignments: [], operations: [], audits: [] })
 const movePlans = ref<any[]>([])
 const planSourceId = ref(0)
@@ -73,6 +73,8 @@ const consumptionRanking = ref<any[]>([])
 const rankingPage = ref(1)
 const keyword = ref('')
 const statusFilter = ref<number | undefined>(0)
+const refreshingMatches = ref(false)
+let matchRequest: { token: string; status: number | undefined; pending: Promise<void> } | undefined
 const playerAction = ref<any>(null)
 const playerPackageConfirm = ref<any>(null)
 const playerPackageMethod = ref<'POS_QR'|'POS_CARD'>('POS_QR')
@@ -130,20 +132,37 @@ function showClockPage() {
   loadClock().catch(fail)
 }
 function onBattleTouchStart(event: TouchEvent) {
+  battleTouchStart = null
   const target = event.target as HTMLElement
-  battleTouchStart = tab.value === 'matches' && !!selected.value
-    && !target.closest('.modal-bg,.bottom,.return-table,input,select,textarea')
-    ? { x: event.changedTouches[0].clientX, y: event.changedTouches[0].clientY } : null
+  if (tab.value !== 'matches' || event.touches.length !== 1
+    || target.closest('.modal-bg,.bottom,.return-table,input,select,textarea')) return
+  const pullToRefresh = !selected.value && window.scrollY <= 0
+  if (!selected.value && !pullToRefresh) return
+  const { clientX, clientY } = event.changedTouches[0]
+  battleTouchStart = { x: clientX, y: clientY, pullToRefresh }
+}
+function onBattleTouchMove(event: TouchEvent) {
+  const start = battleTouchStart
+  if (!start?.pullToRefresh || event.touches.length !== 1 || !event.cancelable) return
+  const touch = event.touches[0]
+  const dy = touch.clientY - start.y
+  if (dy > 8 && dy > Math.abs(touch.clientX - start.x) * 1.5 && window.scrollY <= 0) event.preventDefault()
 }
 function onBattleTouchEnd(event: TouchEvent) {
-  const start = battleTouchStart; battleTouchStart = null
-  if (!start || tab.value !== 'matches' || !selected.value) return
+  const start = battleTouchStart
+  battleTouchStart = null
+  if (!start || event.touches.length || tab.value !== 'matches') return
   const dx = event.changedTouches[0].clientX - start.x
   const dy = event.changedTouches[0].clientY - start.y
-  if (Math.abs(dx) < 70 || Math.abs(dx) < Math.abs(dy) * 1.5) return
+  if (start.pullToRefresh) {
+    if (!selected.value && window.scrollY <= 0 && dy >= 70 && dy > Math.abs(dx) * 1.5) void refreshMatches()
+    return
+  }
+  if (!selected.value || Math.abs(dx) < 70 || Math.abs(dx) < Math.abs(dy) * 1.5) return
   if (dx < 0 && !clockPage.value) showClockPage()
   if (dx > 0 && clockPage.value) clockPage.value = false
 }
+function cancelBattleTouch() { battleTouchStart = null }
 async function controlClock(action: string) {
   if (!canControlClock.value || clockSubmitting.value) return
   const manual = ['NEXT', 'PREVIOUS', 'ADD_MINUTE', 'SUBTRACT_MINUTE'].includes(action)
@@ -338,9 +357,30 @@ async function changeStore(storeId: number) {
   } catch (e) { fail(e) } finally { switching.value = false }
 }
 
-async function loadMatches() {
-  const res = await apiGet<any>(`/v1/battles?page=1&pageSize=50${statusFilter.value === undefined ? '' : '&status=' + statusFilter.value}`)
-  matches.value = res.rows || []
+function loadMatches() {
+  const session = token.value
+  const status = statusFilter.value
+  if (matchRequest && matchRequest.token === session && matchRequest.status === status) return matchRequest.pending
+  const pending = apiGet<any>(`/v1/battles?page=1&pageSize=50${status === undefined ? '' : '&status=' + status}`)
+    .then(result => {
+      if (matchRequest?.pending === pending && token.value === session && statusFilter.value === status) {
+        matches.value = result.rows || []
+      }
+    })
+    .catch(error => {
+      if (matchRequest?.pending === pending && token.value === session && statusFilter.value === status) throw error
+    })
+    .finally(() => {
+      if (matchRequest?.pending === pending) matchRequest = undefined
+    })
+  matchRequest = { token: session, status, pending }
+  return pending
+}
+function returnToMatches() {
+  selected.value = null
+  clockPage.value = false
+  clockState.value = null
+  loadMatches().catch(fail)
 }
 async function loadOrders() {
   const res = await apiGet<any>('/v1/orders?page=1&pageSize=100')
@@ -371,15 +411,13 @@ async function loadConsumptionRanking() {
   const result = await apiGet<any>(`/v1/dealer/consumption-ranking?period=${rankingPeriod.value}&page=${rankingPage.value}`)
   consumptionRanking.value = result.rows || []
 }
-async function refresh() {
+async function refreshMatches() {
+  if (refreshingMatches.value || loading.value || switching.value || createOpen.value || storeModal.value) return
+  refreshingMatches.value = true
   try {
-    if (tab.value === 'matches') await loadMatches()
-    else if (tab.value === 'orders') await Promise.all([loadOrders(), loadDealerContext()])
-    else if (tab.value === 'players' || tab.value === 'packages') await loadPlayers()
-    else if (tab.value === 'overview') await Promise.all([loadOverview(), loadConsumptionRanking()])
-    else if (tab.value === 'gifts') await loadGifts()
+    await loadMatches()
     ok('已刷新')
-  } catch (e) { fail(e) }
+  } catch (e) { fail(e) } finally { refreshingMatches.value = false }
 }
 
 async function loadGifts() { gifts.value = permitted('gift:view') ? await apiGet<any[]>('/v1/gifts') : [] }
@@ -516,7 +554,11 @@ async function openBattle(b: any) {
 }
 async function reloadBattle() {
   if (!selected.value) return
-  applyBattleDetail(await apiGet<any>(`/v1/battles/${selected.value.battle.id}`))
+  const previous = selected.value
+  const session = token.value
+  const detail = await apiGet<any>(`/v1/battles/${previous.battle.id}`)
+  if (selected.value !== previous || token.value !== session) return
+  applyBattleDetail(detail)
   await loadAssignmentBoard()
   await loadMovePlans()
   if (clockPage.value) await loadClock()
@@ -913,24 +955,30 @@ async function handleOnline() {
     ok('网络已恢复，已刷新服务端权威状态；可用原操作安全重试')
   } catch (e) { notice.value = ''; fail(e) } finally { reconnecting = false }
 }
-function startLiveRefresh() {
-  if (liveRefreshTimer) return
-  liveRefreshTimer = setInterval(() => {
-    if (!token.value || !online.value || document.hidden) return
+let liveRefreshPending = false
+async function pollLiveData() {
+  if (liveRefreshPending || !token.value || !online.value || document.hidden
+    || loading.value || switching.value || reconnecting) return
+  liveRefreshPending = true
+  try {
+    const jobs: Promise<void>[] = []
     if (visibleTabs.value.orders) {
-      loadDealerContext().catch(() => { /* next poll retries */ })
-      if (tab.value === 'orders') loadOrders().catch(() => { /* next poll retries */ })
+      jobs.push(loadDealerContext())
+      if (tab.value === 'orders') jobs.push(loadOrders())
     }
-    if (tab.value !== 'matches' || !selected.value) return
-    if (playerAction.value || actionDialog.value || settleOpen.value || settlePrompt.value || createOpen.value || seatTarget.value) return
-    reloadBattle().catch(() => { /* next poll retries */ })
-  }, 8000)
+    if (tab.value === 'matches' && visibleTabs.value.matches && !storeModal.value && !createOpen.value) {
+      if (!selected.value) jobs.push(loadMatches())
+      else if (!playerAction.value && !actionDialog.value && !settleOpen.value
+        && !settlePrompt.value && !seatTarget.value && !joinOpen.value) jobs.push(reloadBattle())
+    }
+    await Promise.allSettled(jobs)
+  } finally { liveRefreshPending = false }
 }
 onMounted(async () => {
   window.addEventListener('offline', handleOffline)
   window.addEventListener('online', handleOnline)
   if (token.value) await boot()
-  startLiveRefresh()
+  liveRefreshTimer = setInterval(pollLiveData, 5000)
   seatClockTimer = setInterval(() => { seatClock.value = Date.now() }, 100)
 })
 onBeforeUnmount(() => {
@@ -952,7 +1000,7 @@ onBeforeUnmount(() => {
     <p v-if="error" class="error">{{ error }}</p><button class="primary" :disabled="loading" @click="doLogin">{{ loading ? '登录中…' : '登录' }}</button>
   </div>
 
-  <div v-else class="h5" @touchstart.passive="onBattleTouchStart" @touchend.passive="onBattleTouchEnd">
+  <div v-else class="h5" @touchstart.passive="onBattleTouchStart" @touchmove="onBattleTouchMove" @touchend.passive="onBattleTouchEnd" @touchcancel.passive="cancelBattleTouch">
     <div class="wm">{{ storeName }} · {{ profile?.user?.displayName || '荷官' }} · {{ profile?.user?.username || '' }}</div>
     <header class="h5-head">
       <div><h1>{{ tab==='matches' ? (selected?.battle?.name || storeName) : tabTitle }}</h1><p v-if="tab==='matches' && !selected">管理未开始、开放落座和进行中的比赛</p><p v-else>{{ storeName }}</p></div>
@@ -964,7 +1012,7 @@ onBeforeUnmount(() => {
 
     <template v-if="tab === 'matches'">
       <template v-if="!selected">
-        <div class="hero-actions"><button class="h5-btn gold" :disabled="createOptionsLoading" @click="openCreate">{{ createOptionsLoading ? '读取模板中…' : '＋ 创建比赛' }}</button><button class="h5-btn ghost" @click="refresh">刷新</button></div>
+        <div class="hero-actions"><button class="h5-btn gold" :disabled="createOptionsLoading" @click="openCreate">{{ createOptionsLoading ? '读取模板中…' : '＋ 创建比赛' }}</button><button class="h5-btn ghost" :disabled="refreshingMatches || loading" @click="refreshMatches">{{ refreshingMatches ? '刷新中…' : '刷新' }}</button></div>
         <div class="seg three"><button :class="{on: statusFilter===0}" @click="statusFilter=0; loadMatches().catch(fail)">未开始</button><button :class="{on: statusFilter===1}" @click="statusFilter=1; loadMatches().catch(fail)">开放落座</button><button :class="{on: statusFilter===2}" @click="statusFilter=2; loadMatches().catch(fail)">进行中</button></div>
         <div class="list">
           <div class="match" v-for="m in matches" :key="m.id">
@@ -978,7 +1026,7 @@ onBeforeUnmount(() => {
       </template>
 
       <template v-else>
-        <button class="back" @click="selected=null;clockPage=false;clockState=null">‹ 返回比赛列表</button>
+        <button class="back" @click="returnToMatches">‹ 返回比赛列表</button>
         <div class="battle-head"><div><h2>{{ selected.battle.name }}</h2><p>{{ selected.battle.templateName }} · {{ selected.battle.roomName }}</p><div class="chips"><span class="pill" :class="'s'+selected.battle.status">{{ statusText(selected.battle.status) }}</span><span class="tag-gold">现场赛</span><span v-if="isMttBattle && isBattleController" class="tag-gold">本场总控</span></div></div></div>
         <div v-if="isMultiBattle" class="mtt-room-tabs" aria-label="本场牌桌">
           <button v-for="t in selected.tables" :key="t.id" :class="{on:selectedTableId===t.id}" @click="selectedTableId=t.id"><b>{{ t.tableName }}</b><small>{{ t.closedAt ? '已关闭' : `${selected.players.filter((p:any)=>p.tableId===t.id && [1,5].includes(p.status)).length} 人 · ${activeAssignment(t.id)?.dealerName || '暂未认领'}` }}</small></button>
