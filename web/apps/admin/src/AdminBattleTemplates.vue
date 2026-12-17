@@ -115,6 +115,7 @@ function normalize(t:any){
   c.blind = Array.isArray(c.blind) ? c.blind : []
   if (!c.rewardRanks && Array.isArray(c.rankRewards) && c.rankRewards.length) c.rewardRanks=Math.max(...c.rankRewards.map((r:any)=>Number(r.rank)||1))
   c.chipConfig = c.chipConfig || { name:'标准筹码', initial:c.startingChips || 20000, rebuyTiers:[], rebuyTip:'' }
+  c.chipConfig.rebuyTiers = Array.isArray(c.chipConfig.rebuyTiers) ? c.chipConfig.rebuyTiers : []
   c.chipConfig.rebuyChips ??= c.chipConfig.initial
   c.chipConfig.addOnChips ??= c.chipConfig.initial
   c.rewardRanks = Number(c.rewardRanks || 0)
@@ -154,13 +155,39 @@ function addBlind(kind:'BLIND'|'BREAK'){
   const previous=[...(cfg.value.blind||[])].reverse().find((x:any)=>x.kind!=='BREAK')
   cfg.value.blind.push(kind==='BREAK' ? {kind,dur:10,sb:0,bb:0,ante:0} : {kind,dur:20,sb:previous?.sb?Number(previous.sb)*2:100,bb:previous?.bb?Number(previous.bb)*2:200,ante:previous?.ante?Number(previous.ante)*2:0})
 }
+const tieredRebuy = computed(() => cfg.value.chipConfig?.rebuyMode === 'LEVELS')
+const rebuyTiers = computed<{ fromLevel: number; toLevel: number; chips: number }[]>(() => cfg.value.chipConfig?.rebuyTiers || [])
+const tierCutoff = computed(() => rebuyTiers.value[rebuyTiers.value.length - 1]?.toLevel || 0)
+function addRebuyTier() {
+  const next = tierCutoff.value + 1
+  if (next > blindLevels.value.length) return
+  rebuyTiers.value.push({ fromLevel: next, toLevel: next, chips: Number(cfg.value.chipConfig.rebuyChips) || 20000 })
+}
+function changeRebuyMode(event: Event) {
+  cfg.value.chipConfig.rebuyMode = (event.target as HTMLSelectElement).value
+  if (tieredRebuy.value && !rebuyTiers.value.length) addRebuyTier()
+}
+function validateRebuyTiers() {
+  if (!tieredRebuy.value) return ''
+  if (!rebuyTiers.value.length) return '请先配置盲注级别并添加至少一档 Rebuy'
+  let end = 0
+  for (const [index, row] of rebuyTiers.value.entries()) {
+    if (!blindLevels.value.includes(row.fromLevel) || !blindLevels.value.includes(row.toLevel) ||
+      row.toLevel < row.fromLevel || !Number.isSafeInteger(row.chips) || row.chips <= 0) {
+      return `Rebuy 第 ${index + 1} 档须选择有效级别和正整数筹码`
+    }
+    if (end && row.fromLevel !== end + 1) return `Rebuy 第 ${index} 档和第 ${index + 1} 档必须连续且不能重叠`
+    end = row.toLevel
+  }
+  return ''
+}
 async function save(){
   if(!form.value.name.trim()){ err.value='请填写模板名称'; return }
   if (isNewFormat.value && (!gameCardOptions.value.some(i => i.id === Number(cfg.value.gameCard?.itemId))
     || !Number.isInteger(Number(cfg.value.gameCard?.entryQty)) || Number(cfg.value.gameCard?.entryQty) < 1
     || !Number.isInteger(Number(cfg.value.gameCard?.rebuyQty)) || Number(cfg.value.gameCard?.rebuyQty) < 0
     || !Number.isInteger(Number(cfg.value.gameCard?.addOnQty)) || Number(cfg.value.gameCard?.addOnQty) < 0
-    || !['initial','rebuyChips','addOnChips'].every(k => Number.isInteger(Number(cfg.value.chipConfig?.[k])) && Number(cfg.value.chipConfig[k]) > 0)
+    || !(tieredRebuy.value ? ['initial','addOnChips'] : ['initial','rebuyChips','addOnChips']).every(k => Number.isInteger(Number(cfg.value.chipConfig?.[k])) && Number(cfg.value.chipConfig[k]) > 0)
     || !['rebuyLimit','addOnLimit','rebuyCutoffMinutes','addOnCutoffMinutes'].every(k => Number.isInteger(Number(cfg.value.liveEventRules?.[k])) && Number(cfg.value.liveEventRules[k]) >= 0))) {
     err.value='请完整配置游戏卡、筹码和现场事件规则'; return
   }
@@ -176,13 +203,15 @@ async function save(){
   if((c.blind||[]).some((level:any)=>!Number.isInteger(Number(level.dur)) || Number(level.dur)<1 || Number(level.dur)>240 || (level.kind!=='BREAK' && (!Number.isInteger(Number(level.sb)) || Number(level.sb)<1 || !Number.isInteger(Number(level.bb)) || Number(level.bb)<Number(level.sb) || !Number.isInteger(Number(level.ante)) || Number(level.ante)<0)))){
     step.value='admission'; err.value='盲注级别须填写有效的小盲、大盲、Ante 和时长'; return
   }
-  for(const field of ['rebuyCutoffLevel','addOnCutoffLevel']){
+  const tierError = validateRebuyTiers()
+  if (tierError) { step.value='admission'; err.value=tierError; return }
+  for(const field of tieredRebuy.value ? ['addOnCutoffLevel'] : ['rebuyCutoffLevel','addOnCutoffLevel']){
     const level=Number(c.liveEventRules?.[field])
     if(!Number.isInteger(level) || level<0 || level>blindLevels.value.length){
       step.value='admission'; err.value='截止级别须选择已配置的盲注级别'; return
     }
   }
-  if(!c.liveEventRules.rebuyCutoffLevel) c.liveEventRules.rebuyCutoffReminderEnabled=false
+  if(!(tieredRebuy.value ? tierCutoff.value : c.liveEventRules.rebuyCutoffLevel)) c.liveEventRules.rebuyCutoffReminderEnabled=false
   c.rewardRanks = rewardRanks.length ? Math.max(...rewardRanks) : 0
   c.battleType = typeOptions.find(x=>x.value===form.value.battleType)?.api || 3
   c.tableMode = form.value.tableMode === 'MULTI' ? 'multi' : 'single'
@@ -251,7 +280,22 @@ onMounted(async()=>{ const cached=readTemplatesCache(); if(cached){ openRequest(
         <template v-if="isNewFormat"><div class="section-title">游戏卡消耗（商家配置）</div>
           <div class="form-row"><label>游戏卡道具</label><select v-model.number="cfg.gameCard.itemId" class="st-select"><option v-for="i in gameCardOptions" :key="i.id" :value="i.id">{{ i.name }}（#{{ i.id }}）</option></select></div>
           <div class="form-grid"><div class="form-row"><label>报名（张）</label><input v-model.number="cfg.gameCard.entryQty" type="number" min="1" step="1" class="st-input" /></div><div class="form-row"><label>每次 Rebuy（张，0 为关闭）</label><input v-model.number="cfg.gameCard.rebuyQty" type="number" min="0" step="1" class="st-input" /></div><div class="form-row"><label>每次 Add-on（张，0 为关闭）</label><input v-model.number="cfg.gameCard.addOnQty" type="number" min="0" step="1" class="st-input" /></div></div>
-          <div class="form-grid"><div class="form-row"><label>Rebuy 筹码</label><input v-model.number="cfg.chipConfig.rebuyChips" type="number" min="1" step="1" class="st-input" /></div><div class="form-row"><label>Add-on 筹码</label><input v-model.number="cfg.chipConfig.addOnChips" type="number" min="1" step="1" class="st-input" /></div></div>
+          <div class="form-grid">
+            <div class="form-row"><label for="rebuy-mode">Rebuy 发码方式</label><select id="rebuy-mode" class="st-select" :value="cfg.chipConfig.rebuyMode || 'FIXED'" @change="changeRebuyMode"><option value="FIXED">固定发码</option><option value="LEVELS">按盲注级别分段</option></select></div>
+            <div v-if="!tieredRebuy" class="form-row"><label for="fixed-rebuy-chips">Rebuy 筹码</label><input id="fixed-rebuy-chips" v-model.number="cfg.chipConfig.rebuyChips" type="number" min="1" step="1" class="st-input" /></div>
+            <div class="form-row"><label for="addon-chips">Add-on 筹码</label><input id="addon-chips" v-model.number="cfg.chipConfig.addOnChips" type="number" min="1" step="1" class="st-input" /></div>
+          </div>
+          <div v-if="tieredRebuy">
+            <div v-for="(tier, i) in rebuyTiers" :key="i" class="blind-row">
+              <label>起始级别<select v-model.number="tier.fromLevel" class="st-select"><option v-for="level in blindLevels" :key="level" :value="level">第 {{ level }} 级</option></select></label>
+              <label>结束级别<select v-model.number="tier.toLevel" class="st-select"><option v-for="level in blindLevels" :key="level" :value="level">第 {{ level }} 级</option></select></label>
+              <label>每次发码<input v-model.number="tier.chips" type="number" min="1" step="1" class="st-input" /></label>
+              <button type="button" class="st-btn link danger-text" @click="rebuyTiers.splice(i, 1)">删除</button>
+            </div>
+            <button type="button" class="st-btn ghost sm" :disabled="tierCutoff >= blindLevels.length" @click="addRebuyTier">＋添加区间</button>
+            <p v-if="!blindLevels.length" class="st-tiny">先在下方添加盲注级别。</p>
+            <p v-else class="st-tiny">起止级别均包含在该档内，相邻档必须连续，休息不占级别。</p>
+          </div>
           <div class="section-title">现场事件次数与截止（按本场快照执行）</div>
           <div class="form-grid"><div class="form-row"><label>每人 Rebuy 次数（0 不限）</label><input v-model.number="cfg.liveEventRules.rebuyLimit" type="number" min="0" step="1" class="st-input" /></div><div class="form-row"><label>每人 Add-on 次数（0 不限）</label><input v-model.number="cfg.liveEventRules.addOnLimit" type="number" min="0" step="1" class="st-input" /></div></div>
           <div class="hint">卡数、发码、次数和截止均在建赛时冻结。游戏卡张数为 0 表示关闭对应事件；Rebuy 须先记录筹码归零，Add-on 不改变在场人数。两者均不单独收 POS 现金。</div>
@@ -279,10 +323,11 @@ onMounted(async()=>{ const cached=readTemplatesCache(); if(cached){ openRequest(
         <div class="st-inline"><button type="button" class="st-btn ghost sm" @click="addBlind('BLIND')">＋盲注级别</button><button type="button" class="st-btn ghost sm" @click="addBlind('BREAK')">＋休息</button></div>
         <div class="section-title">Rebuy / Add-on 截止</div>
         <div class="form-grid">
-          <div class="form-row"><label>Rebuy 截止</label><select v-model.number="cfg.liveEventRules.rebuyCutoffLevel" class="st-select"><option :value="0">不限级别</option><option v-for="level in blindLevels" :key="level" :value="level">第 {{ level }} 级结束后</option></select></div>
+          <div v-if="!tieredRebuy" class="form-row"><label>Rebuy 截止</label><select v-model.number="cfg.liveEventRules.rebuyCutoffLevel" class="st-select"><option :value="0">不限级别</option><option v-for="level in blindLevels" :key="level" :value="level">第 {{ level }} 级结束后</option></select></div>
+          <div v-else class="form-row"><label>Rebuy 截止</label><p class="st-tiny">{{ tierCutoff ? `第 ${tierCutoff} 级结束后` : '请配置 Rebuy 区间' }}</p></div>
           <div class="form-row"><label>Add-on 截止</label><select v-model.number="cfg.liveEventRules.addOnCutoffLevel" class="st-select"><option :value="0">不限级别</option><option v-for="level in blindLevels" :key="level" :value="level">第 {{ level }} 级结束后</option></select></div>
         </div>
-        <label class="reminder-option"><input v-model="cfg.liveEventRules.rebuyCutoffReminderEnabled" type="checkbox" :disabled="!cfg.liveEventRules.rebuyCutoffLevel" /> 在 Rebuy 截止级别的最后 1 分钟提醒</label>
+        <label class="reminder-option"><input v-model="cfg.liveEventRules.rebuyCutoffReminderEnabled" type="checkbox" :disabled="!(tieredRebuy ? tierCutoff : cfg.liveEventRules.rebuyCutoffLevel)" /> 在 Rebuy 截止级别的最后 1 分钟提醒</label>
         <p class="st-tiny">例如选择第 9 级：第 9 级剩余 1 分钟时提示「Rebuy 即将截止」，该级结束后停止 Rebuy。休息不计入级别。提醒规则会保存到模板，待公共时钟接入后生效。</p>
       </div>
       <div v-if="step==='rewards'" class="editor-body">

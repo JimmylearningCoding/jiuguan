@@ -15,7 +15,7 @@ const pageSize = 20
 const filters = ref<any>({ status:props.initialStatus ?? '', battleId:'', templateId:'', roomId:'', playerSid:'', createdFrom:'', createdTo:'' })
 const loading = ref(false); const err = ref(''); const msg = ref('')
 const detailOpen = ref(false); const detail = ref<any>(null); const detailLoading = ref(false)
-const createOpen = ref(false); const createForm = ref<any>({templateId:0,roomId:0,name:'',openTime:'',startTime:'',rebuyLimit:0})
+const createOpen = ref(false); const createForm = ref<any>({templateId:0,roomId:0,name:'',openTime:'',startTime:''})
 const createErr = ref('')
 const workOpen = ref(false); const workBattleId = ref<number|null>(null); const workLogs = ref<any[]>([]); const workEdit = ref<any>(null)
 const BATTLE_RECORDS_CACHE = 'battle-records'
@@ -103,25 +103,31 @@ async function saveWork(){
   try { const x=await http.put<ApiResult<any>>(`/v1/battles/${workBattleId.value}/work-logs/${workEdit.value.id}`,{minutes:Number(workEdit.value.minutes),status:Number(workEdit.value.status)}); if(x.code!==0) throw new Error(x.message); msg.value='工时已更新'; workOpen.value=false } catch(e){ err.value=e instanceof Error?e.message:'工时保存失败' }
 }
 function localInput(d:Date){ const p=(n:number)=>String(n).padStart(2,'0'); return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}` }
-function selectedTemplateLimit(){
-  const template=templates.value.find(t=>Number(t.id)===Number(createForm.value.templateId))
-  return Number(template?.config?.liveEventRules?.rebuyLimit ?? template?.config?.rebuyLimit ?? 0)
+const creationTemplate = computed(() => templates.value.find(t => Number(t.id) === Number(createForm.value.templateId)))
+function rebuySummary(config: any) {
+  if (config?.gameCard?.rebuyQty === 0) return '未启用'
+  const chips = config?.chipConfig
+  const count = config?.liveEventRules?.rebuyLimit ?? config?.rebuyLimit ?? 0
+  const amounts = chips?.rebuyMode === 'LEVELS'
+    ? (chips.rebuyTiers || []).map((tier: any) => {
+      const levels = tier.fromLevel === tier.toLevel ? tier.fromLevel : `${tier.fromLevel}–${tier.toLevel}`
+      return `第 ${levels} 级 ${tier.chips} 码`
+    }).join(' · ')
+    : chips?.rebuyChips ? `每次 ${chips.rebuyChips} 码` : ''
+  return [amounts, count ? `每人最多 ${count} 次` : '次数不限'].filter(Boolean).join(' · ')
 }
-function onTemplateChange(){ createForm.value.rebuyLimit=selectedTemplateLimit() }
 function openCreate(){
   createErr.value=''
   const now=new Date(); const open=new Date(now); open.setHours(19,0,0,0); if(open.getTime()<=Date.now()) open.setDate(open.getDate()+1)
   const start=new Date(open); start.setHours(open.getHours()+1)
-  createForm.value={ templateId:templates.value.find(t=>Number(t.status)===1)?.id||0, roomId:rooms.value.find(r=>r.status!==0)?.id||0, name:'', openTime:localInput(open), startTime:localInput(start), rebuyLimit:0 }
-  onTemplateChange()
+  createForm.value={ templateId:templates.value.find(t=>Number(t.status)===1)?.id||0, roomId:rooms.value.find(r=>r.status!==0)?.id||0, name:'', openTime:localInput(open), startTime:localInput(start) }
   createOpen.value=true
 }
 async function saveCreate(){
   createErr.value=''
   if(!createForm.value.name.trim()){ createErr.value='请输入比赛名称'; return }
-  if(createForm.value.rebuyLimit==='' || !Number.isInteger(Number(createForm.value.rebuyLimit)) || Number(createForm.value.rebuyLimit)<0){ createErr.value='Rebuy 上限须为非负整数'; return }
   const toApi=(v:string)=>v? v.replace('T',' ')+(v.length===16?':00':''):v
-  try { const r=await http.post<ApiResult<any>>('/v1/battles',{ templateId:Number(createForm.value.templateId), roomIds:[Number(createForm.value.roomId)], name:createForm.value.name.trim(), openTime:toApi(createForm.value.openTime), startTime:toApi(createForm.value.startTime), rebuyLimit:Number(createForm.value.rebuyLimit) }); if(r.code!==0) throw new Error(r.message); createOpen.value=false; msg.value='比赛已创建'; await load() } catch(e){ createErr.value=e instanceof Error?e.message:'创建失败' }
+  try { const r=await http.post<ApiResult<any>>('/v1/battles',{ templateId:Number(createForm.value.templateId), roomIds:[Number(createForm.value.roomId)], name:createForm.value.name.trim(), openTime:toApi(createForm.value.openTime), startTime:toApi(createForm.value.startTime) }); if(r.code!==0) throw new Error(r.message); createOpen.value=false; msg.value='比赛已创建'; await load() } catch(e){ createErr.value=e instanceof Error?e.message:'创建失败' }
 }
 function closeDetail(){ detailOpen.value=false; detail.value=null }
 onMounted(async()=>{
@@ -162,7 +168,7 @@ onMounted(async()=>{
       <div class="st-pagination"><span>Total {{ total }}</span><span>{{ pageSize }}/page</span><button class="st-btn ghost sm" :disabled="page<=1" @click="prev">上一页</button><span>{{ page }} / {{ Math.max(1,Math.ceil(total/pageSize)) }}</span><button class="st-btn ghost sm" :disabled="page*pageSize>=total" @click="next">下一页</button></div>
     </div>
 
-    <div v-if="createOpen" class="st-modal-bg" @click.self="createOpen=false"><div class="st-modal"><div class="st-panel-head"><h2>新增比赛</h2><button class="st-btn ghost sm" @click="createOpen=false">关闭</button></div><div class="form-row"><label>比赛名称</label><input v-model="createForm.name" class="st-input" placeholder="例如：听雨赛"/></div><div class="form-grid"><div class="form-row"><label>比赛模板</label><select v-model.number="createForm.templateId" class="st-select" @change="onTemplateChange"><option v-for="t in templates.filter(x=>Number(x.status)===1)" :key="t.id" :value="t.id">{{ t.name }}</option></select></div><div class="form-row"><label>牌桌</label><select v-model.number="createForm.roomId" class="st-select"><option v-for="r in rooms.filter(x=>x.status!==0)" :key="r.id" :value="r.id">{{ r.name }} · {{ r.seatCount || 9 }}座</option></select></div></div><div class="form-grid"><div class="form-row"><label>开放报名</label><DateTimePicker v-model="createForm.openTime" mode="datetime" placeholder="选择开放时间"/></div><div class="form-row"><label>预计开局</label><DateTimePicker v-model="createForm.startTime" mode="datetime" placeholder="选择开局时间"/></div></div><div class="form-row"><label for="battle-rebuy-limit">每位玩家 Rebuy 上限</label><input id="battle-rebuy-limit" v-model.number="createForm.rebuyLimit" type="number" min="0" step="1" class="st-input"/><p class="st-tiny">仅适用于本场比赛，0 表示不限次数；默认取自所选模板。</p></div><p v-if="createErr" class="st-notice red" role="alert">{{ createErr }}</p><button class="st-btn primary" style="width:100%" @click="saveCreate">创建比赛</button></div></div>
+    <div v-if="createOpen" class="st-modal-bg" @click.self="createOpen=false"><div class="st-modal"><div class="st-panel-head"><h2>新增比赛</h2><button class="st-btn ghost sm" @click="createOpen=false">关闭</button></div><div class="form-row"><label>比赛名称</label><input v-model="createForm.name" class="st-input" placeholder="例如：听雨赛"/></div><div class="form-grid"><div class="form-row"><label>比赛模板</label><select v-model.number="createForm.templateId" class="st-select"><option v-for="t in templates.filter(x=>Number(x.status)===1)" :key="t.id" :value="t.id">{{ t.name }}</option></select></div><div class="form-row"><label>牌桌</label><select v-model.number="createForm.roomId" class="st-select"><option v-for="r in rooms.filter(x=>x.status!==0)" :key="r.id" :value="r.id">{{ r.name }} · {{ r.seatCount || 9 }}座</option></select></div></div><div class="form-grid"><div class="form-row"><label>开放报名</label><DateTimePicker v-model="createForm.openTime" mode="datetime" placeholder="选择开放时间"/></div><div class="form-row"><label>预计开局</label><DateTimePicker v-model="createForm.startTime" mode="datetime" placeholder="选择开局时间"/></div></div><div v-if="creationTemplate" class="form-row"><label>Rebuy 规则（模板）</label><p class="st-tiny">{{ rebuySummary(creationTemplate.config) }}</p></div><p v-if="createErr" class="st-notice red" role="alert">{{ createErr }}</p><button class="st-btn primary" style="width:100%" @click="saveCreate">创建比赛</button></div></div>
 
     <div v-if="detailOpen" class="detail-bg"><div class="detail">
       <div class="detail-head"><div><button class="st-btn ghost sm" @click="closeDetail">← 返回</button><h2>{{ detail?.battle?.name || '比赛详情' }}</h2><span class="st-tiny" v-if="detail">#{{ detail.battle.id }} · {{ detail.battle.templateName }} · {{ statusText(detail.battle.status) }}</span></div><button class="st-btn ghost sm" @click="detail && openDetail(detail.battle)">刷新</button></div>

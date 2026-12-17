@@ -702,17 +702,41 @@ async function cancelPendingSeat() {
   } catch (e) { fail(e); await reloadBattle().catch(() => {}) } finally { eventSubmitting.value = false }
 }
 function playerTableName(p: any) { return selected.value?.tables?.find((t:any) => t.id === p?.tableId)?.tableName || '未落座' }
+const tieredRebuy = computed(() => selected.value?.config?.chipConfig?.rebuyMode === 'LEVELS')
+function rebuySummary(config: any) {
+  if (config?.gameCard?.rebuyQty === 0) return '未启用'
+  const chips = config?.chipConfig
+  if (chips?.rebuyMode !== 'LEVELS') return chips?.rebuyChips ? `${chips.rebuyChips} 码` : '待配置'
+  return (chips.rebuyTiers || []).map((tier: any) => {
+    const levels = tier.fromLevel === tier.toLevel ? tier.fromLevel : `${tier.fromLevel}–${tier.toLevel}`
+    return `第 ${levels} 级 ${tier.chips} 码`
+  }).join(' · ')
+}
+async function refreshRebuyOffer() {
+  const battle = selected.value
+  if (!battle || !tieredRebuy.value || eventSubmitting.value) return
+  const detail = await apiGet<any>(`/v1/battles/${battle.battle.id}`)
+  if (selected.value === battle && !eventSubmitting.value) battle.rebuyOffer = detail.rebuyOffer
+}
 function liveRule(type: 'rebuy'|'addon') {
   const cfg = selected.value?.config || {}
   const rebuy = type === 'rebuy'
   return {
     qty: Number(cfg.gameCard?.[rebuy ? 'rebuyQty' : 'addOnQty'] || 0),
-    chips: Number(cfg.chipConfig?.[rebuy ? 'rebuyChips' : 'addOnChips'] || 0),
+    chips: Number((rebuy && tieredRebuy.value ? selected.value?.rebuyOffer?.chips
+      : cfg.chipConfig?.[rebuy ? 'rebuyChips' : 'addOnChips']) || 0),
     limit: Number(cfg.liveEventRules?.[rebuy ? 'rebuyLimit' : 'addOnLimit'] || 0),
     cutoff: Number(cfg.liveEventRules?.[rebuy ? 'rebuyCutoffMinutes' : 'addOnCutoffMinutes'] || 0),
   }
 }
 function liveCutoffText(type: 'rebuy'|'addon') {
+  const rules = selected.value?.config?.liveEventRules
+  if (type === 'rebuy' && tieredRebuy.value) {
+    const level = selected.value?.rebuyOffer?.level
+    return `${level ? `第 ${level} 级 · ` : ''}${liveRule(type).chips ? '当前开放' : '当前未开放'}`
+  }
+  const cutoffLevel = type === 'rebuy' ? rules?.rebuyCutoffLevel : rules?.addOnCutoffLevel
+  if (cutoffLevel) return `第 ${cutoffLevel} 级结束后截止`
   const rule = liveRule(type)
   if (!rule.cutoff) return '不限时间'
   const start = selected.value?.battle?.startTime
@@ -732,16 +756,29 @@ async function markChipsZero() {
 }
 async function runLiveEvent(type: 'rebuy'|'addon') {
   const p = playerAction.value
-  if (!p || eventSubmitting.value) return
-  const rebuy = type === 'rebuy', rule = liveRule(type), name = rebuy ? 'Rebuy' : 'Add-on'
-  if (!rule.qty) { error.value = `本场未启用 ${name}`; return }
-  if (rebuy && Number(p.chips) !== 0) { error.value = '请先确认筹码归零'; return }
-  if (!window.confirm(`${p.name} · ${playerTableName(p)} ${p.seatNo} 号座\n确认办理 ${name}：扣游戏卡 ${rule.qty} 张，发放 ${rule.chips} 筹码。\n不收取 POS、现金、钱包或欠费。`)) return
+  const battleId = selected.value?.battle.id
+  if (!p || !battleId || eventSubmitting.value) return
+  const rebuy = type === 'rebuy'
+  const usesLevels = rebuy && tieredRebuy.value
+  const name = rebuy ? 'Rebuy' : 'Add-on'
   eventSubmitting.value = true
   try {
-    const detail = await apiPost(`/v1/battles/${selected.value.battle.id}/players/${encodeURIComponent(p.sid)}/${rebuy ? 'rebuy' : 'add-on'}`, { tableId:p.tableId }, actionKey(type))
+    if (usesLevels) {
+      const latest = await apiGet<any>(`/v1/battles/${battleId}`)
+      if (selected.value?.battle.id !== battleId || playerAction.value?.id !== p.id) return
+      applyBattleDetail(latest)
+    }
+    const rule = liveRule(type)
+    if (!rule.qty) { error.value = `本场未启用 ${name}`; return }
+    if (rebuy && (!playerAction.value || Number(playerAction.value.chips) !== 0)) { error.value = '请先确认筹码归零'; return }
+    if (usesLevels && !rule.chips) { error.value = '当前盲注阶段未开放 Rebuy'; return }
+    if (!window.confirm(`${p.name} · ${playerTableName(p)} ${p.seatNo} 号座
+确认办理 ${name}：扣游戏卡 ${rule.qty} 张，发放 ${rule.chips} 筹码。
+不收取 POS、现金、钱包或欠费。`)) return
+    const detail = await apiPost(`/v1/battles/${battleId}/players/${encodeURIComponent(p.sid)}/${rebuy ? 'rebuy' : 'add-on'}`,
+      { tableId:p.tableId, ...(usesLevels ? { expectedChips: rule.chips } : {}) }, actionKey(type))
     applyBattleDetail(detail); playerAction.value = null; ok(`${name} 已完成，游戏卡流水与筹码已同步`)
-  } catch (e) { fail(e); await reloadBattle() } finally { eventSubmitting.value = false }
+  } catch (e) { fail(e); await reloadBattle().catch(() => {}) } finally { eventSubmitting.value = false }
 }
 async function dropPlayer() {
   const p = playerAction.value
@@ -968,6 +1005,7 @@ async function pollLiveData() {
     }
     if (tab.value === 'matches' && visibleTabs.value.matches && !storeModal.value && !createOpen.value) {
       if (!selected.value) jobs.push(loadMatches())
+      else if (playerAction.value && tieredRebuy.value) jobs.push(refreshRebuyOffer())
       else if (!playerAction.value && !actionDialog.value && !settleOpen.value
         && !settlePrompt.value && !seatTarget.value && !joinOpen.value) jobs.push(reloadBattle())
     }
@@ -1119,7 +1157,7 @@ onBeforeUnmount(() => {
             <h4>成功与失败审计</h4><div v-for="a in assignmentBoard.audits" :key="'a'+a.id"><small>{{ a.result }} · {{ a.action }} · {{ a.operatorName || a.operatorId }} · {{ fmt(a.createdAt) }}</small></div>
           </details>
         </div>
-        <div v-if="selected.battle.status===2" class="st-h5-card live-rules"><b>现场事件按本场快照执行</b><p class="muted">Rebuy：{{ liveRule('rebuy').qty }} 张游戏卡 / {{ liveRule('rebuy').chips }} 码 · 每人 {{ liveRule('rebuy').limit || '不限' }} 次 · {{ liveCutoffText('rebuy') }}</p><p class="muted">Add-on：{{ liveRule('addon').qty }} 张游戏卡 / {{ liveRule('addon').chips }} 码 · 每人 {{ liveRule('addon').limit || '不限' }} 次 · {{ liveCutoffText('addon') }}</p><p class="muted">筹码归零先询问；拒绝后才掉落。两类事件均不另收现金。</p></div>
+        <div v-if="selected.battle.status===2" class="st-h5-card live-rules"><b>现场事件按本场快照执行</b><p class="muted">Rebuy：{{ liveRule('rebuy').qty }} 张游戏卡 / {{ tieredRebuy && !liveRule('rebuy').chips ? '当前未开放' : liveRule('rebuy').chips + ' 码' }} · 每人 {{ liveRule('rebuy').limit || '不限' }} 次 · {{ liveCutoffText('rebuy') }}</p><p class="muted">Add-on：{{ liveRule('addon').qty }} 张游戏卡 / {{ liveRule('addon').chips }} 码 · 每人 {{ liveRule('addon').limit || '不限' }} 次 · {{ liveCutoffText('addon') }}</p><p class="muted">筹码归零先询问；拒绝后才掉落。两类事件均不另收现金。</p></div>
         <h3 class="sub">桌位视图 <span class="muted" style="font-weight:400">· 每 8 秒自动刷新</span></h3>
         <div class="dealer-tables">
           <div class="dealer-table-card" v-for="t in visibleBattleTables" :key="t.id">
@@ -1211,7 +1249,7 @@ onBeforeUnmount(() => {
       <template v-if="selected?.battle?.status===2 && playerAction.status===1 && canOperatePlayer(playerAction)">
         <div v-if="Number(playerAction.chips)===0" class="zero-prompt">玩家筹码已归零：先询问是否 Rebuy；只有明确拒绝后才掉落。</div>
         <button v-if="Number(playerAction.chips)>0" class="primary event-btn" :disabled="eventSubmitting" @click="markChipsZero">确认筹码归零并询问 Rebuy</button>
-        <button v-if="Number(playerAction.chips)===0 && liveRule('rebuy').qty>0" class="primary event-btn" :disabled="eventSubmitting" @click="runLiveEvent('rebuy')">同意 Rebuy · 扣 {{ liveRule('rebuy').qty }} 张 / 发 {{ liveRule('rebuy').chips }} 码</button>
+        <button v-if="Number(playerAction.chips)===0 && liveRule('rebuy').qty>0 && (!tieredRebuy || liveRule('rebuy').chips>0)" class="primary event-btn" :disabled="eventSubmitting" @click="runLiveEvent('rebuy')">同意 Rebuy · 扣 {{ liveRule('rebuy').qty }} 张 / 发 {{ liveRule('rebuy').chips }} 码</button>
         <p v-if="liveRule('rebuy').qty>0" class="muted">Rebuy {{ liveCutoffText('rebuy') }} · 每人 {{ liveRule('rebuy').limit || '不限' }} 次</p>
         <button v-if="liveRule('addon').qty>0" class="ghost event-btn" :disabled="eventSubmitting" @click="runLiveEvent('addon')">办理 Add-on · 扣 {{ liveRule('addon').qty }} 张 / 发 {{ liveRule('addon').chips }} 码</button>
         <p v-if="liveRule('addon').qty>0" class="muted">Add-on {{ liveCutoffText('addon') }} · 每人 {{ liveRule('addon').limit || '不限' }} 次 · 不改变人数</p>
@@ -1261,7 +1299,7 @@ onBeforeUnmount(() => {
         <select v-model.number="form.templateId" @change="form.roomIds=[]"><option v-for="t in templates" :key="t.id" :value="t.id">{{ t.name }} · {{ t.tableMode==='MULTI' ? '多桌' : '单桌' }}</option></select>
         <p v-if="!templates.length" class="muted">后台暂无启用的比赛模板，请先在比赛配置中启用模板。</p>
         <p v-if="cardCosts(selectedTemplate?.config)" class="muted">游戏卡：报名 {{ cardCosts(selectedTemplate?.config).entryQty }} 张 · Rebuy {{ cardCosts(selectedTemplate?.config).rebuyQty }} 张 · Add-on {{ cardCosts(selectedTemplate?.config).addOnQty }} 张</p>
-        <p v-if="selectedTemplate?.config?.chipConfig" class="muted">筹码：报名 {{ selectedTemplate.config.chipConfig.initial }} · Rebuy {{ selectedTemplate.config.chipConfig.rebuyChips ?? '待配置' }} · Add-on {{ selectedTemplate.config.chipConfig.addOnChips ?? '待配置' }}</p>
+        <p v-if="selectedTemplate?.config?.chipConfig" class="muted">筹码：报名 {{ selectedTemplate.config.chipConfig.initial }} · Rebuy {{ rebuySummary(selectedTemplate.config) }} · Add-on {{ selectedTemplate.config.chipConfig.addOnChips ?? '待配置' }}</p>
         <p v-else-if="selectedTemplate?.config?.startingChips" class="muted">旧版模板：入场券 {{ selectedTemplate.config.ticketQty || 1 }} 张 · 初始筹码 {{ selectedTemplate.config.startingChips }}；未配置游戏卡扫码报名。</p>
       </div>
       <div v-if="step===2">

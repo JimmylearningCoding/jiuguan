@@ -107,7 +107,9 @@ public class BattleService {
                 balances.getOrDefault(p.playerId, 0L), pendingSeconds(p.status, p.seatedAt))).toList();
         List<Long> roomIds = new ArrayList<>();
         snapshot.path("roomIds").forEach(n -> roomIds.add(n.asLong()));
-        return new BattleDetailVO(toVO(battle), tables, players, config, roomIds, battle.createdBy);
+        RebuyOffer offer = battle.status == 2 && RebuySchedule.tiered(config) && config.path("gameCard").path("rebuyQty").asLong() > 0
+                ? RebuySchedule.offer(config, clockService.state(id)) : null;
+        return new BattleDetailVO(toVO(battle), tables, players, config, roomIds, battle.createdBy, offer);
     }
 
     public List<Map<String, Object>> movePlans(Long id) {
@@ -321,7 +323,7 @@ public class BattleService {
         }
         ObjectNode snapshot = objectMapper.createObjectNode();
         snapshot.set("config", parse(template.configJson));
-        if (req.rebuyLimit() != null) {
+        if (req.rebuyLimit() != null && !RebuySchedule.tiered(snapshot.path("config"))) {
             if (req.rebuyLimit() < 0) throw new BusinessException(ErrorCode.BAD_REQUEST, "Rebuy 上限不能小于 0");
             if (!(snapshot.path("config") instanceof ObjectNode config)) {
                 throw new BusinessException(ErrorCode.BUSINESS_ERROR, "比赛模板配置不可用");
@@ -648,20 +650,20 @@ public class BattleService {
 
     @Transactional
     public BattleDetailVO zeroChips(Long id, String sid, Long tableId, String idemKey) {
-        return playerEvent(id, sid, tableId, "CHIPS_ZERO", idemKey);
+        return playerEvent(id, sid, tableId, "CHIPS_ZERO", null, idemKey);
     }
 
     @Transactional
-    public BattleDetailVO rebuy(Long id, String sid, Long tableId, String idemKey) {
-        return playerEvent(id, sid, tableId, "REBUY", idemKey);
+    public BattleDetailVO rebuy(Long id, String sid, Long tableId, Long expectedChips, String idemKey) {
+        return playerEvent(id, sid, tableId, "REBUY", expectedChips, idemKey);
     }
 
     @Transactional
     public BattleDetailVO addOn(Long id, String sid, Long tableId, String idemKey) {
-        return playerEvent(id, sid, tableId, "ADD_ON", idemKey);
+        return playerEvent(id, sid, tableId, "ADD_ON", null, idemKey);
     }
 
-    private BattleDetailVO playerEvent(Long id, String sid, Long tableId, String type, String idemKey) {
+    private BattleDetailVO playerEvent(Long id, String sid, Long tableId, String type, Long expectedChips, String idemKey) {
         if (tableId == null) throw new BusinessException(ErrorCode.BAD_REQUEST, "请选择玩家原牌桌");
         requireIdemKey(idemKey);
         BattleEntity battle = lock(id);
@@ -696,8 +698,9 @@ public class BattleService {
         String cutoffField = "REBUY".equals(type) ? "rebuyCutoffMinutes" : "addOnCutoffMinutes";
         long itemId = card.path("itemId").asLong(0);
         long qty = card.path(qtyField).asLong(0);
+        boolean tieredRebuy = "REBUY".equals(type) && RebuySchedule.tiered(config);
         long issuedChips = config.path("chipConfig").path(chipsField).asLong(0);
-        if (!card.isObject() || itemId <= 0 || qty <= 0 || issuedChips <= 0) {
+        if (!card.isObject() || itemId <= 0 || qty <= 0 || (!tieredRebuy && issuedChips <= 0)) {
             throw new BusinessException(ErrorCode.BUSINESS_ERROR, "本场未启用该游戏卡现场事件或配置不完整");
         }
         if ("REBUY".equals(type) && chips(bp) != 0) {
@@ -708,8 +711,18 @@ public class BattleService {
         if (limit > 0 && count >= limit) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "该现场事件次数已达本场上限");
         String cutoffLevelField = "REBUY".equals(type) ? "rebuyCutoffLevel" : "addOnCutoffLevel";
         int cutoffLevel = config.path("liveEventRules").path(cutoffLevelField).asInt(0);
-        if (cutoffLevel > 0) clockService.requireBeforeCutoff(id, cutoffLevel);
-        else requireEventCutoff(battle, config.path("liveEventRules").path(cutoffField).asInt(0));
+        if (tieredRebuy) {
+            RebuyOffer offer = RebuySchedule.offer(config, clockService.state(id));
+            if (offer.chips() <= 0) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "当前盲注阶段未开放 Rebuy");
+            if (!Objects.equals(expectedChips, offer.chips())) {
+                throw new BusinessException(ErrorCode.BUSINESS_ERROR, "Rebuy 发码已更新，请刷新并重新确认");
+            }
+            issuedChips = offer.chips();
+        } else if (cutoffLevel > 0) {
+            clockService.requireBeforeCutoff(id, cutoffLevel);
+        } else {
+            requireEventCutoff(battle, config.path("liveEventRules").path(cutoffField).asInt(0));
+        }
 
         int nextCount = count + 1;
         String bizType = "REBUY".equals(type) ? "BATTLE_REBUY" : "BATTLE_ADD_ON";
