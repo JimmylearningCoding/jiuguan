@@ -128,7 +128,7 @@ onMounted(async()=>{ const cached=readCatalogCache(); if(cached) load(); else aw
           <div class="st-panel-head" style="margin-bottom:8px"><h2>商品品类</h2></div>
           <button class="cat-item" :class="{on:activeCat===null}" @click="activeCat=null"><span>全部商品</span><b>{{ productItems.length }}</b></button>
           <button class="cat-item" v-for="c in visibleCategories" :key="c.id" :class="{on:activeCat===c.id}" @click="activeCat=c.id"><span>{{ c.name }}</span><b>{{ count(c.id) }}</b></button>
-          <div class="st-tiny" style="margin-top:10px">固定品类：套餐 / 精酿 / 啤酒 / 软饮</div>
+          <div class="st-tiny" style="margin-top:10px">固定品类：套餐 / 精酿 / 啤酒 / 软饮 / 食品</div>
         </aside>
         <section class="items-side">
           <div class="st-panel-head"><div><h2>{{ activeCat===null ? '全部商品' : visibleCategories.find(c=>c.id===activeCat)?.name }} <span class="st-tiny">{{ filtered.length }} 项</span></h2></div><div class="st-inline"><input class="st-input" placeholder="搜索商品" style="width:160px" /><button class="st-btn primary sm" @click="openItem()">+ 新增商品</button></div></div>
