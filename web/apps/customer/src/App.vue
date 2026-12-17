@@ -226,12 +226,15 @@ function orderStatusText(o: any) {
 function cardUnits(units: number | null | undefined) { return `${((units || 0) / 1000).toFixed(1)} 张酒卡` }
 function specText(sku: any) {
   if (sku?.specsJson) {
+    const raw = String(sku.specsJson).trim()
     try {
-      const value = JSON.parse(sku.specsJson)
+      const value = JSON.parse(raw)
+      if (typeof value === 'string' && value.trim()) return value.trim()
       if (value && typeof value === 'object') return Object.entries(value).map(([k, v]) => `${k}:${v}`).join(' · ')
-    } catch { /* 后端快照仍是规格依据，非法展示 JSON 时回退编码。 */ }
+    } catch { /* 兼容旧数据或非 JSON 文本。 */ }
+    if (raw) return raw
   }
-  return sku?.skuCode || '标准规格'
+  return '标准规格'
 }
 function giftStatus(s: number) { return ({ 0: '可用', 1: '已核销', 2: '已过期', 3: '已作废' } as any)[s] || '—' }
 function battleStatus(s: number) { return ({ 0: '未开始', 1: '开放落座', 2: '进行中', 3: '已结算', 4: '已作废' } as any)[s] || '—' }
