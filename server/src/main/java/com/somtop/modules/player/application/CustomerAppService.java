@@ -47,10 +47,7 @@ public class CustomerAppService {
         Map<String, Object> store = new LinkedHashMap<>(stores.get(0));
         Long tenantId = ((Number) store.remove("tenantId")).longValue();
         Long id = ((Number) store.get("id")).longValue();
-        List<Map<String, Object>> notices = jdbc.queryForList(
-                "SELECT id,title,type,body1 AS body,body2 AS body2,image_url AS imageUrl,external_url AS externalUrl FROM mk_notice WHERE tenant_id=? AND store_id=? " +
-                        "AND enabled=1 AND deleted_at IS NULL AND (expire_at IS NULL OR expire_at>NOW(3)) ORDER BY sort,id LIMIT 20",
-                tenantId, id);
+        List<Map<String, Object>> notices = activityPosters(tenantId, id, true);
         List<Map<String, Object>> battles = jdbc.queryForList(
                 "SELECT b.id,b.name,b.status,b.room_name AS roomName,b.open_time AS openTime,b.start_time AS startTime," +
                         "(SELECT COUNT(1) FROM bt_battle_player p WHERE p.battle_id=b.id AND p.deleted_at IS NULL) AS playerCount," +
@@ -60,6 +57,14 @@ public class CustomerAppService {
                 tenantId, id);
         return Map.of("store", store, "notices", notices, "battles", battles, "assets", Map.of(),
                 "topRanking", List.of(), "public", true);
+    }
+
+    private List<Map<String, Object>> activityPosters(Long tenantId, Long storeId, boolean publicHome) {
+        return jdbc.queryForList(
+                "SELECT id,title,TRIM(image_url) AS imageUrl FROM mk_notice WHERE tenant_id=? AND store_id=? " +
+                        "AND enabled=1 AND deleted_at IS NULL AND (expire_at IS NULL OR expire_at>NOW(3)) " +
+                        "AND TRIM(image_url)<>'' ORDER BY sort,id" + (publicHome ? " LIMIT 20" : ""),
+                tenantId, storeId);
     }
 
     public Map<String, Object> publicBooth(Long storeId, Long boothId) {
@@ -160,7 +165,7 @@ public class CustomerAppService {
         Map<String, Object> store = map(jdbc.queryForMap("SELECT id,name,address,logo_url AS logoUrl,banner_url AS bannerUrl FROM tn_store WHERE id=? AND tenant_id=? AND deleted_at IS NULL", storeId, tenantId));
         PlayerEntity player = playerMapper.findByCustomer(tenantId, storeId, customerId);
         Map<String, Object> assets = player == null ? Map.of() : assetBrief(player);
-        List<Map<String, Object>> notices = jdbc.queryForList("SELECT id,title,type,body1 AS body,body2 AS body2,image_url AS imageUrl,external_url AS externalUrl FROM mk_notice WHERE tenant_id=? AND store_id=? AND enabled=1 AND deleted_at IS NULL AND (expire_at IS NULL OR expire_at>NOW(3)) ORDER BY sort,id", tenantId, storeId);
+        List<Map<String, Object>> notices = activityPosters(tenantId, storeId, false);
         List<Map<String, Object>> battles = battles();
         List<Map<String, Object>> top = rankings("rank", "all");
         return Map.of("store", store, "assets", assets, "notices", notices, "battles", battles.subList(0, Math.min(3, battles.size())), "topRanking", top.subList(0, Math.min(3, top.size())));

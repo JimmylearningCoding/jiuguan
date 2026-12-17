@@ -10,6 +10,7 @@ import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.net.URI;
 import java.sql.PreparedStatement;
 import java.sql.Statement;
 import java.time.LocalDateTime;
@@ -41,23 +42,48 @@ public class NoticeService {
     }
 
     public Map<String, Object> create(Map<String, Object> body) {
-        String title = str(body.get("title"));
-        if (title.isBlank()) throw new BusinessException(ErrorCode.BAD_REQUEST, "标题不能为空");
+        String title = posterTitle(body.get("title"));
         long id = insert("INSERT INTO mk_notice(tenant_id,store_id,title,type,image_url,body1,body2,sort,enabled,expire_at,external_url,remark) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                 TenantContext.tenantId(), TenantContext.storeId(), title, typeValue(body.get("type")),
-                value(body, "imgUrl", "imageUrl"), value(body, "content", "body1", "body"), value(body, "content2", "body2"),
+                posterImage(body, true), value(body, "content", "body1", "body"), value(body, "content2", "body2"),
                 createSort(body), statusEnabled(body), parseTime(body.get("expireTime") == null ? body.get("expireAt") : body.get("expireTime")),
                 value(body, "url", "externalUrl"), value(body, "remark"));
         return Map.of("id", id);
     }
 
     public void update(Long id, Map<String, Object> body) {
+        int enabled = statusEnabled(body);
         int n = jdbc.update("UPDATE mk_notice SET title=?,type=?,image_url=?,body1=?,body2=?,sort=?,enabled=?,expire_at=?,external_url=?,remark=?,updated_at=NOW(3) WHERE id=? AND tenant_id=? AND store_id=? AND deleted_at IS NULL",
-                value(body, "title"), typeValue(body.get("type")), value(body, "imgUrl", "imageUrl"),
+                posterTitle(body.get("title")), typeValue(body.get("type")), posterImage(body, enabled == 1),
                 value(body, "content", "body1", "body"), value(body, "content2", "body2"), updateSort(body, id),
-                statusEnabled(body), parseTime(body.get("expireTime") == null ? body.get("expireAt") : body.get("expireTime")),
+                enabled, parseTime(body.get("expireTime") == null ? body.get("expireAt") : body.get("expireTime")),
                 value(body, "url", "externalUrl"), value(body, "remark"), id, TenantContext.tenantId(), TenantContext.storeId());
         if (n == 0) throw new BusinessException(ErrorCode.NOT_FOUND, "公告不存在");
+    }
+
+    private String posterTitle(Object raw) {
+        String title = str(raw).strip();
+        if (title.length() > 80) throw new BusinessException(ErrorCode.BAD_REQUEST, "标题最多 80 个字符");
+        return title.isEmpty() ? "店内活动海报" : title;
+    }
+
+    private String posterImage(Map<String, Object> body, boolean required) {
+        String image = str(value(body, "imgUrl", "imageUrl")).strip();
+        if (image.isEmpty()) {
+            if (required) throw new BusinessException(ErrorCode.BAD_REQUEST, "请添加活动海报");
+            return null;
+        }
+        if (image.length() <= 500) {
+            try {
+                URI uri = URI.create(image);
+                if ((image.startsWith("/") && !image.startsWith("//") && uri.getRawAuthority() == null)
+                        || (uri.getHost() != null && ("http".equalsIgnoreCase(uri.getScheme())
+                        || "https".equalsIgnoreCase(uri.getScheme())))) return image;
+            } catch (IllegalArgumentException ignored) {
+                // Report an invalid image address using the same message as an unsupported scheme.
+            }
+        }
+        throw new BusinessException(ErrorCode.BAD_REQUEST, "请输入有效的图片链接或站内图片路径");
     }
 
     private int createSort(Map<String, Object> body) {
