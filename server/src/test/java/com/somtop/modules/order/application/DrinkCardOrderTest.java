@@ -125,6 +125,7 @@ class DrinkCardOrderTest {
         OrderDetailVO result = service.deliver(55L);
 
         assertEquals(2, order.status);
+        assertEquals(7L, order.handlerId);
         assertEquals(1000L, result.order().drinkCardUnits());
         verify(orderMapper).updateById(order);
         verify(paymentMapper, never()).paid(any(), any(), any());

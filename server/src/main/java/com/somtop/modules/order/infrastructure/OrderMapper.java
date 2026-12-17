@@ -19,8 +19,9 @@ public interface OrderMapper extends BaseMapper<OrderEntity> {
             "(SELECT GROUP_CONCAT(CONCAT(COALESCE(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(oi.snapshot_json,'$.name')),'null'),CONCAT('商品 #',oi.item_id))," +
             "CASE WHEN oi.quantity>1 THEN CONCAT(' ×',oi.quantity) ELSE '' END) ORDER BY oi.id SEPARATOR '、') " +
             "FROM od_order_item oi WHERE oi.tenant_id=o.tenant_id AND oi.store_id=o.store_id AND oi.order_id=o.id AND oi.deleted_at IS NULL) AS productSummary," +
-            "(SELECT COUNT(1) FROM od_order_item oi WHERE oi.order_id=o.id AND oi.deleted_at IS NULL) AS itemCount,o.created_at AS createdAt,o.completed_at AS completedAt " +
-            "FROM od_order o JOIN as_player p ON p.id=o.player_id ";
+            "(SELECT COUNT(1) FROM od_order_item oi WHERE oi.order_id=o.id AND oi.deleted_at IS NULL) AS itemCount,o.created_at AS createdAt,o.completed_at AS completedAt," +
+            "o.handler_id AS handlerId,hu.nickname AS handlerName,hu.username AS handlerUsername " +
+            "FROM od_order o JOIN as_player p ON p.id=o.player_id LEFT JOIN id_user hu ON hu.id=o.handler_id AND hu.tenant_id=o.tenant_id ";
 
     @InterceptorIgnore(tenantLine = "true")
     @Select(VIEW_SQL + "WHERE o.tenant_id=#{tenantId} AND o.store_id=#{storeId} AND o.deleted_at IS NULL " +

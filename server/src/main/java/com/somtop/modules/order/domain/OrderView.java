@@ -22,4 +22,7 @@ public class OrderView {
     public Integer itemCount;
     public LocalDateTime createdAt;
     public LocalDateTime completedAt;
+    public Long handlerId;
+    public String handlerName;
+    public String handlerUsername;
 }

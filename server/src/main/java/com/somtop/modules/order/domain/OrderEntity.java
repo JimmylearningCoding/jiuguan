@@ -22,6 +22,7 @@ public class OrderEntity {
     public Long deliveryTableId;
     public String remark;
     public Long operatorId;
+    public Long handlerId;
     public LocalDateTime completedAt;
     public String idempotencyKey;
     public LocalDateTime createdAt;

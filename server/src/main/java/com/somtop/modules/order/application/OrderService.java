@@ -324,7 +324,7 @@ public class OrderService {
             order.deliveryTableId = ((Number) seat.get("tableId")).longValue();
         }
         order.remark = req.remark();
-        order.operatorId = TenantContext.userId(); order.idempotencyKey = idemKey;
+        order.operatorId = TenantContext.userId(); order.handlerId = "customer".equals(TenantContext.audience()) ? null : TenantContext.userId(); order.idempotencyKey = idemKey;
         try { orderMapper.insert(order); }
         catch (DuplicateKeyException e) {
             OrderEntity concurrent = orderMapper.findByIdem(idemKey);
@@ -455,6 +455,7 @@ public class OrderService {
             if (paid < order.totalCent) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "订单未收款");
         }
         order.status = 2; order.completedAt = LocalDateTime.now();
+        if (!"customer".equals(TenantContext.audience())) order.handlerId = TenantContext.userId();
         orderMapper.updateById(order);
         auditService.record("ORDER_DELIVER", "ORDER", id, 1, Map.of("drinkCardUnits", drink ? order.drinkCardUnits : 0));
         return detail(id);
@@ -578,7 +579,8 @@ public class OrderService {
         return new OrderVO(v.id, v.playerId, v.sid, v.playerName, v.status, v.totalCent,
                 v.drinkCardItemId, v.drinkCardUnits == null ? 0 : v.drinkCardUnits, v.paidCent, v.refundedCent,
                 v.deliveryType, v.deliveryPosition, v.remark, v.productSummary, v.itemCount,
-                v.createdAt == null ? null : v.createdAt.toString(), v.completedAt == null ? null : v.completedAt.toString());
+                v.createdAt == null ? null : v.createdAt.toString(), v.completedAt == null ? null : v.completedAt.toString(),
+                v.handlerId, v.handlerName, v.handlerUsername);
     }
 
     private record ItemSnapshot(Long itemId, Long skuId, String name, String itemType, String unit,
