@@ -1,0 +1,9 @@
+<resources>
+    <style name="Theme.StarRiverTV" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#15110F</item>
+        <item name="android:colorAccent">#E9C28B</item>
+        <item name="android:statusBarColor">#15110F</item>
+        <item name="android:navigationBarColor">#15110F</item>
+        <item name="android:windowActionModeOverlay">true</item>
+    </style>
+</resources>
