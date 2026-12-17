@@ -2,11 +2,17 @@ package com.somtop.modules.order.api;
 
 import com.somtop.common.api.ApiResult;
 import com.somtop.modules.order.api.dto.OrderDtos.*;
+import com.somtop.modules.order.application.OrderExportService;
 import com.somtop.modules.order.application.OrderService;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.Map;
 import java.util.List;
 
@@ -14,7 +20,11 @@ import java.util.List;
 @RequestMapping("/api/v1")
 public class OrderController {
     private final OrderService orderService;
-    public OrderController(OrderService orderService) { this.orderService = orderService; }
+    private final OrderExportService orderExportService;
+    public OrderController(OrderService orderService, OrderExportService orderExportService) {
+        this.orderService = orderService;
+        this.orderExportService = orderExportService;
+    }
 
     @GetMapping("/orders")
     @PreAuthorize("@perm.has('order:view')")
@@ -51,6 +61,20 @@ public class OrderController {
     @PreAuthorize("@perm.has('order:view')")
     public ApiResult<OrderNotificationFeed> newDrinkOrders(@RequestParam(required = false) Long afterId) {
         return ApiResult.ok(orderService.notificationFeed(afterId));
+    }
+
+    @GetMapping("/orders/export")
+    @PreAuthorize("@perm.has('order:view')")
+    public void export(@RequestParam(defaultValue = "all") String mode,
+                       @RequestParam(required = false) Integer status,
+                       @RequestParam(required = false) String keyword,
+                       HttpServletResponse response) throws Exception {
+        byte[] data = orderExportService.export(mode, status, keyword);
+        String stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmm"));
+        String name = URLEncoder.encode("吧台订单明细-" + stamp + ".xlsx", StandardCharsets.UTF_8).replace("+", "%20");
+        response.setContentType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+        response.setHeader("Content-Disposition", "attachment; filename*=UTF-8''" + name);
+        response.getOutputStream().write(data);
     }
 
     @GetMapping("/orders/{id}")

@@ -9,15 +9,18 @@ const pageSize = 50
 const total = ref(0)
 const err = ref(''); const msg = ref('')
 const deliverTarget = ref<any>(null); const delivering = ref<number|null>(null); const deliverErr = ref('')
+const exporting = ref(false)
+const statusFilter = ref('')
+const keyword = ref('')
 const expanded = ref<number | null>(null)
 const details = ref<Record<number, any>>({})
 const detailLoading = ref<number | null>(null)
 const filtered = computed(() => mode.value === 'open' ? rows.value.slice((page.value-1)*pageSize,page.value*pageSize) : rows.value)
-async function openOrders(status:number){
+async function openOrders(status:number, search?:string){
   const results:any[]=[]
   let current=1
   while(true){
-    const r=await http.get<ApiResult<any>>('/v1/orders',{params:{status,page:current,pageSize:100}})
+    const r=await http.get<ApiResult<any>>('/v1/orders',{params:{status,keyword:search,page:current,pageSize:100}})
     if(r.code!==0) throw new Error(r.message)
     results.push(...(r.data.rows||[]))
     if(results.length >= Number(r.data.total||0) || !(r.data.rows||[]).length) return results
@@ -27,14 +30,26 @@ async function openOrders(status:number){
 async function load() {
   try {
     details.value={}
+    const search = keyword.value.trim() || undefined
+    const status = statusFilter.value === '' ? undefined : Number(statusFilter.value)
+    const allowed = mode.value === 'open' ? [0,1] : mode.value === 'done' ? [2] : [0,1,2,3,4]
     if(mode.value==='open'){
-      const [pending,delivering]=await Promise.all([openOrders(0),openOrders(1)])
-      rows.value=[...pending,...delivering].sort((a:any,b:any)=>String(b.createdAt).localeCompare(String(a.createdAt)))
+      let values:any[] = []
+      if(status === undefined){
+        const [pending,delivering]=await Promise.all([openOrders(0,search),openOrders(1,search)])
+        values=[...pending,...delivering]
+      } else if (allowed.includes(status)) {
+        values=await openOrders(status,search)
+      }
+      rows.value=values.sort((a:any,b:any)=>String(b.createdAt).localeCompare(String(a.createdAt)))
       total.value=rows.value.length
       page.value=Math.min(page.value,Math.max(1,Math.ceil(total.value/pageSize)))
       expanded.value=null
     } else {
-      const r = await http.get<ApiResult<any>>('/v1/orders',{params:{page:page.value,pageSize,status:mode.value==='done'?2:undefined}})
+      if (status !== undefined && !allowed.includes(status)) {
+        rows.value=[]; total.value=0; page.value=1; expanded.value=null; return
+      }
+      const r = await http.get<ApiResult<any>>('/v1/orders',{params:{page:page.value,pageSize,status:status ?? (mode.value==='done'?2:undefined),keyword:search}})
       if (r.code !== 0) throw new Error(r.message)
       rows.value = r.data.rows || []
       total.value=Number(r.data.total||0)
@@ -46,8 +61,8 @@ function money(c: number | undefined) { return '¥' + ((c || 0) / 100).toFixed(2
 function status(s: number) { return ({ 0:'待处理',1:'配送中',2:'已完成',3:'已关闭',4:'已退款' } as any)[s] || '—' }
 function statusClass(s: number) { return s === 2 ? 'green' : s === 4 ? 'red' : s === 3 ? 'gray' : 'gold' }
 function orderType(o:any) { return o.deliveryType==='PACKAGE_POS' ? 'POS 机支付' : o.deliveryType==='DRINK_CARD' ? '酒卡支付' : '其他订单' }
-function handlerName(o:any) { return o.handlerName || o.handlerUsername || (o.handlerId ? '员工#' + o.handlerId : (Number(o.status) === 2 ? '—' : '待确认')) }
-function handlerLabel(o:any) { const name = o.handlerName || o.handlerUsername || (o.handlerId ? '员工#' + o.handlerId : (Number(o.status) === 2 ? '—' : '待确认')); const username = o.handlerUsername; return username && username !== name ? `${name}（${username}）` : name }
+function handlerName(o:any) { const name = String(o.handlerName || o.handlerUsername || '').trim(); if (name) return name; return o.handlerId ? '员工#' + o.handlerId : (Number(o.status) === 2 ? '—' : '待确认') }
+function handlerLabel(o:any) { const rawName = String(o.handlerName || o.handlerUsername || '').trim(); const name = rawName || (o.handlerId ? '员工#' + o.handlerId : (Number(o.status) === 2 ? '—' : '待确认')); const username = String(o.handlerUsername || '').trim(); return username && username !== name ? `${name}（${username}）` : name }
 function paymentMethod(method:string) { return ({POS_CARD:'POS 刷卡',POS_QR:'POS 扫码',CASH:'现金',TRANSFER:'转账',BALANCE:'余额',TICKET:'券卡',DEBT:'欠费',COMP:'免单'} as Record<string,string>)[method] || method }
 function drinkCards(units:number) { return ((units || 0)/1000).toFixed(1)+' 张' }
 function itemName(item:any) { try { return JSON.parse(item.snapshotJson || '{}').name || `商品 #${item.itemId}` } catch { return `商品 #${item.itemId}` } }
@@ -65,12 +80,35 @@ async function toggleDetail(o:any) {
 }
 function time(s: string) { return (s || '').replace('T', ' ').slice(0, 16) }
 const canDeliverPermission = computed(()=> (props.permissions || []).includes('order:deliver'))
+const canExportPermission = computed(()=> (props.permissions || []).includes('order:view'))
 function canDeliverOrder(o:any) {
   if (!canDeliverPermission.value || Number(o.status) === 2) return false
   if (o.deliveryType === 'PACKAGE_POS') return false
   if (o.deliveryType === 'DRINK_CARD') return Number(o.status) === 1
   return (Number(o.status) === 0 || Number(o.status) === 1)
     && Number(o.paidCent || 0) >= Number(o.totalCent || 0)
+}
+async function exportOrders() {
+  if (exporting.value) return
+  exporting.value = true; msg.value = ''; err.value = ''
+  try {
+    const token = sessionStorage.getItem('somtop.accessToken') || ''
+    const query = new URLSearchParams(); query.set('mode', mode.value)
+    if (statusFilter.value !== '') query.set('status', statusFilter.value)
+    if (keyword.value.trim()) query.set('keyword', keyword.value.trim())
+    const res = await fetch(`/api/v1/orders/export?${query.toString()}`, { headers: { Authorization: `Bearer ${token}` } })
+    if (!res.ok) {
+      let message = '导出失败'
+      try { const body = await res.json(); message = body.message || message } catch { /* ignore non-json */ }
+      throw new Error(message)
+    }
+    const blob = await res.blob(); if (!blob.size) throw new Error('导出文件为空')
+    const d = new Date(); const p = (n:number) => String(n).padStart(2, '0')
+    const stamp = `${d.getFullYear()}${p(d.getMonth()+1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}`
+    const a = document.createElement('a'); const url = URL.createObjectURL(blob)
+    a.href = url; a.download = `吧台订单明细_${stamp}.xlsx`; a.click(); URL.revokeObjectURL(url)
+    msg.value = '订单明细已导出'
+  } catch (e) { err.value = e instanceof Error ? e.message : '导出失败' } finally { exporting.value = false }
 }
 function askDeliver(o:any) {
   if (!canDeliverOrder(o)) return
@@ -89,7 +127,9 @@ async function confirmDeliver() {
   } catch (e) { deliverErr.value = e instanceof Error ? e.message : '确认送达失败' }
   finally { delivering.value = null }
 }
-function switchMode(next:'all'|'open'|'done'){ mode.value=next; page.value=1; load() }
+function searchOrders(){ page.value=1; load() }
+function resetFilters(){ statusFilter.value=''; keyword.value=''; page.value=1; load() }
+function switchMode(next:'all'|'open'|'done'){ mode.value=next; statusFilter.value=''; page.value=1; load() }
 function changePage(next:number){ if(next<1 || next>Math.max(1,Math.ceil(total.value/pageSize))) return; page.value=next; if(mode.value!=='open') load() }
 function onNewOrder() {
   if (!props.live) return
@@ -105,7 +145,7 @@ onUnmounted(() => window.removeEventListener('somtop:new-orders', onNewOrder))
     <p v-if="msg" class="st-notice green" style="margin-bottom:10px">{{ msg }}</p><p v-if="err" class="st-notice red" style="margin-bottom:10px">{{ err }}</p>
     <div class="st-panel">
       <div class="st-tabs"><button :class="{on:mode==='all'}" @click="switchMode('all')">全部订单</button><button :class="{on:mode==='open'}" @click="switchMode('open')">待处理</button><button :class="{on:mode==='done'}" @click="switchMode('done')">已完成</button></div>
-      <div class="st-filterbar"><select class="st-select"><option>全部状态</option></select><input class="st-input" placeholder="玩家 ID" style="width:160px" /><button class="st-btn primary" @click="load">查询</button><button class="st-btn ghost" @click="load">重置</button><span class="st-spacer"></span><span class="st-tiny">Total {{ total }}</span></div>
+      <div class="st-filterbar"><select v-model="statusFilter" class="st-select"><option value="">全部状态</option><option value="0">待处理</option><option value="1">配送中</option><option value="2">已完成</option><option value="3">已关闭</option><option value="4">已退款</option></select><input v-model="keyword" class="st-input" placeholder="订单ID / 玩家ID / 昵称" style="width:200px" @keyup.enter="searchOrders" /><button class="st-btn primary" @click="searchOrders">查询</button><button class="st-btn ghost" @click="resetFilters">重置</button><button v-if="canExportPermission" class="st-btn ghost" :disabled="exporting" title="导出当前筛选结果的订单明细 Excel" @click="exportOrders">{{ exporting ? '导出中…' : '导出报表' }}</button><span class="st-spacer"></span><span class="st-tiny">Total {{ total }}</span></div>
       <div class="st-table-wrap"><table class="st-table"><thead><tr><th></th><th>订单 ID</th><th>玩家</th><th>玩家昵称</th><th>商品</th><th>位置</th><th>经手人</th><th>类型</th><th>状态</th><th>下单时间</th><th>支付</th><th>操作</th></tr></thead><tbody>
         <template v-for="o in filtered" :key="o.id"><tr><td><button class="st-btn link" :aria-label="`查看订单 ${o.id} 明细`" @click="toggleDetail(o)">{{ expanded===o.id?'⌄':'›' }}</button></td><td class="st-mono">{{ o.id }}</td><td>{{ o.sid }}</td><td>{{ o.playerName }}</td><td class="order-products">{{ o.productSummary || '—' }}</td><td class="delivery-position">{{ o.deliveryPosition || '—' }}</td><td class="order-handler" :title="handlerLabel(o)">{{ handlerName(o) }}</td><td><span class="st-tag" :class="o.deliveryType==='PACKAGE_POS'?'gold':'gray'">{{ orderType(o) }}</span></td><td><span class="st-tag" :class="statusClass(o.status)">{{ status(o.status) }}</span></td><td>{{ time(o.createdAt) }}</td><td>{{ o.deliveryType==='DRINK_CARD' ? drinkCards(o.drinkCardUnits)+'酒卡' : o.paidCent ? money(o.paidCent) : '未支付' }}<span v-if="o.refundedCent" class="st-tiny"> · 退 {{ money(o.refundedCent) }}</span></td><td><button v-if="canDeliverOrder(o)" class="st-btn primary sm" :disabled="delivering===o.id" @click="askDeliver(o)">{{ delivering===o.id ? '提交中…' : '确认送达' }}</button><span v-else-if="Number(o.status)===2" class="st-tiny">已完成</span></td></tr>
           <tr v-if="expanded===o.id"><td colspan="12"><div v-if="detailLoading===o.id" class="detail-line">正在读取订单明细…</div><div v-else-if="details[o.id]" class="order-detail"><div class="detail-line"><span>订单 #{{ o.id }}</span><span>应收 {{ o.deliveryType==='DRINK_CARD' ? drinkCards(o.drinkCardUnits)+'酒卡' : money(o.totalCent) }}</span><span>已收 {{ o.deliveryType==='DRINK_CARD' ? drinkCards(o.drinkCardUnits)+'酒卡' : money(o.paidCent) }}</span><span v-if="o.refundedCent">已退 {{ money(o.refundedCent) }}</span><span v-if="o.deliveryPosition">送达 {{ o.deliveryPosition }}</span><span>经手人 {{ handlerLabel(o) }}</span></div><div v-for="item in details[o.id].items" :key="item.id" class="detail-line"><b>{{ itemName(item) }}</b><span>× {{ item.quantity }}</span><span v-if="o.deliveryType!=='DRINK_CARD'">单价 {{ money(item.unitPriceCent) }}</span></div><div v-for="payment in details[o.id].payments" :key="payment.id" class="detail-line"><b>{{ paymentMethod(payment.method) }}</b><span>{{ money(payment.amountCent) }}</span><span>{{ time(payment.paidAt) }}</span><span>{{ payment.remark }}</span></div><div v-if="o.deliveryType==='DRINK_CARD'" class="detail-line">下单时已从玩家资产扣除酒卡，送达时不再扣卡。</div><div v-for="refundRow in details[o.id].refunds" :key="refundRow.id" class="detail-line">退款 {{ money(refundRow.amountCent) }} · {{ paymentMethod(refundRow.method) }} · {{ time(refundRow.refundedAt) }}</div></div><div v-else class="detail-line">明细读取失败，可再次点击展开重试。</div></td></tr></template>
