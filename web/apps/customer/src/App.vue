@@ -82,6 +82,9 @@ const catalog = ref<any>({ categories: [], items: [] })
 const packages = ref<any[]>([])
 const selectedPackageId = ref<number>(0)
 const packageMenuOpen = ref(false)
+const cartOpen = ref(false)
+const servicePackageOpen = ref<any>(null)
+const serviceRefreshing = ref(false)
 const joining = ref(false)
 const cart = ref<any[]>([])
 const activeCategory = ref<number | null>(null)
@@ -171,8 +174,46 @@ const currentStore = computed(() => home.value.store || {})
 const myAssets = computed(() => assets.value || home.value.assets || {})
 const cartTotalUnits = computed(() => cart.value.reduce((s, x) => s + x.units * x.quantity, 0))
 const drinkItems = computed(() => (catalog.value.items || []).filter((i: any) => i.itemType === 'PRODUCT' && i.sellStatus === 1))
-const drinkCategories = computed(() => (catalog.value.categories || []).filter((c: any) => c.status === 1 && drinkItems.value.some((i: any) => i.categoryId === c.id)))
-const visibleDrinkItems = computed(() => drinkItems.value.filter((i: any) => activeCategory.value === null || i.categoryId === activeCategory.value))
+const serviceCategories = computed(() => (catalog.value.categories || []).filter((c: any) => c.status === 1).sort((a: any, b: any) => (a.sort || 0) - (b.sort || 0) || a.id - b.id))
+const servicePackageItems = computed(() => (catalog.value.items || []).filter((i: any) => i.itemType === 'PACKAGE' && i.sellStatus === 1))
+const packageCategory = computed(() => serviceCategories.value.find((c: any) => c.name === '套餐'))
+const servicePackages = computed(() => packages.value.map((p: any) => {
+  const meta = servicePackageItems.value.find((i: any) => Number(i.id) === Number(p.id))
+  return { ...p, categoryId: meta?.categoryId ?? packageCategory.value?.id ?? null, iconUrl: meta?.iconUrl || '' }
+}))
+const selectedServiceCategory = computed(() => serviceCategories.value.find((c: any) => c.id === activeCategory.value) || serviceCategories.value[0] || null)
+const visibleServicePackages = computed(() => {
+  const cat = selectedServiceCategory.value
+  return cat ? servicePackages.value.filter((p: any) => Number(p.categoryId) === Number(cat.id)) : []
+})
+const visibleDrinkItems = computed(() => {
+  const cat = selectedServiceCategory.value
+  return cat ? drinkItems.value.filter((i: any) => Number(i.categoryId) === Number(cat.id)) : []
+})
+const serviceWalletBalance = computed(() => Number(myAssets.value.principalCent || 0) + Number(myAssets.value.bonusCent || 0))
+const cartCount = computed(() => cart.value.reduce((sum, x) => sum + Number(x.quantity || 0), 0))
+const CATEGORY_ICON_PATHS: Record<string, string> = {
+  '套餐': 'M3.5 8.5h17v11h-17z M2.5 5.5h19v3h-19z M12 5.5v14 M8 5.5c-1.6 0-2.7-.8-2.7-1.9S6.6 1.7 8.2 1.7c2.2 0 3.8 3.8 3.8 3.8 M15.8 5.5c1.6 0 2.7-.8 2.7-1.9s-1.1-1.9-2.7-1.9c-2.2 0-3.8 3.8-3.8 3.8',
+  '精酿': 'M5 8h10v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V8z M15 10h2.2a1.8 1.8 0 0 1 1.8 1.8v3.4a1.8 1.8 0 0 1-1.8 1.8H15 M8 5c0-1.2 1.1-2.2 2.5-2.2S13 3.8 13 5 M7.5 12h5 M7.5 15h5',
+  '啤酒': 'M10 2.5h4v3l1 3v10a2 2 0 0 1-2 2h-2a2 2 0 0 1-2-2v-10l1-3v-3z M10 8.5h4 M10 12h4 M10 15.5h4',
+  '软饮': 'M6.5 6h11l-1.2 14h-8.6L6.5 6z M8.2 10h7.6 M12 2.5l-1 8 M9 2.5h6'
+}
+const PACKAGE_ICON_PATH = 'M8 3.5h8v4.8a4 4 0 0 1-8 0V3.5z M6 5H3.5v1.5A3 3 0 0 0 6.5 9.5 M18 5h2.5v1.5a3 3 0 0 1-3 3 M12 12.3v3.7 M8.5 20h7 M9.5 16h5 M9.5 16v4 M14.5 16v4'
+function categoryIconPath(name: string) { return CATEGORY_ICON_PATHS[name] || CATEGORY_ICON_PATHS['套餐'] }
+function serviceItemIconPath(item: any) {
+  const cat = serviceCategories.value.find((c: any) => Number(c.id) === Number(item?.categoryId))
+  return categoryIconPath(cat?.name || '套餐')
+}
+function serviceUnitsText(units: any) {
+  const n = Number(units || 0) / 1000
+  return `${Number.isInteger(n) ? n : Number(n.toFixed(2))} 张酒卡`
+}
+function packageSummary(p: any) {
+  const parts: string[] = []
+  if (Number(p?.gameCardQty) > 0) parts.push(`游戏卡 ${p.gameCardQty} 张`)
+  if (Number(p?.drinkCardQty) > 0) parts.push(`酒卡 ${p.drinkCardQty} 张`)
+  return parts.length ? `含${parts.join('、')}` : '店内套餐'
+}
 const nextTier = computed(() => {
   const tiers = rankData.value.tiers || []
   const score = rankData.value.score || 0
@@ -445,7 +486,7 @@ async function doLogout() { try { if (navigator.onLine) await customerLogout() }
 
 function resetPrivateData() {
   home.value = {}; rankings.value = []; rankData.value = {}; orders.value = []; catalog.value = { categories: [], items: [] }
-  cart.value = []; assets.value = null; debts.value = []; gifts.value = []; itemLogs.value = []; walletLogs.value = []; journey.value = []; packages.value = []; selectedPackageId.value = 0
+  cart.value = []; cartOpen.value = false; servicePackageOpen.value = null; serviceRefreshing.value = false; assets.value = null; debts.value = []; gifts.value = []; itemLogs.value = []; walletLogs.value = []; journey.value = []; packages.value = []; selectedPackageId.value = 0
   activeCategory.value = null; deliveryPosition.value = ''; orderRemark.value = ''; orderKey.value = ''; submittingOrder.value = false
   battleDetail.value = null; battleOpen.value = false; battleStatusOpen.value = false; packageMenuOpen.value = false; seatResult.value = null; activeTableId.value = null
   drinkCardShortageOpen.value = false; seatRemovalNotice.value = null
@@ -541,6 +582,28 @@ async function loadHome() {
   if (token.value) await loadCurrentSeat()
 }
 async function loadPackages() { packages.value = await get<any[]>('/v1/customer/packages') }
+async function openService() {
+  tab.value = 'order'
+  try { await Promise.all([loadCatalog(), loadOrders(), loadPackages(), loadAssets()]) } catch (e) { fail(e) }
+}
+async function refreshService() {
+  if (serviceRefreshing.value) return
+  serviceRefreshing.value = true
+  try {
+    await Promise.all([loadHome(), loadCatalog(), loadOrders(), loadPackages(), loadAssets(), loadDeliveryLocations()])
+    ok('店内服务已刷新')
+  } catch (e) { fail(e) } finally { serviceRefreshing.value = false }
+}
+function openServicePackage(p: any) { error.value = ''; servicePackageOpen.value = p }
+async function copyServicePackage() {
+  const p = servicePackageOpen.value
+  if (!p) return
+  try {
+    await navigator.clipboard.writeText(p.name)
+    ok('套餐名称已复制，请向荷官报套餐名称')
+  } catch { error.value = '复制失败，请直接向荷官报套餐名称' }
+}
+
 async function openPackageMenu() {
   try {
     await Promise.all([loadHome(), loadPackages()])
@@ -970,7 +1033,7 @@ async function submitOrder() {
       deliveryPosition: activeDeliveryPosition.value.trim(), remark: orderRemark.value.trim() }
     const res = await http.post<ApiResult<any>>('/v1/customer/orders', body, { headers: { 'Idempotency-Key': orderKey.value } })
     if (res.code !== 0) throw new Error(res.message)
-    cart.value = []; orderKey.value = ''; orderRemark.value = ''
+    cart.value = []; orderKey.value = ''; orderRemark.value = ''; cartOpen.value = false
     await Promise.all([loadOrders(), loadAssets(), loadHome()]); tab.value = 'order'; ok(`已核销 ${cardUnits(res.data.order.drinkCardUnits)}，等待荷官交付`)
   } catch (e) {
     const message = (e as any)?.response?.data?.message || (e instanceof Error ? e.message : '')
@@ -1230,9 +1293,9 @@ onBeforeUnmount(() => {
   <div v-else-if="token && !battleOpen" class="c-app">
     <div class="c-wm">STARRIVER · {{ me?.nickname || '顾客' }}</div>
     <p v-if="!online" class="c-offline" role="status">网络已断开：当前数据可能过期；写操作已暂停且不会离线排队，恢复后自动刷新。</p>
-    <div v-if="notice" class="c-toast" role="status">{{ notice }}</div>
-    <div v-if="error" class="c-error" role="alert">{{ error }}</div>
-    <button v-if="currentSeat" type="button" class="current-battle-float" @click="returnToCurrentBattle">
+    <div v-if="notice" class="c-toast" :class="{ 'service-toast': tab === 'order' }" role="status">{{ notice }}</div>
+    <div v-if="error" class="c-error" :class="{ 'service-toast': tab === 'order' }" role="alert">{{ error }}</div>
+    <button v-if="currentSeat && tab !== 'order'" type="button" class="current-battle-float" @click="returnToCurrentBattle">
       <b>返回当前比赛</b><small>{{ currentSeat.tableName }} {{ currentSeat.seatNo }}号座 · {{ currentSeat.status===5 ? `待付 ${seatCountdown}` : '游戏中' }}</small>
     </button>
     <div v-show="!battleOpen">
@@ -1246,7 +1309,7 @@ onBeforeUnmount(() => {
       <div v-if="assetNotOpened" class="c-card asset-not-opened"><b>会员资产尚未开通</b><p>请联系门店工作人员开通游戏卡、酒卡和余额账户后使用。</p></div>
       <div class="c-quick">
         <button class="quick-card" @click="openFirstBattle"><div><b>店内比赛</b><p>查看进行中比赛</p></div><span class="suit">♠</span></button>
-        <button class="quick-card" @click="tab='order'"><div><b>店内服务</b><p>查看店内服务</p></div><span class="suit gold">♣</span></button>
+        <button class="quick-card" @click="openService"><div><b>店内服务</b><p>查看店内服务</p></div><span class="suit gold">♣</span></button>
       </div>
       <div class="c-section"><h3>店内活动</h3><button class="privacy-link" @click="loadHome().catch(fail)">刷新活动</button></div>
       <button type="button" class="c-card notice-card" v-for="n in home.notices || []" :key="n.id" :aria-label="'查看公告：' + n.title" @click="openNotice(n)"><div class="notice-title"><b>{{ n.title }}</b><span class="tag" :class="{gold:isActivityNotice(n.type)}">{{ noticeTypeLabel(n.type) }}</span></div><p class="muted">{{ n.body }}</p><span class="notice-more">点击查看详情 ›</span></button>
@@ -1276,22 +1339,63 @@ onBeforeUnmount(() => {
     </template>
 
     <template v-if="tab==='order'">
-      <div class="c-title">饮品酒卡点单</div>
-      <div v-if="currentSeat || boundBooth" class="c-card"><b>送达位置：{{ activeDeliveryPosition }}</b><p class="muted">{{ currentSeat ? '已按当前比赛座位定位' : '已按吧台二维码定位' }}</p></div>
-      <div class="c-card asset-summary"><span>本人酒卡余额</span><b>{{ ((myAssets.drinkCardUnits || 0) / 1000).toFixed(1) }} 张</b></div>
-      <div class="table-tabs"><button :class="{on:activeCategory===null}" @click="activeCategory=null">全部</button><button v-for="c in drinkCategories" :key="c.id" :class="{on:activeCategory===c.id}" @click="activeCategory=c.id">{{ c.name }}</button></div>
-      <div class="c-card drink-menu">
-        <div class="drink-item" v-for="i in visibleDrinkItems" :key="i.id"><div class="drink-name"><b>{{ i.name }}</b><small>{{ i.description || i.unit || '店内饮品' }}</small></div><div class="drink-sku" v-for="sku in i.skus || []" :key="sku.id"><span>{{ specText(sku) }}<small>{{ cardUnits(sku.unitsPrice) }} / 件</small></span><button class="add" :disabled="!sku.drinkCardItemId || !sku.unitsPrice" @click="addCart(i,sku)">＋</button></div></div>
-        <div v-if="!visibleDrinkItems.length" class="c-empty">暂无可用饮品</div>
+      <div class="service-page">
+        <div class="service-head"><h2>店内服务</h2><p>酒卡点单 · 套餐咨询</p></div>
+        <div class="service-balance">
+          <div class="service-balance-item"><small>酒卡余额</small><b>{{ ((myAssets.drinkCardUnits || 0) / 1000).toFixed(1) }}</b><em>张</em></div>
+          <div class="service-balance-item"><small>店内余额</small><b>{{ money(serviceWalletBalance) }}</b></div>
+          <button type="button" class="service-refresh" :disabled="serviceRefreshing" aria-label="刷新服务数据" @click="refreshService"><span :class="{spin: serviceRefreshing}">↻</span></button>
+        </div>
+        <div v-if="currentSeat || boundBooth" class="service-location"><div><span>送达位置</span><b>{{ activeDeliveryPosition }}</b></div><button v-if="currentSeat" type="button" class="service-return" @click="returnToCurrentBattle">返回比赛</button></div>
+        <div class="service-layout">
+          <aside class="service-cats" aria-label="商品品类">
+            <button v-for="c in serviceCategories" :key="c.id" type="button" class="service-cat" :class="{on: selectedServiceCategory?.id === c.id}" :aria-pressed="selectedServiceCategory?.id === c.id" @click="activeCategory = c.id">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="categoryIconPath(c.name)" /></svg>
+              <span>{{ c.name }}</span>
+            </button>
+            <div v-if="!serviceCategories.length" class="service-cat-empty">暂无品类</div>
+          </aside>
+          <section class="service-items" aria-live="polite">
+            <button v-for="p in visibleServicePackages" :key="'pkg-' + p.id" type="button" class="service-card" :aria-label="'查看套餐 ' + p.name" @click="openServicePackage(p)">
+              <div class="service-card-art">
+                <img v-if="p.iconUrl" :src="p.iconUrl" :alt="p.name" />
+                <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="PACKAGE_ICON_PATH" /></svg>
+              </div>
+              <div class="service-card-body">
+                <div class="service-card-head"><h4>{{ p.name }}</h4><span class="service-pos-tag">POS</span></div>
+                <p class="service-card-desc">{{ packageSummary(p) }}</p>
+                <div class="service-card-foot"><b class="service-price">{{ money(p.priceCent) }}</b><span class="service-plus" aria-hidden="true">＋</span></div>
+              </div>
+            </button>
+            <article v-for="i in visibleDrinkItems" :key="'item-' + i.id" class="service-card">
+              <div class="service-card-art">
+                <img v-if="i.iconUrl" :src="i.iconUrl" :alt="i.name" />
+                <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="serviceItemIconPath(i)" /></svg>
+              </div>
+              <div class="service-card-body">
+                <div class="service-card-head"><h4>{{ i.name }}</h4></div>
+                <p class="service-card-desc">{{ i.description || i.unit || '店内饮品' }}</p>
+                <div v-for="sku in i.skus || []" :key="sku.id" class="service-sku">
+                  <span class="service-sku-name">{{ specText(sku) }}</span>
+                  <span class="service-sku-price">{{ serviceUnitsText(sku.unitsPrice) }}</span>
+                  <button type="button" class="service-plus" :disabled="!sku.drinkCardItemId || !sku.unitsPrice" :aria-label="'添加 ' + i.name" @click="addCart(i, sku)">＋</button>
+                </div>
+                <p v-if="!(i.skus || []).length" class="service-card-desc">暂无可用规格</p>
+              </div>
+            </article>
+            <div v-if="!visibleServicePackages.length && !visibleDrinkItems.length" class="service-empty">当前品类暂无商品</div>
+            <div v-if="selectedServiceCategory?.name === '套餐' && visibleServicePackages.length" class="service-package-hint">套餐需向荷官报名称，由荷官 POS 收款后发放游戏卡和酒卡。</div>
+          </section>
+        </div>
+        <div class="c-section"><h3>我的订单</h3><button class="privacy-link" @click="refreshOrderState">刷新状态</button><span>{{ orders.length }} 单</span></div><div class="c-card"><div class="order-row" v-for="o in orders" :key="o.id"><div class="c-row"><span>#{{ o.id }} · {{ o.deliveryType==='DRINK_CARD' ? '饮品酒卡单' : '套餐 POS 单' }}</span><b>{{ o.deliveryType==='DRINK_CARD' ? cardUnits(o.drinkCardUnits) : money(o.totalCent) }}</b><span class="tag">{{ orderStatusText(o) }}</span></div><p class="muted">{{ o.itemCount }} 行商品 · {{ o.deliveryPosition || '位置未填写' }}<template v-if="o.remark"> · {{ o.remark }}</template></p></div><div v-if="!orders.length" class="c-empty">暂无订单</div></div>
       </div>
-      <div class="c-card" v-if="cart.length"><div class="c-row"><h3>购物车</h3><span class="tag gold">合计 {{ cardUnits(cartTotalUnits) }}</span></div><div class="c-row" v-for="(x,i) in cart" :key="x.key"><span>{{ x.name }} · {{ x.spec }}<small class="cart-spec">{{ cardUnits(x.units*x.quantity) }}</small></span><div class="qty"><button @click="changeCartQuantity(x,-1)">−</button><b>{{ x.quantity }}</b><button @click="changeCartQuantity(x,1)">＋</button></div><button class="mini" @click="removeCart(i)">删</button></div><select v-if="!currentSeat && !boundBooth" v-model="deliveryPosition" class="order-input" aria-label="送达位置" @change="orderKey = ''">
-                <option value="">请选择送达位置</option>
-                <optgroup label="吧台"><option value="吧台前">吧台前</option></optgroup>
-                <optgroup label="桌子" v-if="deliveryLocations.tables.length"><option v-for="t in deliveryLocations.tables" :key="t.id" :value="t.name">{{ t.name }}</option></optgroup>
-                <optgroup label="卡座" v-if="deliveryLocations.booths.length"><option v-for="b in deliveryLocations.booths" :key="b.id" :value="b.name">{{ b.name }}</option></optgroup>
-              </select>
-              <div v-else class="order-input delivery-bound">{{ activeDeliveryPosition }}</div><textarea v-model="orderRemark" class="order-input" maxlength="255" placeholder="整单备注（可选）"></textarea><button class="c-primary" style="margin-top:10px" :disabled="submittingOrder" @click="submitOrder">{{ submittingOrder ? '核销中…' : `确认核销 ${cardUnits(cartTotalUnits)} 并下单` }}</button><div class="privacy">提交即由服务端核销本人酒卡，不收取现金、POS、钱包或欠费；余额不足不会生成订单。</div></div>
-      <div class="c-section"><h3>我的订单</h3><button class="privacy-link" @click="refreshOrderState">刷新状态</button><span>{{ orders.length }} 单</span></div><div class="c-card"><div class="order-row" v-for="o in orders" :key="o.id"><div class="c-row"><span>#{{ o.id }} · {{ o.deliveryType==='DRINK_CARD' ? '饮品酒卡单' : '套餐 POS 单' }}</span><b>{{ o.deliveryType==='DRINK_CARD' ? cardUnits(o.drinkCardUnits) : money(o.totalCent) }}</b><span class="tag">{{ orderStatusText(o) }}</span></div><p class="muted">{{ o.itemCount }} 行商品 · {{ o.deliveryPosition || '位置未填写' }}<template v-if="o.remark"> · {{ o.remark }}</template></p></div><div v-if="!orders.length" class="c-empty">暂无订单</div></div>
+      <div class="service-cart-bar">
+        <button type="button" class="service-cart-summary" :disabled="!cart.length" aria-label="查看购物车" @click="cartOpen = true">
+          <span class="service-cart-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h2l2.2 11.2h11.1L20 7H6.2" /><circle cx="9" cy="20" r="1.4" /><circle cx="18" cy="20" r="1.4" /></svg><em v-if="cartCount">{{ cartCount }}</em></span>
+          <span class="service-cart-total"><small>总价</small><b>{{ serviceUnitsText(cartTotalUnits) }}</b></span>
+        </button>
+        <button type="button" class="service-cart-confirm" :disabled="!cart.length" @click="cartOpen = true">确认下单</button>
+      </div>
     </template>
 
     <template v-if="tab==='profile'">
@@ -1306,12 +1410,46 @@ onBeforeUnmount(() => {
       <div class="c-card"><button class="c-primary" @click="openProfile">编辑资料</button><button class="c-primary ghost" style="margin-top:8px" @click="doLogout">退出登录</button></div>
     </template>
 
-    <nav class="c-bottom"><button :class="{on:tab==='home'}" @click="tab='home';loadHome().catch(fail)"><i>⌂</i>首页</button><button :class="{on:tab==='ranking'}" @click="tab='ranking';changePeriod(rankingPeriod)"><i>♛</i>荣誉榜</button><button :class="{on:tab==='rank'}" @click="tab='rank';loadRank().catch(fail)"><i>◈</i>段位</button><button :class="{on:tab==='order'}" @click="tab='order';loadOrders().catch(fail)"><i>▤</i>服务</button><button :class="{on:tab==='profile'}" @click="tab='profile';loadProfilePage()"><i>◉</i>我的</button></nav>
+    <nav class="c-bottom"><button :class="{on:tab==='home'}" @click="tab='home';loadHome().catch(fail)"><i>⌂</i>首页</button><button :class="{on:tab==='ranking'}" @click="tab='ranking';changePeriod(rankingPeriod)"><i>♛</i>荣誉榜</button><button :class="{on:tab==='rank'}" @click="tab='rank';loadRank().catch(fail)"><i>◈</i>段位</button><button :class="{on:tab==='order'}" @click="openService"><i>▤</i>服务</button><button :class="{on:tab==='profile'}" @click="tab='profile';loadProfilePage()"><i>◉</i>我的</button></nav>
 
     </div>
 
 
   </div>
+
+    <div v-if="cartOpen" class="c-modal-bg" @click.self="cartOpen=false"><div class="c-modal service-cart-modal" role="dialog" aria-modal="true" aria-labelledby="service-cart-title">
+      <div class="c-row"><h3 id="service-cart-title">购物车</h3><span class="tag gold">{{ serviceUnitsText(cartTotalUnits) }}</span><button type="button" class="st-btn ghost sm" @click="cartOpen=false">关闭</button></div>
+      <div v-if="!cart.length" class="c-empty">购物车为空</div>
+      <div v-for="(x,i) in cart" :key="x.key" class="service-cart-line">
+        <div class="service-cart-line-main"><b>{{ x.name }}</b><small>{{ x.spec }} · {{ serviceUnitsText(x.units) }} / 件</small></div>
+        <div class="qty"><button type="button" aria-label="减少数量" @click="changeCartQuantity(x,-1)">−</button><b>{{ x.quantity }}</b><button type="button" aria-label="增加数量" @click="changeCartQuantity(x,1)">＋</button></div>
+        <button type="button" class="mini" @click="removeCart(i)">删</button>
+      </div>
+      <select v-if="!currentSeat && !boundBooth" v-model="deliveryPosition" class="order-input" aria-label="送达位置" @change="orderKey = ''">
+        <option value="">请选择送达位置</option>
+        <optgroup label="吧台"><option value="吧台前">吧台前</option></optgroup>
+        <optgroup label="桌子" v-if="deliveryLocations.tables.length"><option v-for="t in deliveryLocations.tables" :key="t.id" :value="t.name">{{ t.name }}</option></optgroup>
+        <optgroup label="卡座" v-if="deliveryLocations.booths.length"><option v-for="b in deliveryLocations.booths" :key="b.id" :value="b.name">{{ b.name }}</option></optgroup>
+      </select>
+      <div v-else class="order-input delivery-bound">{{ activeDeliveryPosition }}</div>
+      <textarea v-model="orderRemark" class="order-input" maxlength="255" placeholder="整单备注（可选）"></textarea>
+      <button type="button" class="c-primary" style="margin-top:10px" :disabled="submittingOrder || !cart.length" @click="submitOrder">{{ submittingOrder ? '核销中…' : `确认核销 ${serviceUnitsText(cartTotalUnits)} 并下单` }}</button>
+      <div class="privacy">提交即由服务端核销本人酒卡，不收取现金、POS、钱包或欠费；余额不足不会生成订单。</div>
+    </div></div>
+
+    <div v-if="servicePackageOpen" class="c-modal-bg" @click.self="servicePackageOpen=null"><div class="c-modal service-package-modal" role="dialog" aria-modal="true" aria-labelledby="service-package-title">
+      <div class="c-row"><h3 id="service-package-title">套餐详情</h3><button type="button" class="st-btn ghost sm" @click="servicePackageOpen=null">关闭</button></div>
+      <div class="service-package-display">
+        <div class="service-card-art">
+          <img v-if="servicePackageOpen.iconUrl" :src="servicePackageOpen.iconUrl" :alt="servicePackageOpen.name" />
+          <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="PACKAGE_ICON_PATH" /></svg>
+        </div>
+        <div><h2>{{ servicePackageOpen.name }}</h2><p>{{ packageSummary(servicePackageOpen) }}</p><b class="service-price">{{ money(servicePackageOpen.priceCent) }}</b></div>
+      </div>
+      <p class="muted">套餐需向荷官报名称，由荷官完成 POS 收款并发放游戏卡和酒卡；这里不会直接扣款或自动下单。</p>
+      <div class="service-package-bags"><span>当前游戏卡 <b>{{ myAssets.gameCardQty ?? 0 }} 张</b></span><span>当前酒卡 <b>{{ ((myAssets.drinkCardUnits || 0) / 1000).toFixed(1) }} 张</b></span></div>
+      <button type="button" class="c-primary" @click="copyServicePackage">复制套餐名称</button>
+    </div></div>
 
     <div v-if="noBattleOpen" class="c-modal-bg no-battle-bg" @click.self="closeNoBattle"><div class="c-modal no-battle-modal" role="dialog" aria-modal="true" aria-labelledby="no-battle-title">
       <div class="c-row"><h3 id="no-battle-title">暂无可参加的比赛</h3><button type="button" class="st-btn ghost sm" @click="closeNoBattle">关闭</button></div>
@@ -1442,4 +1580,79 @@ onBeforeUnmount(() => {
 .register-card{width:100%;max-width:390px;background:linear-gradient(160deg,#1c0d0f,#0b0b0b);border:1px solid #4a2024;border-radius:16px;padding:20px;max-height:90dvh;overflow:auto}.register-head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}.register-head h2{font-size:22px;margin:4px 0 0;color:#f4ede1}.register-close{width:36px;height:36px;border:1px solid #4a3a3a;background:transparent;color:#b8aaa0;border-radius:50%;font-size:20px}.register-desc{font-size:11px;color:#9a9288;line-height:1.7;margin:8px 0 14px}.register-avatar-row{display:flex;align-items:center;gap:14px;margin-bottom:16px}.register-avatar{width:72px;height:72px;border-radius:50%;border:1px solid #5a4a30;background:#171514;display:grid;place-items:center;color:#d5ad74;font-size:24px;overflow:hidden;flex:0 0 72px}.register-avatar img{width:100%;height:100%;object-fit:cover}.register-upload{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 14px;border:1px solid #5a4a30;border-radius:9px;color:#d5ad74;font-size:12px;cursor:pointer}.register-upload input{display:none}.register-avatar-row p{margin:6px 0 0;font-size:10px}.register-agree{display:flex;align-items:center;gap:8px;font-size:11px;color:#b8aaa0;margin:10px 0}.register-agree input{width:18px;height:18px;accent-color:#ce4048}.register-back{display:block;width:100%;border:0;background:transparent;color:#9a9288;font-size:11px;padding:12px 0 2px}.crop-bg{position:fixed;inset:0;z-index:100;background:rgba(0,0,0,.9);display:grid;place-items:center;padding:20px}.crop-card{width:100%;max-width:360px;background:#141416;border:1px solid #4a2024;border-radius:14px;padding:16px}.crop-head{display:flex;justify-content:space-between;align-items:flex-start}.crop-head h3{font-size:17px;margin:4px 0 10px;color:#f4ede1}.crop-close{width:34px;height:34px;border:1px solid #4a3a3a;background:transparent;color:#b8aaa0;border-radius:50%;font-size:18px}.crop-stage{width:280px;height:280px;max-width:100%;position:relative;margin:8px auto;overflow:hidden;background:#050505;border:1px solid #5a4a30;touch-action:none;cursor:grab;border-radius:8px}.crop-stage img{position:absolute;transform:translate(-50%,-50%);user-select:none;pointer-events:none;max-width:none}.crop-mask{position:absolute;inset:0;pointer-events:none;border:2px solid rgba(201,170,110,.85);border-radius:8px;box-shadow:0 0 0 999px rgba(0,0,0,.35) inset}.crop-controls{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:10px;color:#9a9288}.crop-controls input{flex:1;accent-color:#ce4048}.crop-hint{font-size:10px;color:#9a9288;line-height:1.6;text-align:center;margin:7px 0}.crop-actions{display:flex;gap:8px}.crop-actions button{flex:1;min-height:44px;border:1px solid #4a3a3a;border-radius:8px;background:#171514;color:#d8d0c4;font-size:12px}.crop-actions .primary{background:#ce4048;border-color:#ce4048;color:#fff;font-weight:700}.agreement-page{position:fixed;inset:0;z-index:95;background:#080808;display:flex;flex-direction:column;max-width:430px;margin:0 auto;padding-bottom:env(safe-area-inset-bottom,0px)}.agreement-head{display:flex;align-items:center;justify-content:space-between;padding:12px 14px;border-bottom:1px solid #ffffff12;color:#f4ede1;background:#080808;position:sticky;top:0;z-index:2}.agreement-head button{border:0;background:transparent;color:#d5ad74;font-size:12px;padding:8px 0;min-width:52px;text-align:left}.agreement-head b{font-size:14px}.agreement-head span{width:52px}.agreement-body{overflow:auto;padding:14px 18px 24px;flex:1;color:#b8aaa0;font-size:12px;line-height:1.85}.agreement-body h1{font-size:22px;color:#f4ede1;margin:4px 0 16px}.agreement-body h2{font-size:13px;color:#d5ad74;margin:18px 0 6px}.agreement-body p{margin:0 0 8px}.agreement-footer{padding:10px 14px calc(12px + env(safe-area-inset-bottom,0px));border-top:1px solid #ffffff12;background:#080808}.agreement-footer .c-primary{margin-top:0}.agreement-link{border:0;background:transparent;color:#d5ad74;font-size:11px;padding:0;text-decoration:underline}.profile-card .avatar img{width:100%;height:100%;object-fit:cover;border-radius:50%}.c-login-card.login-modal-card{margin:0;max-width:430px;width:100%;max-height:90dvh;overflow:auto}
 @media(max-width:380px){.c-public{padding-left:12px;padding-right:12px}.c-public .c-hero{margin-left:-12px;margin-right:-12px}}
 
+</style>
+
+<style scoped>
+.service-page{padding-bottom:84px}
+.c-toast.service-toast,.c-error.service-toast{bottom:calc(164px + env(safe-area-inset-bottom,0px))}
+.service-head{padding:16px 0 12px;text-align:center}
+.service-head h2{font-size:19px;margin:0;color:#f4ede1;letter-spacing:.04em}
+.service-head p{font-size:10px;color:#9a9288;margin:5px 0 0}
+.service-balance{display:flex;align-items:center;gap:4px;padding:11px 12px;margin-bottom:10px;border:1px solid #3b2423;border-radius:14px;background:linear-gradient(105deg,#2a1417,#17100f)}
+.service-balance-item{flex:1;min-width:0;display:flex;align-items:baseline;justify-content:center;gap:6px;white-space:nowrap}
+.service-balance-item small{font-size:10px;color:#a3978c}
+.service-balance-item b{font-size:15px;color:#df4b54;font-weight:800}
+.service-balance-item em{font-style:normal;font-size:9px;color:#8e8177}
+.service-refresh{width:38px;height:38px;flex:0 0 38px;border:0;border-radius:50%;background:transparent;color:#d24d56;font-size:23px;display:grid;place-items:center;padding:0}
+.service-refresh:disabled{opacity:.6}
+.service-refresh .spin{display:inline-block;animation:service-spin .8s linear infinite}
+@keyframes service-spin{to{transform:rotate(360deg)}}
+.service-location{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;padding:9px 12px;border:1px solid #332522;border-radius:10px;background:#100e0e;font-size:10px;color:#9a9288}
+.service-location>div{display:flex;align-items:center;gap:8px;min-width:0}
+.service-location>div b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.service-return{flex:none;min-height:40px;padding:0 12px;border:1px solid #6b4c2e;border-radius:999px;background:#1a130e;color:#e8c47a;font-size:10px}
+.service-location b{color:#d5ad74;font-size:11px}
+.service-layout{display:grid;grid-template-columns:76px minmax(0,1fr);gap:10px;align-items:start}
+.service-cats{display:flex;flex-direction:column;gap:8px;position:sticky;top:8px}
+.service-cat{min-height:68px;width:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;padding:7px 2px;border:1px solid #2c2220;border-radius:12px;background:linear-gradient(160deg,#141111,#0d0c0c);color:#a99b8c;font-size:10px;line-height:1.2}
+.service-cat svg{width:24px;height:24px;color:#8f7a58}
+.service-cat span{white-space:nowrap}
+.service-cat.on{border-color:#d5ad74;background:linear-gradient(145deg,#4a2119 0%,#2a1411 60%,#1a1010 100%);color:#f2d08b;box-shadow:0 0 0 1px #d5ad7455,0 8px 20px #0006}
+.service-cat.on svg{color:#e7bd6e}
+.service-cat-empty{font-size:10px;color:#9a9288;text-align:center;padding:12px 0}
+.service-items{min-width:0}
+.service-card{display:flex;align-items:stretch;gap:10px;width:100%;box-sizing:border-box;padding:10px;margin-bottom:10px;border:1px solid #352622;border-radius:14px;background:linear-gradient(145deg,#181313,#100d0d);color:#f4ede1;text-align:left;box-shadow:0 6px 18px #00000033}
+button.service-card{appearance:none;cursor:pointer;font:inherit}
+.service-card-art{width:74px;height:74px;flex:0 0 74px;border:1px solid #4a3526;border-radius:11px;overflow:hidden;background:radial-gradient(circle at 50% 32%,#39241a,#100c0a 75%);display:grid;place-items:center;color:#c9a25a}
+.service-card-art img{width:100%;height:100%;object-fit:cover;display:block}
+.service-card-art svg{width:56px;height:56px}
+.service-card-body{display:flex;flex-direction:column;min-width:0;flex:1}
+.service-card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:6px}
+.service-card-head h4{margin:0;font-size:14px;line-height:1.3;color:#f4ede1;font-weight:700}
+.service-pos-tag{font-size:8px;color:#d5ad74;border:1px solid #5a4230;border-radius:999px;padding:1px 5px;flex:none;margin-top:1px}
+.service-card-desc{font-size:10px;line-height:1.5;color:#9c9085;margin:5px 0 8px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.service-card-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:auto}
+.service-price{font-size:18px;line-height:1.2;color:#f1cf78;font-weight:800}
+.service-plus{width:40px;height:40px;flex:0 0 40px;display:grid;place-items:center;border:1px solid #d5ad74;border-radius:50%;background:#1c140e;color:#f1cf78;font-size:21px;line-height:1;padding:0}
+.service-plus:disabled{opacity:.35}
+.service-sku{display:flex;align-items:center;gap:6px;margin-top:2px;padding-top:5px;border-top:1px dashed #30231f}
+.service-sku-name{flex:1;min-width:0;font-size:10px;color:#cfc2b2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.service-sku-price{font-size:10px;color:#d5ad74;white-space:nowrap}
+.service-sku .service-plus{width:36px;height:36px;flex-basis:36px;font-size:19px}
+.service-empty{text-align:center;padding:38px 11px;border:1px dashed #3a2a25;border-radius:12px;color:#8f8277;font-size:11px;background:#0d0c0c}
+.service-package-hint{margin:2px 0 10px;padding:9px 10px;border:1px solid #3a2a24;border-radius:9px;background:#120f0d;color:#a99a8b;font-size:9px;line-height:1.6}
+.service-cart-bar{position:fixed;left:50%;bottom:calc(72px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);width:calc(100% - 28px);max-width:402px;box-sizing:border-box;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 12px;border:1px solid #765533;border-radius:15px;background:linear-gradient(95deg,#1c1311,#151010);box-shadow:0 12px 30px #000a;z-index:11}
+.service-cart-summary{display:flex;align-items:center;gap:9px;border:0;background:transparent;color:inherit;padding:0;min-width:0;text-align:left}
+.service-cart-summary:disabled{opacity:.7}
+.service-cart-icon{position:relative;width:40px;height:40px;flex:0 0 40px;border:1px solid #9d773e;border-radius:50%;display:grid;place-items:center;color:#e0b664}
+.service-cart-icon svg{width:22px;height:22px}
+.service-cart-icon em{position:absolute;right:-4px;top:-4px;min-width:17px;height:17px;border-radius:999px;background:#ce4048;color:#fff;font-size:9px;font-style:normal;display:grid;place-items:center;padding:0 4px;box-sizing:border-box}
+.service-cart-total{min-width:0}
+.service-cart-total small{display:block;font-size:9px;color:#9a9288;margin-bottom:2px}
+.service-cart-total b{display:block;font-size:14px;color:#f1cf78;white-space:nowrap}
+.service-cart-confirm{min-width:112px;min-height:46px;border:0;border-radius:999px;background:linear-gradient(90deg,#d54d55,#b9353f);color:#fff;font-size:13px;font-weight:800;padding:0 18px}
+.service-cart-confirm:disabled{background:#3a3a3c;color:#8b8b8d}
+.service-cart-modal{box-sizing:border-box}
+.service-cart-line{display:flex;align-items:center;gap:8px;padding:9px 0;border-top:1px solid #ffffff0a}
+.service-cart-line-main{flex:1;min-width:0}
+.service-cart-line-main b{display:block;font-size:12px;color:#f4ede1}
+.service-cart-line-main small{display:block;font-size:9px;color:#d5ad74;margin-top:4px}
+.service-package-modal{box-sizing:border-box}
+.service-package-display{display:flex;align-items:center;gap:12px;margin:10px 0 12px}
+.service-package-display .service-card-art{width:84px;height:84px;flex-basis:84px}
+.service-package-display h2{font-size:19px;margin:0 0 4px}
+.service-package-display p{font-size:11px;color:#b8aaa0;margin:0 0 7px}
+.service-package-bags{display:flex;justify-content:space-between;gap:8px;margin:12px 0;padding:10px;border:1px solid #342521;border-radius:9px;background:#100e0d;color:#9a9288;font-size:10px}
+.service-package-bags b{display:block;color:#f1cf78;margin-top:4px;font-size:12px}
+@media(max-width:380px){.service-layout{grid-template-columns:68px minmax(0,1fr);gap:8px}.service-cat{min-height:62px;font-size:9px}.service-cat svg{width:21px;height:21px}.service-card-art{width:64px;height:64px;flex-basis:64px}.service-card-art svg{width:48px;height:48px}.service-card{padding:8px;gap:8px}.service-card-head h4{font-size:13px}.service-price{font-size:16px}.service-cart-confirm{min-width:96px}.service-cart-bar{padding:8px 10px}.service-cart-total b{font-size:13px}.service-cart-icon{width:36px;height:36px;flex-basis:36px}}
 </style>
