@@ -1,5 +1,7 @@
 # 商品配置模块复刻记录
 
+> **2026-12-17 需求更新**：商品品类固定为 `套餐 / 精酿 / 啤酒 / 软饮`，旧品类归档；商品类型和套餐组件不再支持 `TICKET` 旧券。旧券商品仍保留给历史段位奖励，但下架并从商品配置隐藏。旧“双人畅饮套餐”已归档。详见 `docs/CATALOG_FIXED_CATEGORIES.md`。
+
 **对照**：`https://manager.somtop.tv/orders/item-definitions`（只读观察）  
 **目标**：复刻商品目录/品类/价格/规格/酒卡/上下架，而不是一个只读商品列表。
 
@@ -127,6 +129,6 @@ M1–M9 既有回归 **238 PASS**；加 UI/超级管理员/商品配置共 **274
 | 拖动排序 | 当前用上/下移按钮 + 排序值；未做 HTML5 拖拽 |
 | 图片存储 | 本地 `/uploads`；线上是 COS，生产替换适配器 |
 | 规格影响 SKU | 当前规格组用于展示/客户端选择；规格与独立 SKU 价格矩阵未完全拆分 |
-| 商品类型 | 保留我们的 PRODUCT/TICKET/DRINK_CARD/PACKAGE；线上是 NORMAL/PACKAGE 编码 |
+| 商品类型 | 保留我们的 PRODUCT/DRINK_CARD/PACKAGE；`TICKET` 已从商品配置移除，仅保留历史兼容数据；线上是 NORMAL/PACKAGE 编码 |
 | 删除 | 采用下架保留历史订单，不做物理删除 |
 | 酒卡 Tab | 展示核心资产；线上固定 Item ID 语义已按门店动态识别 |

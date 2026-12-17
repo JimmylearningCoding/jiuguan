@@ -8,12 +8,11 @@ const items = ref<any[]>([])
 const activeCat = ref<number | null>(null)
 const tab = ref<'catalog'|'card'>('catalog')
 const msg = ref(''); const err = ref(''); const loading = ref(false)
-const catModal = ref(false); const itemModal = ref(false)
-const editingCat = ref<any>(null); const editingItem = ref<any>(null)
-const catForm = ref({ name:'', iconUrl:'', sort:0, status:1 })
+const itemModal = ref(false)
+const editingItem = ref<any>(null)
 const itemForm = ref<any>({ categoryId:null, itemType:'PRODUCT', name:'', description:'', iconUrl:'', skuCode:'', specsJson:'', cashYuan:'', unitsPrice:'', drinkCardItemId:null, sellStatus:1, sort:0, components:[] })
 const productSkus = ref<any[]>([])
-const uploadTarget = ref<'cat'|'item'>('item')
+const uploadTarget = ref<'item'>('item')
 const uploadInput = ref<HTMLInputElement | null>(null)
 const CATALOG_CACHE='catalog'
 type CatalogCache={categories:any[];items:any[]}
@@ -21,34 +20,21 @@ function readCatalogCache(){ const c=getPageCache<CatalogCache>(cacheKey(CATALOG
 function writeCatalogCache(){ setPageCache(cacheKey(CATALOG_CACHE),{categories:categories.value,items:items.value} as CatalogCache) }
 
 const visibleCategories = computed(() => categories.value.filter(c => c.status === 1))
-const productItems = computed(() => items.value.filter(i => i.itemType !== 'DRINK_CARD'))
+const productItems = computed(() => items.value.filter(i => i.itemType !== 'DRINK_CARD' && i.itemType !== 'TICKET'))
 const filtered = computed(() => productItems.value.filter(i => activeCat.value === null || Number(i.categoryId) === activeCat.value).sort((a,b)=>(a.sort||0)-(b.sort||0)||a.id-b.id))
 const drinkCard = computed(() => items.value.find(i => i.itemType === 'DRINK_CARD'))
 const drinkCards = computed(() => items.value.filter(i => i.itemType === 'DRINK_CARD' && i.sellStatus === 1))
-const currencyItems = computed(() => items.value.filter(i => ['GAME_CARD','TICKET','DRINK_CARD','PRODUCT','PACKAGE'].includes(i.itemType)))
+const currencyItems = computed(() => items.value.filter(i => ['GAME_CARD','DRINK_CARD','PRODUCT','PACKAGE'].includes(i.itemType)))
 const itemName = (id:number) => items.value.find(i=>i.id===id)?.name || String(id)
 function money(c:any){ return c === null || c === undefined || c === '' ? '—' : '¥' + (Number(c)/100).toFixed(2) }
 function units(u:any){ return u === null || u === undefined || u === '' ? '—' : Number((Number(u)/1000).toFixed(3)) + ' 酒卡' }
 function sellText(i:any){ return i.sellStatus === 1 ? '售卖中' : '已下架' }
-function count(cat:number|null){ return cat === null ? items.value.length : items.value.filter(i=>Number(i.categoryId)===cat).length }
+function count(cat:number|null){ return cat === null ? productItems.value.length : productItems.value.filter(i=>Number(i.categoryId)===cat).length }
 
 async function load() {
   loading.value = true; err.value = ''
   try { const r = await http.get<ApiResult<any>>('/v1/catalog'); if (r.code !== 0) throw new Error(r.message); categories.value = r.data.categories || []; items.value = r.data.items || []; writeCatalogCache() }
   catch (e) { err.value = e instanceof Error ? e.message : '加载失败' } finally { loading.value = false }
-}
-function openCat(c?: any) {
-  editingCat.value = c || null
-  catForm.value = c ? { name:c.name, iconUrl:c.iconUrl || '', sort:c.sort || 0, status:c.status ?? 1 } : { name:'', iconUrl:'', sort:(categories.value.length+1)*10, status:1 }
-  catModal.value = true
-}
-async function saveCat() {
-  if (!catForm.value.name.trim()) { err.value='请输入品类名称'; return }
-  try {
-    const body = { ...catForm.value, sort:Number(catForm.value.sort)||0 }
-    const r = editingCat.value ? await http.patch<ApiResult<any>>(`/v1/catalog/categories/${editingCat.value.id}`, body) : await http.post<ApiResult<any>>('/v1/catalog/categories', body)
-    if (r.code !== 0) throw new Error(r.message); catModal.value=false; msg.value='品类已保存'; await load()
-  } catch (e) { err.value = e instanceof Error ? e.message : '保存失败' }
 }
 function openItem(i?: any) {
   editingItem.value = i || null
@@ -85,13 +71,13 @@ function addSpec(){ itemForm.value.optionGroups.push({name:'',selectionType:1,va
 function removeSpec(i:number){ itemForm.value.optionGroups.splice(i,1) }
 function addProductSku(){ productSkus.value.push({skuCode:'',specsJson:'',unitsPrice:'',drinkCardItemId:drinkCards.value[0]?.id ?? null}) }
 function removeProductSku(i:number){ productSkus.value.splice(i,1) }
-function addComponent() { itemForm.value.components.push({ compItemId:currencyItems.value[0]?.id || null, compType:currencyItems.value[0]?.itemType === 'GAME_CARD' ? 'GAME_CARD' : (currencyItems.value[0]?.itemType || 'TICKET'), quantity:1, expireDays:30 }) }
+function addComponent() { itemForm.value.components.push({ compItemId:currencyItems.value[0]?.id || null, compType:currencyItems.value[0]?.itemType === 'GAME_CARD' ? 'GAME_CARD' : (currencyItems.value[0]?.itemType || 'DRINK_CARD'), quantity:1, expireDays:30 }) }
 function removeComponent(i:number){ itemForm.value.components.splice(i,1) }
-function chooseUpload(target:'cat'|'item'){ uploadTarget.value=target; uploadInput.value?.click() }
+function chooseUpload(target:'item' = 'item'){ uploadTarget.value=target; uploadInput.value?.click() }
 async function onFile(e:Event) {
   const file=(e.target as HTMLInputElement).files?.[0]; if(!file) return
   const fd=new FormData(); fd.append('file',file)
-  try { const token=sessionStorage.getItem('somtop.accessToken')||''; const res=await fetch('/api/v1/files',{method:'POST',headers:{Authorization:`Bearer ${token}`},body:fd}); const j=await res.json(); if(j.code!==0) throw new Error(j.message); if(uploadTarget.value==='cat') catForm.value.iconUrl=j.data.url; else itemForm.value.iconUrl=j.data.url; msg.value='图片已上传' } catch(e){ err.value=e instanceof Error?e.message:'上传失败' }
+  try { const token=sessionStorage.getItem('somtop.accessToken')||''; const res=await fetch('/api/v1/files',{method:'POST',headers:{Authorization:`Bearer ${token}`},body:fd}); const j=await res.json(); if(j.code!==0) throw new Error(j.message); itemForm.value.iconUrl=j.data.url; msg.value='图片已上传' } catch(e){ err.value=e instanceof Error?e.message:'上传失败' }
   ;(e.target as HTMLInputElement).value=''
 }
 onMounted(async()=>{ const cached=readCatalogCache(); if(cached) load(); else await load() })
@@ -105,10 +91,10 @@ onMounted(async()=>{ const cached=readCatalogCache(); if(cached) load(); else aw
       <div class="tabs"><button :class="{on:tab==='catalog'}" @click="tab='catalog'">商品目录</button><button :class="{on:tab==='card'}" @click="tab='card'">酒卡</button><span class="st-spacer"/><button class="st-btn ghost sm" @click="load">刷新</button></div>
       <div v-if="tab==='catalog'" class="catalog-grid">
         <aside class="cat-side">
-          <div class="st-panel-head" style="margin-bottom:8px"><h2>商品品类</h2><button class="st-btn link" @click="openCat()">+ 新增品类</button></div>
+          <div class="st-panel-head" style="margin-bottom:8px"><h2>商品品类</h2></div>
           <button class="cat-item" :class="{on:activeCat===null}" @click="activeCat=null"><span>全部商品</span><b>{{ productItems.length }}</b></button>
-          <button class="cat-item" v-for="c in visibleCategories" :key="c.id" :class="{on:activeCat===c.id}" @click="activeCat=c.id"><span>{{ c.name }}</span><b>{{ count(c.id) }}</b><i @click.stop="openCat(c)">✎</i></button>
-          <div class="st-tiny" style="margin-top:10px">拖动下列品类改变排序（当前按 sort 排序）</div>
+          <button class="cat-item" v-for="c in visibleCategories" :key="c.id" :class="{on:activeCat===c.id}" @click="activeCat=c.id"><span>{{ c.name }}</span><b>{{ count(c.id) }}</b></button>
+          <div class="st-tiny" style="margin-top:10px">固定品类：套餐 / 精酿 / 啤酒 / 软饮</div>
         </aside>
         <section class="items-side">
           <div class="st-panel-head"><div><h2>{{ activeCat===null ? '全部商品' : visibleCategories.find(c=>c.id===activeCat)?.name }} <span class="st-tiny">{{ filtered.length }} 项</span></h2></div><div class="st-inline"><input class="st-input" placeholder="搜索商品" style="width:160px" /><button class="st-btn primary sm" @click="openItem()">+ 新增商品</button></div></div>
@@ -124,10 +110,9 @@ onMounted(async()=>{ const cached=readCatalogCache(); if(cached) load(); else aw
       </div>
     </div>
 
-    <div v-if="catModal" class="st-modal-bg" @click.self="catModal=false"><div class="st-modal"><div class="st-panel-head"><h2>{{ editingCat?'编辑品类':'新增品类' }}</h2><button class="st-btn ghost sm" @click="catModal=false">关闭</button></div><div class="form-row"><label>品类名称</label><input v-model="catForm.name" class="st-input" maxlength="20" placeholder="品类名称"/></div><div class="form-row"><label>品类图标</label><div class="st-inline"><input v-model="catForm.iconUrl" class="st-input" placeholder="图片 URL 或相对路径"/><button class="st-btn ghost sm" @click="chooseUpload('cat')">上传</button></div></div><div class="form-row"><label>排序</label><input v-model.number="catForm.sort" class="st-input" type="number"/></div><div class="st-inline"><label class="st-tiny"><input v-model="catForm.status" type="checkbox" :true-value="1" :false-value="0"/> 客户端显示</label></div><button class="st-btn primary" style="margin-top:14px;width:100%" @click="saveCat">保存</button></div></div>
 
     <div v-if="itemModal" class="st-modal-bg" @click.self="itemModal=false"><div class="st-modal wide"><div class="st-panel-head"><h2>{{ editingItem?'编辑商品':'新增商品' }}</h2><button class="st-btn ghost sm" @click="itemModal=false">关闭</button></div>
-      <div class="form-grid"><div class="form-row"><label>所属品类</label><select v-model.number="itemForm.categoryId" class="st-select"><option :value="null">未分类</option><option v-for="c in visibleCategories" :key="c.id" :value="c.id">{{ c.name }}</option></select></div><div class="form-row"><label>商品类型</label><select v-model="itemForm.itemType" class="st-select"><option value="PRODUCT">普通商品</option><option value="GAME_CARD">游戏卡</option><option value="TICKET">旧券</option><option value="DRINK_CARD">酒卡</option><option value="PACKAGE">套餐</option></select></div></div>
+      <div class="form-grid"><div class="form-row"><label>所属品类</label><select v-model.number="itemForm.categoryId" class="st-select"><option :value="null">未分类</option><option v-for="c in visibleCategories" :key="c.id" :value="c.id">{{ c.name }}</option></select></div><div class="form-row"><label>商品类型</label><select v-model="itemForm.itemType" class="st-select"><option value="PRODUCT">普通商品</option><option value="GAME_CARD">游戏卡</option><option value="DRINK_CARD">酒卡</option><option value="PACKAGE">套餐</option></select></div></div>
       <div class="form-row"><label>商品名称</label><input v-model="itemForm.name" class="st-input" maxlength="40" placeholder="商品名称"/></div>
       <div class="form-row"><label>商品简介</label><textarea v-model="itemForm.description" class="st-input" maxlength="120" placeholder="商品简介" style="height:60px;width:100%;padding:8px"/></div>
       <div v-if="itemForm.itemType==='PRODUCT'" class="st-panel inner"><div class="st-panel-head"><b>饮品规格与酒卡价</b><button class="st-btn ghost sm" @click="addProductSku">+ 新增规格</button></div><div class="st-tiny">1000 Units = 1 张酒卡；每个规格单独设价。编辑时会保留此处列出的全部规格。</div><div v-for="(s,idx) in productSkus" :key="idx" class="product-sku"><div class="st-panel-head"><b>规格 {{ idx+1 }}</b><button class="st-btn link danger-text" @click="removeProductSku(idx)">删除规格</button></div><div class="form-grid"><div class="form-row"><label>规格编码</label><input v-model="s.skuCode" class="st-input" maxlength="40" placeholder="例如 WATER-500ML"/></div><div class="form-row"><label>规格说明（JSON，可选）</label><input v-model="s.specsJson" class="st-input" placeholder='例如 {"杯型":"大杯"}'/></div><div class="form-row"><label>每件酒卡价（Units）</label><input v-model="s.unitsPrice" class="st-input" type="number" min="1" step="1" placeholder="250=0.25 张"/></div><div class="form-row"><label>结算酒卡</label><select v-model.number="s.drinkCardItemId" class="st-select"><option :value="null">请选择酒卡</option><option v-for="card in drinkCards" :key="card.id" :value="card.id">{{ card.name }} · ID {{ card.id }}</option></select></div></div></div></div>

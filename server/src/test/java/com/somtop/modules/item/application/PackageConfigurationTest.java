@@ -19,6 +19,17 @@ import static org.mockito.Mockito.*;
 class PackageConfigurationTest {
     @AfterEach void tearDown() { TenantContext.clear(); }
 
+    @Test void rejectsLegacyTicketItemType() {
+        TenantContext.set(new TenantInfo(1L, 11L, 7L, "admin", 7L));
+        ItemMapper items = mock(ItemMapper.class);
+        CatalogService service = new CatalogService(mock(CategoryMapper.class), items, mock(SkuMapper.class),
+                mock(ComponentMapper.class), mock(AuditService.class), mock(JdbcTemplate.class));
+        var legacyTicket = new ItemRequest("TICKET", null, "旧券商品", "张", null, null, 1, 0, 0,
+                List.of(), List.of(), List.of());
+        assertThrows(BusinessException.class, () -> service.createItem(legacyTicket));
+        verify(items, never()).insert(any(ItemEntity.class));
+    }
+
     @Test void rejectsLegacyTicketGiftAndCrossStoreGameCardBeforeWriting() {
         TenantContext.set(new TenantInfo(1L, 11L, 7L, "admin", 7L));
         ItemMapper items = mock(ItemMapper.class);
