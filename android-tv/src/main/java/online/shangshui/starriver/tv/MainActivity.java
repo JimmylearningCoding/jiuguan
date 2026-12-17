@@ -5,6 +5,7 @@ import android.content.SharedPreferences;
 import android.os.Build;
 import android.os.Bundle;
 import android.text.InputType;
+import android.text.InputFilter;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup.LayoutParams;
@@ -40,6 +41,7 @@ public final class MainActivity extends Activity {
     private WebView browser;
     private boolean settingsOpen;
     private boolean immersive;
+    private int settingsVersion;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -52,54 +54,96 @@ public final class MainActivity extends Activity {
     }
 
     private void showSettings() {
+        showSettings(false);
+    }
+
+    private void showSettings(boolean useLink) {
         disposeBrowser();
         settingsOpen = true;
+        int version = ++settingsVersion;
         setDisplayFullscreen(false);
         LinearLayout panel = panel(R.string.settings_title);
-        addDescription(panel, R.string.settings_hint);
+        addDescription(panel, useLink ? R.string.settings_hint : R.string.pair_settings_hint);
         EditText input = new EditText(this);
+        input.setId(View.generateViewId());
         input.setTextColor(FOREGROUND);
         input.setHintTextColor(MUTED);
-        input.setTextSize(18);
+        input.setTextSize(22);
         input.setSingleLine(true);
-        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI
-                | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        input.setInputType(useLink
+                ? InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                : InputType.TYPE_CLASS_NUMBER);
+        if (!useLink) input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(6)});
         input.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
-        input.setHint(R.string.url_hint);
-        if (savedLink != null) input.setText(savedLink);
+        input.setHint(useLink ? R.string.url_hint : R.string.pair_hint);
+        if (useLink && savedLink != null) input.setText(savedLink);
         if (Build.VERSION.SDK_INT >= 26) input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         panel.addView(input, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(58)));
 
-        Runnable save = () -> {
-            String valid = TableLink.normalize(input.getText().toString());
-            if (valid == null) {
-                input.setError(getString(R.string.bad_link));
-                input.requestFocus();
+        LinearLayout buttons = buttonBar(panel);
+        Button open = addButton(buttons, useLink ? R.string.open_display : R.string.pair_now, () -> {});
+        Runnable submit = () -> {
+            if (!open.isEnabled()) return;
+            String value = input.getText().toString().trim();
+            if (useLink) {
+                String valid = TableLink.normalize(value);
+                if (valid == null) input.setError(getString(R.string.bad_link));
+                else saveAndOpen(input, valid);
                 return;
             }
-            InputMethodManager ime = getSystemService(InputMethodManager.class);
-            if (ime != null) ime.hideSoftInputFromWindow(input.getWindowToken(), 0);
-            savedLink = valid;
-            preferences.edit().putString(SAVED_LINK, savedLink).apply();
-            openDisplay();
+            if (!value.matches("[0-9]{6}")) {
+                input.setError(getString(R.string.pair_hint));
+                return;
+            }
+            open.setEnabled(false);
+            open.setText(R.string.pair_loading);
+            new Thread(() -> {
+                try {
+                    String link = PairingClient.claim(value);
+                    runOnUiThread(() -> {
+                        if (version == settingsVersion && !isFinishing() && !isDestroyed()) saveAndOpen(input, link);
+                    });
+                } catch (Exception failure) {
+                    int error = R.string.pair_network_error;
+                    if (failure instanceof PairingClient.Rejected) {
+                        int status = ((PairingClient.Rejected) failure).status;
+                        if (status == 429) error = R.string.pair_throttled;
+                        else if (status == 400 || status == 404 || status == 422) error = R.string.pair_invalid;
+                    }
+                    final int message = error;
+                    runOnUiThread(() -> {
+                        if (version != settingsVersion || isFinishing() || isDestroyed()) return;
+                        open.setEnabled(true);
+                        open.setText(R.string.pair_now);
+                        input.setError(getString(message));
+                        input.requestFocus();
+                    });
+                }
+            }, "tv-pairing").start();
         };
+        open.setOnClickListener(view -> submit.run());
         input.setOnEditorActionListener((view, action, event) -> {
             if (action != EditorInfo.IME_ACTION_DONE) return false;
-            save.run();
+            submit.run();
             return true;
         });
-        LinearLayout buttons = buttonBar(panel);
-        Button open = addButton(buttons, R.string.open_display, save);
-        if (savedLink != null) {
-            addButton(buttons, R.string.back_to_display, this::openDisplay).requestFocus();
-        } else {
-            input.requestFocus();
-            input.setNextFocusDownId(open.getId());
-            open.setNextFocusUpId(input.getId());
-        }
+        addButton(buttons, useLink ? R.string.use_pair_code : R.string.use_long_link, () -> showSettings(!useLink));
+        if (savedLink != null) addButton(buttons, R.string.back_to_display, this::openDisplay);
+        input.requestFocus();
+        input.setNextFocusDownId(open.getId());
+        open.setNextFocusUpId(input.getId());
+    }
+
+    private void saveAndOpen(EditText input, String link) {
+        InputMethodManager ime = getSystemService(InputMethodManager.class);
+        if (ime != null) ime.hideSoftInputFromWindow(input.getWindowToken(), 0);
+        savedLink = link;
+        preferences.edit().putString(SAVED_LINK, savedLink).apply();
+        openDisplay();
     }
 
     private void openDisplay() {
+        settingsVersion++;
         disposeBrowser();
         settingsOpen = false;
         setDisplayFullscreen(true);

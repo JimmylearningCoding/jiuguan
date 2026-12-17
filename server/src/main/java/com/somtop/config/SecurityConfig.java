@@ -31,6 +31,7 @@ public class SecurityConfig {
                         .authenticationEntryPoint((req, res, ex) -> writeJson(res, 401, 40101, "未登录或登录已过期"))
                         .accessDeniedHandler((req, res, ex) -> writeJson(res, 403, 40301, "无权限")))
                 .authorizeHttpRequests(reg -> reg
+                        .requestMatchers(HttpMethod.POST, "/api/v1/clock-display/pair").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/clock-display", "/api/v1/clock-display/stream").permitAll()
                         .requestMatchers(
                                 "/api/v1/auth/login",

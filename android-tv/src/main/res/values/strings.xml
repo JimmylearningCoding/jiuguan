@@ -12,4 +12,13 @@
     <string name="retry">重试</string>
     <string name="edit_link">更换牌桌链接</string>
     <string name="display_accessibility">牌桌大屏，按遥控器返回键进入设置</string>
+    <string name="pair_settings_hint">在管理后台「座位管理 → 牌桌 → 电视链接」生成六位配对码。</string>
+    <string name="pair_hint">请输入六位配对码</string>
+    <string name="pair_now">配对并打开</string>
+    <string name="pair_loading">正在配对…</string>
+    <string name="pair_network_error">暂时无法配对，请检查网络后重试。</string>
+    <string name="pair_invalid">配对码无效、已使用或已过期，请重新生成。</string>
+    <string name="pair_throttled">尝试次数过多，请一分钟后再试。</string>
+    <string name="use_pair_code">使用配对码</string>
+    <string name="use_long_link">使用完整链接</string>
 </resources>

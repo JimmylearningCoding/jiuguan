@@ -35,9 +35,48 @@ const displayBusy = ref(false)
 const displayError = ref('')
 const displayNotice = ref('')
 
+const pairCode = ref('')
+const pairBusy = ref(false)
+let pairTimer: ReturnType<typeof setTimeout> | undefined
+let displayVersion = 0
+
+function clearPairCode() {
+  if (pairTimer) clearTimeout(pairTimer)
+  pairCode.value = ''
+}
+
+function closeDisplay() {
+  displayVersion++
+  clearPairCode()
+  displayRoom.value = null
+}
+
+async function generatePairCode() {
+  const room = displayRoom.value
+  if (!room || pairBusy.value || displayBusy.value) return
+  const version = displayVersion
+  clearPairCode()
+  pairBusy.value = true
+  displayError.value = ''
+  try {
+    const result = await http.post<ApiResult<{ code: string; expiresInSeconds: number }>>(
+      `/v1/rooms/${room.id}/clock-display/pairing`)
+    if (result.code !== 0) throw new Error(result.message)
+    if (version !== displayVersion) return
+    pairCode.value = result.data.code
+    pairTimer = setTimeout(clearPairCode, result.data.expiresInSeconds * 1000)
+  } catch (e) {
+    if (version === displayVersion) displayError.value = e instanceof Error ? e.message : '生成配对码失败'
+  } finally {
+    pairBusy.value = false
+  }
+}
+
 async function loadDisplay(room: any, rotate = false) {
-  if (displayBusy.value) return
+  if (displayBusy.value || pairBusy.value) return
   if (rotate && !window.confirm('重置后原电视链接会立即失效。确认重置？')) return
+  displayVersion++
+  clearPairCode()
   displayRoom.value = room
   displayUrl.value = ''
   displayError.value = ''
@@ -192,6 +231,7 @@ async function copyLink(s:any){
 function shortLink(s:any){ return `s=${11}&t=${selectedRoom.value.tableId||selectedRoom.value.id}&p=${s.seatNo}` }
 onMounted(async()=>{ const cached=readSeatsCache(); if(cached) load(); else await load() })
 onBeforeUnmount(() => {
+  closeDisplay()
   revokeSeatImages()
   if(boothQrImage.value) URL.revokeObjectURL(boothQrImage.value)
 })
@@ -211,12 +251,22 @@ onBeforeUnmount(() => {
       </tbody></table><div v-if="!booths.length" class="st-empty" style="margin:12px">暂无卡座</div></div>
     </div>
 
-    <div v-if="displayRoom" class="st-modal-bg" @click.self="displayRoom=null"><div class="st-modal">
-      <div class="st-panel-head"><h2>{{ displayRoom.name }} · 电视链接</h2><button class="st-btn ghost sm" @click="displayRoom=null">关闭</button></div>
+    <div v-if="displayRoom" class="st-modal-bg" @click.self="closeDisplay"><div class="st-modal">
+      <div class="st-panel-head"><h2>{{ displayRoom.name }} · 电视链接</h2><button class="st-btn ghost sm" @click="closeDisplay">关闭</button></div>
       <p v-if="displayBusy" class="st-tiny">正在读取链接…</p>
       <p v-if="displayError" class="st-notice red" role="status">{{ displayError }}</p>
       <p v-if="displayNotice" class="st-notice green" role="status">{{ displayNotice }}</p>
       <template v-if="displayUrl">
+        <div class="tv-pairing">
+          <div class="seat-actions">
+            <button class="st-btn primary sm" :disabled="pairBusy" @click="generatePairCode">
+              {{ pairBusy ? '生成中…' : '生成六位配对码' }}
+            </button>
+            <a class="st-btn ghost sm" href="/tv-app.html" target="_blank" rel="noopener noreferrer">下载电视 APK</a>
+          </div>
+          <p v-if="pairCode" class="tv-pairing-code" aria-live="polite">{{ pairCode }}</p>
+          <p v-if="pairCode" class="st-tiny">请在电视 App 输入。3 分钟内有效，可用一次。</p>
+        </div>
         <div class="form-row"><label for="table-display-url">在电视浏览器打开并收藏</label>
           <input id="table-display-url" class="st-input" :value="displayUrl" readonly @focus="($event.target as HTMLInputElement).select()"/>
         </div>
@@ -244,6 +294,9 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.tv-pairing { padding-block: 0 12px; margin-bottom: 14px; border-bottom: 1px solid var(--st-border); }
+.tv-pairing-code { color: var(--st-accent); font-size: 2rem; font-weight: 700; letter-spacing: .2em; margin: 8px 0; font-variant-numeric: tabular-nums; }
+
 .tabs,.env-tabs{display:flex;gap:4px;border-bottom:1px solid var(--st-border);margin-bottom:12px;align-items:center}.tabs button,.env-tabs button{border:0;background:transparent;color:var(--st-muted);padding:8px 14px;border-bottom:2px solid transparent;font-size:12px}.tabs button.on,.env-tabs button.on{color:var(--st-text);border-bottom-color:var(--st-accent)}.st-spacer{flex:1}.danger-text{color:#f08a8f!important}.form-row{margin-bottom:10px}.form-row label{display:block;font-size:10px;color:var(--st-muted);margin-bottom:4px}.form-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.st-modal-bg,.seat-bg{position:fixed;inset:0;background:#000000d9;z-index:80;display:flex;align-items:center;justify-content:center;padding:20px}.st-modal{width:min(520px,100%);background:#111;border:1px solid var(--st-border-2);border-radius:12px;padding:18px}.seat-panel{width:min(1120px,100%);max-height:92vh;overflow:auto;background:#111;border:1px solid var(--st-border-2);border-radius:12px;padding:18px}.seat-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}.seat-card{border:1px solid var(--st-border);border-radius:8px;padding:9px;background:#0d0d0d;text-align:center}.seat-head{display:flex;justify-content:space-between;align-items:center;font-size:12px}.seat-name{font-size:10px;color:var(--st-muted);margin:3px 0}.seat-card img{width:150px;height:150px;background:#fff;padding:4px;border-radius:3px;margin:4px auto;display:block}.seat-placeholder{height:150px;display:grid;place-items:center;color:var(--st-muted-2);font-size:11px;border:1px dashed var(--st-border);margin:4px 0}.seat-link{font-family:var(--st-font-mono,monospace);font-size:9px;color:var(--st-gold,#c9aa6e);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.seat-actions{display:flex;justify-content:center;gap:5px;flex-wrap:wrap;margin-top:4px}.seat-actions .st-btn{font-size:10px}@media(max-width:1000px){.seat-grid{grid-template-columns:repeat(3,1fr)}}@media(max-width:700px){.seat-grid{grid-template-columns:repeat(2,1fr)}.seat-card img{width:110px;height:110px}.seat-panel{padding:12px}}
 .booth-qr-image{display:block;width:240px;height:240px;background:#fff;padding:6px;margin:16px auto;max-width:100%}
 </style>

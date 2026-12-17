@@ -5,6 +5,8 @@ import com.somtop.common.api.ErrorCode;
 import com.somtop.common.exception.BusinessException;
 import com.somtop.modules.battle.application.BattleClockDisplayService;
 import com.somtop.modules.battle.application.BattleClockDisplayService.Snapshot;
+import com.somtop.modules.battle.application.BattleClockPairingService;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.MediaType;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -21,12 +23,15 @@ import java.util.concurrent.ConcurrentHashMap;
 @RequestMapping("/api/v1")
 public class BattleClockDisplayController {
     private final BattleClockDisplayService displays;
+    private final BattleClockPairingService pairing;
+    public record PairRequest(String code) {}
     private record Viewer(String token, Long battleId, long stageEndsAt) {}
     private final Map<SseEmitter, Viewer> viewers = new ConcurrentHashMap<>();
     private final Set<Long> changedBattles = ConcurrentHashMap.newKeySet();
 
-    public BattleClockDisplayController(BattleClockDisplayService displays) {
+    public BattleClockDisplayController(BattleClockDisplayService displays, BattleClockPairingService pairing) {
         this.displays = displays;
+        this.pairing = pairing;
     }
 
     @PostMapping("/rooms/{id}/clock-display")
@@ -35,6 +40,20 @@ public class BattleClockDisplayController {
                                   HttpServletResponse response) {
         response.setHeader("Cache-Control", "no-store");
         return ApiResult.ok(displays.link(id, rotate));
+    }
+
+    @PostMapping("/rooms/{id}/clock-display/pairing")
+    public ApiResult<BattleClockPairingService.Pairing> issuePairing(@PathVariable long id,
+                                                                    HttpServletResponse response) {
+        response.setHeader("Cache-Control", "no-store");
+        return ApiResult.ok(pairing.issue(id));
+    }
+
+    @PostMapping("/clock-display/pair")
+    public ApiResult<String> pair(@RequestBody PairRequest body, HttpServletRequest request,
+                                   HttpServletResponse response) {
+        response.setHeader("Cache-Control", "no-store");
+        return ApiResult.ok(pairing.claim(body.code(), request.getRemoteAddr()));
     }
 
     @GetMapping("/clock-display")
