@@ -304,9 +304,6 @@ public class BattleService {
                 && !isManagerOrOwner()) {
             throw new BusinessException(ErrorCode.FORBIDDEN, "多桌比赛只能由店长或老板创建");
         }
-        if (req.openTime() != null && req.startTime() != null && !req.startTime().isAfter(req.openTime())) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "开局时间必须晚于开放报名时间");
-        }
         List<RoomEntity> rooms = new ArrayList<>();
         // 按 ID 顺序锁牌桌，避免两次并发建赛各自通过占用检查。
         for (Long roomId : req.roomIds().stream().sorted().toList()) {
@@ -341,7 +338,8 @@ public class BattleService {
         battle.templateId = template.id; battle.templateVersion = template.templateVersion;
         battle.name = req.name(); battle.status = 0;
         battle.roomName = rooms.stream().map(r -> r.name).collect(Collectors.joining(" / "));
-        battle.openTime = req.openTime(); battle.startTime = req.startTime(); battle.expectedStartAt = req.startTime(); battle.createdBy = TenantContext.userId();
+        battle.openTime = req.openTime();
+        battle.createdBy = TenantContext.userId();
         battle.remark = req.remark();
         battle.snapshotJson = snapshot.toString();
         battleMapper.insert(battle);
@@ -418,9 +416,6 @@ public class BattleService {
             return;
         }
         requireStatus(battle, 1, "只有开放落座中的比赛可扫码占座");
-        if (battle.startTime != null && !LocalDateTime.now().isBefore(battle.startTime)) {
-            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "报名已截止");
-        }
         PlayerEntity player = appPlayerMapper.findByCustomer(TenantContext.tenantId(), TenantContext.storeId(), TenantContext.userId());
         if (player == null) throw new BusinessException(ErrorCode.NOT_FOUND, "玩家资产尚未开通");
         jdbc.queryForList("SELECT id FROM as_player WHERE id=? AND tenant_id=? AND store_id=? FOR UPDATE",
@@ -536,8 +531,6 @@ public class BattleService {
             throw new BusinessException(ErrorCode.BUSINESS_ERROR, "座位保留已超时，请刷新后重新扫码");
         if (selfService && battle.status == 0 && battle.openTime != null && LocalDateTime.now().isBefore(battle.openTime))
             throw new BusinessException(ErrorCode.BUSINESS_ERROR, "报名尚未开放");
-        if (selfService && battle.startTime != null && !LocalDateTime.now().isBefore(battle.startTime))
-            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "报名已截止");
 
         int capacity = tableMapper.listByBattle(TenantContext.tenantId(), TenantContext.storeId(), id).stream()
                 .mapToInt(t -> t.seatCount).sum();
@@ -1276,14 +1269,14 @@ public class BattleService {
         List<BattleTableEntity> tables = tableMapper.listByBattle(b.tenantId, b.storeId, b.id);
         String tableNames = tables.stream().map(x -> x.tableName).collect(Collectors.joining("、"));
         int playerCount = playerMapper.countByBattle(b.tenantId, b.storeId, b.id);
-        return new BattleVO(b.id, b.name, b.status, templateName, b.roomName, b.openTime, b.startTime,
+        return new BattleVO(b.id, b.name, b.status, templateName, b.roomName, b.openTime, b.status < 2 ? null : b.startTime,
                 playerCount, tables.size(), type, code, b.templateVersion, tableNames, b.expectedStartAt, b.createdAt,
                 b.settledAt, b.endTime, b.createdByName, b.pendingCount == null ? 0 : b.pendingCount,
                 b.confirmedCount == null ? 0 : b.confirmedCount, b.remark);
     }
 
     private BattleVO toVO(BattleView v) {
-        return new BattleVO(v.id, v.name, v.status, v.templateName, v.roomName, v.openTime, v.startTime,
+        return new BattleVO(v.id, v.name, v.status, v.templateName, v.roomName, v.openTime, v.status < 2 ? null : v.startTime,
                 v.playerCount, v.tableCount, v.battleType, v.templateCode, v.templateVersion, v.tableNames, v.expectedStartAt,
                 v.createdAt, v.settledAt, v.endTime, v.createdByName, v.pendingCount == null ? 0 : v.pendingCount,
                 v.confirmedCount == null ? 0 : v.confirmedCount, v.remark);

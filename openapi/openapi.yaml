@@ -44,7 +44,6 @@ components:
         name: { type: string }
         freeJoin: { type: boolean, default: false }
         openTime: { type: string, format: date-time }
-        startTime: { type: string, format: date-time }
         remark: { type: string }
         idempotencyKey: { type: string }
 paths:

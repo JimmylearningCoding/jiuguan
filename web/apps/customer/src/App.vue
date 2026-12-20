@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import CardHistory from './CardHistory.vue'
 import ActivityPosters from './ActivityPosters.vue'
 import { customerAvatarUpload, customerLogin, customerLogout, customerMe, customerPasswordLogin, customerRefresh, customerRegister, customerSetPassword, customerSms, customerStores, customerSwitchStore, http, newUuid, type ApiResult } from '@somtop/api-client'
 
@@ -93,13 +94,11 @@ const assets = ref<any>(null)
 const assetNotOpened = ref(false)
 const debts = ref<any[]>([])
 const gifts = ref<any[]>([])
-const itemLogs = ref<any[]>([])
-const gameCardLogs = computed(() => itemLogs.value.filter((x:any) => x.cardKind==='GAME_CARD'))
-const drinkCardLogs = computed(() => itemLogs.value.filter((x:any) => x.cardKind==='DRINK_CARD'))
+const cardKinds = ['GAME_CARD', 'DRINK_CARD'] as const
+const cardHistoryRefresh = ref(0)
 const walletLogs = ref<any[]>([])
 const journey = ref<any[]>([])
 const assetPanel = ref<'cards'|'wallet'>('cards')
-const itemPage = ref(1)
 const battleDetail = ref<any>(null)
 const currentSeat = ref<any>(null)
 const seatRemovalNotice = ref<'DEALER_CANCELLED' | 'EXPIRED' | null>(null)
@@ -482,7 +481,7 @@ async function doLogout() { try { if (navigator.onLine) await customerLogout() }
 
 function resetPrivateData() {
   home.value = {}; rankings.value = []; rankData.value = {}; orders.value = []; catalog.value = { categories: [], items: [] }
-  cart.value = []; cartOpen.value = false; servicePackageOpen.value = null; serviceRefreshing.value = false; assets.value = null; debts.value = []; gifts.value = []; itemLogs.value = []; walletLogs.value = []; journey.value = []; packages.value = []; selectedPackageId.value = 0
+  cart.value = []; cartOpen.value = false; servicePackageOpen.value = null; serviceRefreshing.value = false; assets.value = null; debts.value = []; gifts.value = []; walletLogs.value = []; journey.value = []; packages.value = []; selectedPackageId.value = 0
   activeCategory.value = null; deliveryPosition.value = ''; orderRemark.value = ''; orderKey.value = ''; submittingOrder.value = false
   battleDetail.value = null; battleOpen.value = false; battleStatusOpen.value = false; packageMenuOpen.value = false; seatResult.value = null; activeTableId.value = null
   drinkCardShortageOpen.value = false; seatRemovalNotice.value = null
@@ -675,7 +674,7 @@ async function loadAssets() {
     const r = await get<any>('/v1/customer/profile')
     if (r.customer) me.value = { ...me.value, ...r.customer }
     if (!r.player || !r.player.sid) {
-      assetNotOpened.value = true; assets.value = {}; debts.value = []; gifts.value = []; itemLogs.value = []; walletLogs.value = []; journey.value = []
+      assetNotOpened.value = true; assets.value = {}; debts.value = []; gifts.value = []; walletLogs.value = []; journey.value = []
       return
     }
     assetNotOpened.value = false
@@ -683,17 +682,17 @@ async function loadAssets() {
     const d = await get<any[]>('/v1/customer/debts')
     debts.value = d || []
     gifts.value = await get<any[]>('/v1/customer/gifts')
-    await Promise.all([loadItemLogs(), loadWalletLogs()])
+    await loadWalletLogs()
+    cardHistoryRefresh.value++
     journey.value = await get<any[]>('/v1/customer/journey')
   } catch (e) {
     if (assetMissing(e)) {
-      assetNotOpened.value = true; assets.value = {}; debts.value = []; gifts.value = []; itemLogs.value = []; walletLogs.value = []; journey.value = []
+      assetNotOpened.value = true; assets.value = {}; debts.value = []; gifts.value = []; walletLogs.value = []; journey.value = []
       return
     }
     throw e
   }
 }
-async function loadItemLogs() { const r = await get<any>(`/v1/customer/assets/logs?type=item&page=${itemPage.value}&pageSize=20`); itemLogs.value = r.rows || [] }
 async function loadWalletLogs() { const r = await get<any>('/v1/customer/assets/logs?type=wallet&page=1&pageSize=20'); walletLogs.value = r.rows || [] }
 async function loadProfilePage() { try { await Promise.all([loadAssets(), loadOrders(), loadRank()]) } catch (e) { fail(e) } }
 function openSetPassword() {
@@ -868,6 +867,7 @@ async function refreshBattle(): Promise<boolean> {
 async function querySeat(roomId: number, seatNo: number, targetStoreId = storeId.value): Promise<boolean> {
   try {
     seatIntent.value = null; seatResult.value = null
+    error.value = ''
     if (targetStoreId !== storeId.value) { error.value = '二维码属于其他门店，请先切换门店'; return false }
     if (token.value) await loadCurrentSeat()
     const r: any = await get<any>(`/v1/customer/seat?roomId=${roomId}&seatNo=${seatNo}`)
@@ -924,7 +924,7 @@ async function confirmSeat(): Promise<boolean> {
     await loadHome()
     ok(`${intent.seatNo} 号座已确认`)
     return true
-  } catch (e) { fail(e); await querySeat(intent.roomId, intent.seatNo); return false } finally { seating.value = false }
+  } catch (e) { fail(e); const reason = error.value; await querySeat(intent.roomId, intent.seatNo); error.value = reason; return false } finally { seating.value = false }
 }
 async function chooseRoomSeat(seatNo: number) {
   const room = activeRoom.value
@@ -1396,7 +1396,8 @@ onBeforeUnmount(() => {
       <div class="c-card profile-card"><div class="profile-top"><div class="avatar"><img v-if="me?.avatarUrl" :src="me.avatarUrl" alt="头像" /><template v-else>{{ (me?.nickname || '顾').slice(0,1) }}</template></div><div><h3>{{ me?.nickname || '顾客' }}</h3><p class="muted">{{ me?.phone }} · SID {{ myAssets.sid || '—' }}</p></div><span class="tag gold">会员</span></div><div class="c-stats"><div><small>游戏卡</small><b>{{ myAssets.gameCardQty || 0 }} 张</b></div><div><small>酒卡</small><b>{{ ((myAssets.drinkCardUnits || 0) / 1000).toFixed(1) }} 张</b></div><div><small>段位</small><b>{{ rankData.tier?.name || '未定级' }}</b></div></div></div>
       <div class="c-card"><div class="c-row"><h3>登录密码</h3><span class="tag" :class="{gold:me?.passwordSet}">{{ me?.passwordSet ? '已设置' : '未设置' }}</span></div><p class="muted">设置后可使用手机号+密码登录，也可以继续使用验证码登录。</p><button class="c-primary" @click="openSetPassword">{{ me?.passwordSet ? '修改登录密码' : '设置登录密码' }}</button></div>
       <div class="c-section"><h3>我的资产流水</h3><button class="privacy-link" @click="loadAssets().catch(fail)">刷新</button></div>
-      <div class="c-card"><h3>游戏卡流水</h3><div class="c-row" v-for="l in gameCardLogs" :key="l.id"><span>{{ l.itemName }}<small class="st-tiny">{{ l.bizType }} · {{ String(l.createdAt||'').slice(0,16) }}</small></span><b>{{ l.changeQty>0?'+':'' }}{{ l.changeQty }} 张</b></div><div v-if="!gameCardLogs.length" class="c-empty">本页暂无游戏卡流水</div><h3>酒卡流水</h3><div class="c-row" v-for="l in drinkCardLogs" :key="l.id"><span>{{ l.itemName }}<small class="st-tiny">{{ l.bizType }} · {{ String(l.createdAt||'').slice(0,16) }}</small></span><b>{{ l.changeQty>0?'+':'' }}{{ cardUnits(l.changeQty) }}</b></div><div v-if="!drinkCardLogs.length" class="c-empty">本页暂无酒卡流水</div><div class="c-row"><button v-if="itemPage>1" class="c-primary ghost" @click="itemPage--;loadItemLogs().catch(fail)">上一页</button><button v-if="itemLogs.length===20" class="c-primary ghost" @click="itemPage++;loadItemLogs().catch(fail)">下一页</button></div></div>
+      <CardHistory v-for="kind in cardKinds" :key="storeId + ':' + (myAssets.sid || '') + ':' + kind"
+        :kind="kind" :refresh="cardHistoryRefresh" :fetch-logs="get" :format-drink="cardUnits" />
       <div class="c-section"><h3>我的订单</h3><button class="privacy-link" @click="loadOrders().catch(fail)">刷新</button></div><div class="c-card"><div class="c-row" v-for="o in orders" :key="o.id"><span>#{{ o.id }} · {{ o.deliveryType==='DRINK_CARD'?'酒卡饮品':'POS 套餐' }}</span><b>{{ o.deliveryType==='DRINK_CARD'?cardUnits(o.drinkCardUnits):money(o.totalCent) }}</b></div><div v-if="!orders.length" class="c-empty">暂无订单</div></div>
       <div class="c-section"><h3>我的礼包</h3><span>{{ gifts.length }} 个</span></div><div class="c-card"><div class="c-row" v-for="g in gifts" :key="g.id"><span>{{ g.giftName }}<small class="st-tiny">{{ g.code }}</small></span><b>{{ giftStatus(g.status) }}</b></div><div v-if="!gifts.length" class="c-empty">暂无礼包</div></div>
       <div class="c-card"><button class="c-primary" @click="openProfile">编辑资料</button><button class="c-primary ghost" style="margin-top:8px" @click="doLogout">退出登录</button></div>
@@ -1483,6 +1484,7 @@ onBeforeUnmount(() => {
     <div v-if="storeModal" class="c-modal-bg" @click.self="!switching && (storeModal=false)"><div class="c-modal"><div class="c-row"><h3>选择门店</h3><button class="st-btn ghost sm" :disabled="switching" @click="storeModal=false">关闭</button></div><p class="muted">切换后将重新签发会话，并清空旧店比赛、购物车、资产和订单页面数据。</p><button class="store-option" :class="{current:s.id===storeId}" v-for="s in stores" :key="s.id" :disabled="switching" @click="changeStore(s.id)"><span><b>{{ s.name }}</b><small>{{ s.address || '暂无地址' }} · ID {{ s.id }}</small></span><strong>{{ s.id===storeId ? '当前门店' : '选择' }}</strong></button><div v-if="!stores.length" class="c-empty">暂无门店，请联系工作人员</div></div></div>
     <div v-if="seatResult" class="c-modal-bg" @click.self="seatResult=null"><div class="c-modal">
       <div class="c-row"><h3>座位确认</h3><button class="st-btn ghost sm" @click="seatResult=null">关闭</button></div>
+      <p v-if="error && seatResult.found" class="error" role="alert">{{ error }}</p>
       <template v-if="seatResult.found">
         <p class="seat-place">{{ seatResult.battleName }}</p><p class="muted">{{ seatResult.tableName }} · {{ seatResult.seatNo }} 号座</p>
         <p :class="seatResult.occupied && !seatResultIsCurrent ? 'error' : 'debug'">{{ seatResultIsCurrent && currentSeat?.status===5 ? '座位已为你保留，待付游戏卡' : seatResult.occupied && !seatResultIsCurrent ? `座位已占用：${seatResult.name}` : seatResultIsCurrent ? '这是你当前的座位' : '目标座位当前空闲' }}</p>

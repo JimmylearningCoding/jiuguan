@@ -193,14 +193,12 @@ const actionError = ref('')
 const step = ref(1)
 const pad2 = (n: number) => String(n).padStart(2, '0')
 function localDateTime(d: Date) { return `${d.getFullYear()}-${pad2(d.getMonth()+1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}` }
-function defaultTimes() {
+function defaultOpenTime() {
   const open = new Date(); open.setHours(19, 0, 0, 0)
   if (open.getTime() <= Date.now()) open.setDate(open.getDate() + 1)
-  const start = new Date(open); start.setHours(open.getHours() + 1)
-  return { open: localDateTime(open), start: localDateTime(start) }
+  return localDateTime(open)
 }
-const initialTimes = defaultTimes()
-const form = ref({ templateId: 0, roomIds: [] as number[], name: '', openTime: initialTimes.open, startTime: initialTimes.start })
+const form = ref({ templateId: 0, roomIds: [] as number[], name: '', openTime: defaultOpenTime() })
 const selectedTemplate = computed(() => templates.value.find(t => t.id === form.value.templateId))
 const isMulti = computed(() => String(selectedTemplate.value?.tableMode).toUpperCase() === 'MULTI')
 const cardCosts = (config: any) => config?.gameCard
@@ -862,7 +860,7 @@ async function openCreate() {
     await loadCreateOptions()
     createKey.value = newUuid()
     form.value.templateId = templates.value[0]?.id || 0; form.value.roomIds = []
-    if (!form.value.openTime) { const t = defaultTimes(); form.value.openTime = t.open; form.value.startTime = t.start }
+    if (!form.value.openTime) form.value.openTime = defaultOpenTime()
     step.value = 1; createOpen.value = true
   } catch (e) { fail(e) } finally { createOptionsLoading.value = false }
 }
@@ -877,17 +875,14 @@ function nextStep() {
     error.value = isMulti.value ? '多桌比赛至少选择两张牌桌' : '单桌比赛只能选择一张牌桌'; return
   }
   if (step.value === 3 && !form.value.name.trim()) { error.value = '请输入比赛名称'; return }
-  if (step.value === 4) {
-    if (!form.value.openTime || !form.value.startTime) { error.value = '请选择开放和开局时间'; return }
-    if (new Date(form.value.startTime.replace(' ', 'T')).getTime() <= new Date(form.value.openTime.replace(' ', 'T')).getTime()) { error.value = '开局时间必须晚于开放时间'; return }
-  }
-  step.value = Math.min(5, step.value + 1)
+  if (step.value === 3 && !form.value.openTime) { error.value = '请选择开放报名时间'; return }
+  step.value = Math.min(4, step.value + 1)
 }
 async function submitCreate() {
   if (creating.value) return
   creating.value = true
   try {
-    const res = await apiPost<any>('/v1/battles', { templateId: form.value.templateId, roomIds: form.value.roomIds, name: form.value.name, openTime: toApiDateTime(form.value.openTime), startTime: toApiDateTime(form.value.startTime) }, createKey.value)
+    const res = await apiPost<any>('/v1/battles', { templateId: form.value.templateId, roomIds: form.value.roomIds, name: form.value.name, openTime: toApiDateTime(form.value.openTime) }, createKey.value)
     createOpen.value = false; ok('比赛已创建'); selected.value = res; await loadMatches()
   } catch (e) { fail(e) } finally { creating.value = false }
 }
@@ -1106,7 +1101,7 @@ onBeforeUnmount(() => {
           <p class="clock-swipe-hint">向右滑动返回桌位</p>
         </div>
         <template v-else>
-        <div class="timeline"><div><span>开放</span><b>{{ fmt(selected.battle.openTime) || '—' }}</b></div><div><span>落座</span><b>{{ fmt(selected.battle.startTime) || '—' }}</b></div><div><span>玩家</span><b>{{ selected.players.length }} 人</b></div></div>
+        <div class="timeline"><div><span>开放</span><b>{{ fmt(selected.battle.openTime) || '—' }}</b></div><div><span>实际开局</span><b>{{ fmt(selected.battle.startTime) || '—' }}</b></div><div><span>玩家</span><b>{{ selected.players.length }} 人</b></div></div>
         <div class="quick-actions"><button v-if="selected.battle.status===0 && canRunBattle" @click="openSeating">开放落座</button><button v-if="selected.battle.status===1 && canRunBattle" @click="startBattle">开始比赛</button><button v-if="(selected.battle.status===0||selected.battle.status===1) && canRunBattle" @click="joinOpen=true;loadPlayers().catch(fail)">代报名</button><button @click="reloadBattle">刷新现场</button><button v-if="selected.battle.status===2 && canRunBattle" class="gold" @click="openSettlement">结算</button><button v-if="selected.battle.status<3 && canRunBattle" class="danger" @click="voidBattle">作废比赛</button></div>
         <details v-if="isMultiBattle && selected.battle.status===2" ref="movePlanPanel" class="st-h5-card mtt-plan-panel">
           <summary>手动拼桌 <span v-if="pendingMovePlans.length" class="tag-gold">{{ pendingMovePlans.length }} 人待扫码</span></summary>
@@ -1292,8 +1287,8 @@ onBeforeUnmount(() => {
     </div></div>
 
     <div v-if="createOpen" class="modal-bg" @click.self="createOpen=false"><div class="modal">
-      <div class="modal-head"><b>创建比赛</b><span>步骤 {{ step }}/5</span></div>
-      <div class="steps"><i v-for="n in 5" :key="n" :class="{on:n<=step}"></i></div>
+      <div class="modal-head"><b>创建比赛</b><span>步骤 {{ step }}/4</span></div>
+      <div class="steps"><i v-for="n in 4" :key="n" :class="{on:n<=step}"></i></div>
       <div v-if="step===1">
         <p class="label">选择后台比赛模板</p>
         <select v-model.number="form.templateId" @change="form.roomIds=[]"><option v-for="t in templates" :key="t.id" :value="t.id">{{ t.name }} · {{ t.tableMode==='MULTI' ? '多桌' : '单桌' }}</option></select>
@@ -1307,11 +1302,10 @@ onBeforeUnmount(() => {
         <div v-for="r in rooms" :key="r.id" class="room-choice"><label><input type="checkbox" :checked="form.roomIds.includes(r.id)" :disabled="!isMulti && !form.roomIds.includes(r.id) && form.roomIds.length>0" @change="toggleRoom(r.id)" />{{ r.name }} · {{ r.seatCount }} 座</label></div>
         <p v-if="!rooms.length" class="muted">暂无可用牌桌</p>
       </div>
-      <div v-if="step===3"><p class="label">比赛名称</p><input v-model="form.name" placeholder="例如：听雨赛" /></div>
-      <div v-if="step===4"><p class="label">开放报名时间</p><DateTimePicker v-model="form.openTime" mode="datetime" placeholder="选择开放报名时间" /><p class="label" style="margin-top:8px">正式开局时间</p><DateTimePicker v-model="form.startTime" mode="datetime" placeholder="选择正式开局时间" /><p class="muted" style="margin-top:4px">点击时间框选择日期和时间，无需手动输入格式</p></div>
-      <div v-if="step===5" class="confirm"><p>类型：{{ selectedTemplate?.name }}</p><p>牌桌：{{ rooms.filter(r=>form.roomIds.includes(r.id)).map(r=>r.name).join(' / ') }}</p><p>名称：{{ form.name }}</p><p>开放：{{ form.openTime.replace('T',' ') }}</p><p>开局：{{ form.startTime.replace('T',' ') }}</p></div>
+      <div v-if="step===3"><p class="label">比赛名称</p><input v-model="form.name" placeholder="例如：听雨赛" /><p class="label">开放报名时间</p><DateTimePicker v-model="form.openTime" mode="datetime" placeholder="选择开放报名时间" /><p class="muted" style="margin-top:4px">点击时间框选择日期和时间，无需手动输入格式</p></div>
+      <div v-if="step===4" class="confirm"><p>类型：{{ selectedTemplate?.name }}</p><p>牌桌：{{ rooms.filter(r=>form.roomIds.includes(r.id)).map(r=>r.name).join(' / ') }}</p><p>名称：{{ form.name }}</p><p>开放：{{ form.openTime.replace('T',' ') }}</p></div>
       <p v-if="error" class="error">{{ error }}</p>
-      <div class="modal-actions"><button v-if="step>1" :disabled="creating" @click="step--">上一步</button><button v-if="step<5" class="primary" @click="nextStep">下一步</button><button v-else class="primary" :disabled="creating" @click="submitCreate">{{ creating ? '创建中…' : '提交' }}</button></div>
+      <div class="modal-actions"><button v-if="step>1" :disabled="creating" @click="step--">上一步</button><button v-if="step<4" class="primary" @click="nextStep">下一步</button><button v-else class="primary" :disabled="creating" @click="submitCreate">{{ creating ? '创建中…' : '提交' }}</button></div>
     </div></div>
   </div>
 </template>

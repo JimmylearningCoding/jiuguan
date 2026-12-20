@@ -369,10 +369,25 @@ public class CustomerAppService {
     public Map<String, Object> logs(String type, int page, int pageSize) {
         PlayerEntity player = playerMapper.findByCustomer(TenantContext.tenantId(), TenantContext.storeId(), TenantContext.userId());
         if (player == null) return Map.of("rows", List.of(), "type", type);
-        List<?> rows = "item".equalsIgnoreCase(type) ? jdbc.queryForList("SELECT l.id,l.item_id AS itemId,i.name AS itemName,i.item_type AS itemType," +
+        boolean byCard = "GAME_CARD".equals(type) || "DRINK_CARD".equals(type);
+        if (!byCard && !"item".equalsIgnoreCase(type)) {
+            return Map.of("rows", assetService.walletLogs(player.sid, page, pageSize), "type", type);
+        }
+        int size = Math.max(1, Math.min(100, pageSize));
+        long offset = (long) (Math.max(1, page) - 1) * size;
+        String sql = "SELECT l.id,l.item_id AS itemId,i.name AS itemName,i.item_type AS itemType," +
                 "CASE WHEN i.item_type='DRINK_CARD' THEN 'DRINK_CARD' WHEN i.item_type='GAME_CARD' THEN 'GAME_CARD' WHEN EXISTS (SELECT 1 FROM it_component c WHERE c.tenant_id=l.tenant_id AND c.store_id=l.store_id AND c.comp_item_id=l.item_id AND c.comp_type='GAME_CARD' AND c.deleted_at IS NULL) OR l.biz_type IN ('BATTLE_JOIN','BATTLE_REBUY','BATTLE_ADD_ON') THEN 'GAME_CARD' ELSE 'LEGACY' END AS cardKind," +
-                "l.change_qty AS changeQty,l.biz_type AS bizType,l.remark,l.created_at AS createdAt FROM as_item_log l JOIN it_item i ON i.id=l.item_id AND i.tenant_id=l.tenant_id AND i.store_id=l.store_id WHERE l.tenant_id=? AND l.store_id=? AND l.player_id=? AND l.deleted_at IS NULL ORDER BY l.id DESC LIMIT ? OFFSET ?", TenantContext.tenantId(), TenantContext.storeId(), player.id, Math.max(1, Math.min(100, pageSize)), (Math.max(1, page)-1)*Math.max(1, Math.min(100, pageSize))) : assetService.walletLogs(player.sid, page, pageSize);
-        return Map.of("rows", rows, "type", type);
+                "l.change_qty AS changeQty,l.biz_type AS bizType,l.remark,l.created_at AS createdAt FROM as_item_log l JOIN it_item i ON i.id=l.item_id AND i.tenant_id=l.tenant_id AND i.store_id=l.store_id WHERE l.tenant_id=? AND l.store_id=? AND l.player_id=? AND l.deleted_at IS NULL";
+        List<Object> params = new ArrayList<>(List.of(TenantContext.tenantId(), TenantContext.storeId(), player.id));
+        if (byCard) {
+            sql += " HAVING cardKind = ?";
+            params.add(type);
+        }
+        params.add(byCard ? size + 1 : size);
+        params.add(offset);
+        var rows = jdbc.queryForList(sql + " ORDER BY l.id DESC LIMIT ? OFFSET ?", params.toArray());
+        boolean hasMore = rows.size() > size;
+        return Map.of("rows", hasMore ? rows.subList(0, size) : rows, "type", type, "hasMore", hasMore);
     }
 
     public List<Map<String, Object>> journey() {
