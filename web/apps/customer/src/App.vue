@@ -78,6 +78,14 @@ const catalog = ref<any>({ categories: [], items: [] })
 const packages = ref<any[]>([])
 const selectedPackageId = ref<number>(0)
 const packageMenuOpen = ref(false)
+const rebuyMenuOpen = ref(false)
+const playingSeat = computed(() => currentSeat.value?.status === 1 && currentSeat.value.battleStatus === 2)
+function openRebuyMenu() {
+  if (!playingSeat.value) return
+  rebuyMenuOpen.value = true
+  loadPackages().catch(fail)
+  loadHome().catch(fail)
+}
 const cartOpen = ref(false)
 const servicePackageOpen = ref<any>(null)
 const serviceRefreshing = ref(false)
@@ -140,6 +148,15 @@ const seatCountdown = computed(() => {
 })
 function setCurrentSeat(seat: any) {
   currentSeat.value = seat?.seatNo ? seat : null
+  if (!playingSeat.value) rebuyMenuOpen.value = false
+  if (playingSeat.value && seat.chips != null && Number(seat.chips) === 0) {
+    const key = `somtop.rebuyMenu.${storeId.value}.${seat.battlePlayerId}`
+    const round = String(seat.rebuyCount ?? 0)
+    if (sessionStorage.getItem(key) !== round) {
+      sessionStorage.setItem(key, round)
+      openRebuyMenu()
+    }
+  }
   pendingDeadline.value = seat?.status === 5 && seat.pendingSeconds != null
     ? Date.now() + Number(seat.pendingSeconds) * 1000 : 0
 }
@@ -161,6 +178,13 @@ const myBattleStatus = computed(() => {
   return ({ 0: '已报名，待落座', 1: '已落座', 2: '已掉落', 3: '已退赛', 4: '已移除', 5: '待付游戏卡' } as Record<number, string>)[myBattlePlayer.value.status] || '参赛状态待确认'
 })
 const battlePackages = computed(() => packages.value.filter((p:any) => p.gameCardItemId === battleDetail.value?.battle?.gameCard?.itemId))
+const menuPackages = computed(() => rebuyMenuOpen.value
+  ? packages.value.filter((p:any) => p.gameCardItemId === currentSeat.value?.gameCardItemId)
+  : battlePackages.value)
+function closePackageMenu() {
+  rebuyMenuOpen.value = false
+  packageMenuOpen.value = false
+}
 const selectedBattlePackage = computed(() => battlePackages.value.find((p:any) => p.id === selectedPackageId.value))
 const seatPackages = computed(() => packages.value.filter((p:any) => p.gameCardItemId === seatResult.value?.gameCardItemId))
 
@@ -1075,7 +1099,7 @@ async function refreshBattleCardBalance() {
   try {
     const latest = await get<any>(`/v1/customer/battles/${id}`)
     if (battleDetail.value?.battle?.id === id) {
-      battleDetail.value = { ...battleDetail.value, battle: { ...battleDetail.value.battle, entryCardBalance: latest.battle?.entryCardBalance ?? 0 } }
+      battleDetail.value = latest
     }
   } catch { /* Keep current battle snapshot; the explicit refresh button remains available. */ }
 }
@@ -1184,18 +1208,22 @@ onBeforeUnmount(() => {
             <p class="battle-muted">本场可用游戏卡 {{ battleDetail.battle.entryCardBalance || 0 }} 张 · 报名需 {{ battleDetail.battle.gameCard?.entryQty || 0 }} 张</p>
             <div class="battle-links"><button class="battle-link-btn" @click="refreshCards">已付款？刷新资产</button><button class="battle-link-btn" :disabled="joining || !battleDetail.battle.gameCard" @click="joinBattle">{{ joining ? '报名中…' : '消耗游戏卡报名' }}</button></div>
           </div>
+          <div v-if="playingSeat && battleDetail.battle.id === currentSeat?.battleId" class="battle-package">
+            <button type="button" class="battle-menu-button" @click="openRebuyMenu">查看套餐菜单 <span>›</span></button>
+            <p v-if="selectedBattlePackage" class="battle-muted">已选「{{ selectedBattlePackage.name }}」，请向荷官报套餐名称。</p>
+          </div>
           <div v-if="myBattlePlayer" class="battle-logs"><div class="c-row"><b>本场卡与奖励流水</b><button class="privacy-link" @click="refreshBattle">刷新</button></div><div class="c-row battle-log" v-for="l in battleDetail.myItemLogs || []" :key="l.id"><span>{{ battleLogType(l.bizType) }} · {{ l.itemName }}</span><b>{{ battleLogQty(l) }}</b></div><div v-if="!(battleDetail.myItemLogs || []).length" class="c-empty">暂无流水</div></div>
         </div>
     </div></div>
 
-    <div v-if="battleOpen && packageMenuOpen" class="c-modal-bg package-menu-bg" @click.self="packageMenuOpen=false"><div class="c-modal package-menu-modal">
-      <div class="c-row"><h3>套餐菜单</h3><button class="st-btn ghost sm" @click="packageMenuOpen=false">关闭</button></div>
+    <div v-if="(battleOpen && packageMenuOpen) || rebuyMenuOpen" class="c-modal-bg package-menu-bg" @click.self="closePackageMenu"><div class="c-modal package-menu-modal">
+      <div class="c-row"><h3>套餐菜单</h3><button class="st-btn ghost sm" @click="closePackageMenu">关闭</button></div>
       <p class="battle-muted">现有游戏卡 {{ myAssets.gameCardQty ?? 0 }} 张 · 酒卡 {{ ((myAssets.drinkCardUnits || 0) / 1000).toFixed(1) }} 张</p>
       <p class="battle-muted">选好后把套餐名称告诉荷官，由荷官 POS 收款并发卡；在这里选择不会扣款或发卡。</p>
-      <button v-for="p in battlePackages" :key="p.id" type="button" class="package-menu-item" :class="{chosen:selectedPackageId===p.id}" @click="selectedPackageId=p.id;packageMenuOpen=false">
+      <button v-for="p in menuPackages" :key="p.id" type="button" class="package-menu-item" :class="{chosen:selectedPackageId===p.id}" @click="selectedPackageId=p.id;closePackageMenu()">
         <span><b>{{ p.name }}</b><small>游戏卡 {{ p.gameCardQty }} 张 · 酒卡 {{ p.drinkCardQty }} 张</small></span><strong>{{ money(p.priceCent) }}</strong>
       </button>
-      <p v-if="!battlePackages.length" class="c-empty">本场暂无可购买的套餐，请联系荷官。</p>
+      <p v-if="!menuPackages.length" class="c-empty">本场暂无可购买的套餐，请联系荷官。</p>
     </div></div>
 
   <div v-if="!token && !battleOpen" class="c-login c-public">
@@ -1399,7 +1427,9 @@ onBeforeUnmount(() => {
       <CardHistory v-for="kind in cardKinds" :key="storeId + ':' + (myAssets.sid || '') + ':' + kind"
         :kind="kind" :refresh="cardHistoryRefresh" :fetch-logs="get" :format-drink="cardUnits" />
       <div class="c-section"><h3>我的订单</h3><button class="privacy-link" @click="loadOrders().catch(fail)">刷新</button></div><div class="c-card"><div class="c-row" v-for="o in orders" :key="o.id"><span>#{{ o.id }} · {{ o.deliveryType==='DRINK_CARD'?'酒卡饮品':'POS 套餐' }}</span><b>{{ o.deliveryType==='DRINK_CARD'?cardUnits(o.drinkCardUnits):money(o.totalCent) }}</b></div><div v-if="!orders.length" class="c-empty">暂无订单</div></div>
-      <div class="c-section"><h3>我的礼包</h3><span>{{ gifts.length }} 个</span></div><div class="c-card"><div class="c-row" v-for="g in gifts" :key="g.id"><span>{{ g.giftName }}<small class="st-tiny">{{ g.code }}</small></span><b>{{ giftStatus(g.status) }}</b></div><div v-if="!gifts.length" class="c-empty">暂无礼包</div></div>
+      <div class="c-section"><h3>我的礼包</h3><span>{{ gifts.length }} 个</span></div><div class="c-card"><template v-for="g in gifts" :key="g.id"><details v-if="g.choice"><summary>{{ g.giftName }} · {{ giftStatus(g.status) }}</summary>
+        <p>{{ g.choice.battleName }} · {{ g.choice.options.length }} 选 {{ g.choice.count }}</p><p>礼包码：<strong class="st-mono">{{ g.code }}</strong></p>
+        <ul><li v-for="o in g.choice.options" :key="o">{{ o }}</li></ul><p>{{ g.selected ? '已领取：'+g.selected.join('、') : '请联系店长领取' }}</p></details><div v-else class="c-row"><span>{{ g.giftName }}<small class="st-tiny">{{ g.code }}</small></span><b>{{ giftStatus(g.status) }}</b></div></template><div v-if="!gifts.length" class="c-empty">暂无礼包</div></div>
       <div class="c-card"><button class="c-primary" @click="openProfile">编辑资料</button><button class="c-primary ghost" style="margin-top:8px" @click="doLogout">退出登录</button></div>
     </template>
 

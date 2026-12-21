@@ -32,7 +32,7 @@ function contentOptions(type:string){ if(type==='PHYSICAL') return products.valu
 function contentUnit(c:any){ if(c.rewardType==='GAME_CARD') return '张'; if(c.rewardType==='DRINK_CARD') return 'Units'; if(c.rewardType==='PHYSICAL') return products.value.find(p=>Number(p.id)===Number(c.rewardItemId))?.unit || '件'; return '' }
 function contentQty(c:any,qty:any){ const n=Number(qty)||0; if(c.rewardType==='DRINK_CARD') return `${(n/1000).toFixed(2)} 张`; if(c.rewardType==='GAME_CARD') return `${n.toLocaleString('zh-CN')} 张`; return `${n.toLocaleString('zh-CN')} ${contentUnit(c)}` }
 function contentItemName(c:any){ if(c.rewardType==='PHYSICAL') return products.value.find(p=>Number(p.id)===Number(c.rewardItemId))?.name || '—'; return items.value.find(i=>Number(i.id)===Number(c.rewardItemId))?.name || '—' }
-function giftContentSummary(g:any){ return (g.contents||[]).length ? (g.contents||[]).map((c:any)=>`${contentItemName(c)}×${contentQty(c,c.quantity)}`).join(' / ') : '—' }
+function giftContentSummary(g:any){ if(g.choice) return g.choice.options.join(" / ") + "（任选 " + g.choice.count + " 件）"; return (g.contents||[]).length ? (g.contents||[]).map((c:any)=>`${contentItemName(c)}×${contentQty(c,c.quantity)}`).join(' / ') : '—' }
 const defaultContentQuantity=(type:string)=>type==='DRINK_CARD' ? 1000 : 1
 function onContentTypeChange(c:any){ const opts=contentOptions(c.rewardType); c.rewardItemId=opts[0]?.value ?? null; c.quantity = defaultContentQuantity(c.rewardType) }
 async function load(){
@@ -56,8 +56,8 @@ async function queryPanel(){
 function closePanel(){ panel.value=null; filter.value={playerSid:'',giftId:'',status:'',action:''}; page.value=1; rows.value=[]; total.value=0 }
 function prev(){ if(page.value>1){ page.value--; queryPanel() } }
 function next(){ if(page.value*pageSize<total.value){ page.value++; queryPanel() } }
-function openNew(){ editing.value=null; formErr.value=''; form.value={name:'',category:'GENERAL',description:'',iconUrl:'',unit:'份',status:Number(cat.value==='active'),contents:[]}; modal.value=true }
-function openEdit(g:any){ editing.value=g; formErr.value=''; form.value={name:g.name,category:g.category||'GENERAL',description:g.description||'',iconUrl:g.iconUrl||'',unit:g.unit||'份',status:Number(g.status)||0,contents:(g.contents||[]).map((c:any)=>({...c,quantity:c.quantity ?? defaultContentQuantity(c.rewardType)}))}; modal.value=true }
+function openNew(){ editing.value=null; formErr.value=''; form.value={choiceMode:true, choiceOptions:[''], pickCount:1,name:'',category:'GENERAL',description:'',iconUrl:'',unit:'份',status:Number(cat.value==='active'),contents:[]}; modal.value=true }
+function openEdit(g:any){ editing.value=g; formErr.value=''; form.value={choiceMode:!!g.choice, choiceOptions:[...(g.choice?.options||[]), ''], pickCount:g.choice?.count||1,name:g.name,category:g.category||'GENERAL',description:g.description||'',iconUrl:g.iconUrl||'',unit:g.unit||'份',status:Number(g.status)||0,contents:(g.contents||[]).map((c:any)=>({...c,quantity:c.quantity ?? defaultContentQuantity(c.rewardType)}))}; modal.value=true }
 function addContent(){ const opts=contentOptions('GAME_CARD'); form.value.contents.push({rewardType:'GAME_CARD',rewardItemId:opts[0]?.value ?? null,quantity:defaultContentQuantity('GAME_CARD'),expireDays:30}) }
 function removeContent(i:number){ form.value.contents.splice(i,1) }
 function chooseIcon(){ fileInput.value?.click() }
@@ -66,13 +66,18 @@ async function save(){
   formErr.value=''
   if(!form.value.name.trim()){formErr.value='请输入礼包名称';return}
   if(!form.value.unit){formErr.value='请选择单位';return}
-  if(!form.value.contents.length){formErr.value='至少添加一项礼包内容';return}
-  for(const [i,c] of form.value.contents.entries()){
+  const options = (form.value.choiceOptions || []).map((s:string)=>s.trim()).filter(Boolean)
+  const choice = form.value.choiceMode ? {count:Number(form.value.pickCount),options} : null
+  if(choice && (!Number.isInteger(choice.count) || choice.count<1 || choice.count>options.length || new Set(options).size!==options.length)){
+    formErr.value='请每行填写不同的礼品，并设置有效的可选件数';return
+  }
+  if(!choice && !form.value.contents.length){formErr.value='至少添加一项礼包内容';return}
+  for(const [i,c] of (choice ? [] : form.value.contents).entries()){
     if(!c.rewardType || !c.rewardItemId){formErr.value=`第 ${i+1} 项奖励物品未选择完整`;return}
     if(!Number.isFinite(Number(c.quantity)) || Number(c.quantity)<=0){formErr.value=`第 ${i+1} 项奖励数量必须大于 0`;return}
     if(c.expireDays !== '' && c.expireDays !== null && c.expireDays !== undefined && (Number(c.expireDays)<0 || !Number.isFinite(Number(c.expireDays)))){formErr.value=`第 ${i+1} 项有效天数不合法`;return}
   }
-  const body={...form.value,contents:form.value.contents.map((c:any)=>({rewardType:c.rewardType,rewardItemId:Number(c.rewardItemId),quantity:Number(c.quantity),expireDays:Number(c.expireDays||0)}))}
+  const body={...form.value,choice,contents:(choice ? [] : form.value.contents).map((c:any)=>({rewardType:c.rewardType,rewardItemId:Number(c.rewardItemId),quantity:Number(c.quantity),expireDays:Number(c.expireDays||0)}))}
   try { const r=editing.value?await http.put<ApiResult<any>>(`/v1/gifts/${editing.value.id}`,body):await http.post<ApiResult<any>>('/v1/gifts',body); if(r.code!==0) throw new Error(r.message); modal.value=false; msg.value='礼包已保存'; await load() } catch(e){ formErr.value=e instanceof Error?e.message:'保存失败' }
 }
 function openProductModal(p?:any){ editingProduct.value=p||null; productErr.value=''; productForm.value=p?{name:p.name,unit:p.unit||'枚',stock:Number(p.stock)||0,allowRedeem:Number(p.allowRedeem)===1?1:0,status:Number(p.status)===1?1:0}:{name:'',unit:'枚',stock:0,allowRedeem:1,status:1}; rewardModal.value=true }
@@ -116,7 +121,10 @@ onMounted(async()=>{ const cached=readGiftsCache(); if(cached) load(); else awai
       <div class="form-row"><label>简介</label><textarea v-model="form.description" class="st-input" style="height:54px;width:100%;padding:7px" maxlength="255"></textarea></div>
       <div class="form-grid"><div class="form-row"><label>单位</label><select v-model="form.unit" class="st-select"><option v-for="u in giftUnitOptions" :key="u" :value="u">{{ u }}</option></select></div><div class="form-row"><label>状态</label><select v-model.number="form.status" class="st-select"><option :value="1">启用</option><option :value="0">停用</option></select></div></div>
       <div class="form-row"><label>图标</label><div class="st-inline"><input v-model="form.iconUrl" class="st-input" placeholder="图片 URL"/><button class="st-btn ghost sm" @click="chooseIcon">上传图片</button></div></div>
-      <div class="contents-title"><b>礼包内容（核销时全部发放）</b><button class="st-btn ghost sm" @click="addContent">+ 添加奖励</button></div>
+      <div class="form-row"><label>领取方式</label><select class="st-select" v-model="form.choiceMode"><option :value="true">自选礼品</option><option :value="false">全部发放</option></select></div>
+      <template v-if="form.choiceMode"><div class="form-row"><label>礼品名称</label><div v-for="(option, index) in form.choiceOptions" :key="index" class="st-inline" style="margin-bottom:8px"><input class="st-input" v-model="form.choiceOptions[index]" :placeholder="`礼品 ${index + 1}`" maxlength="80" /><button type="button" class="st-btn ghost sm" @click="form.choiceOptions.splice(index,1)" :disabled="form.choiceOptions.length===1">删除</button></div><button type="button" class="st-btn ghost sm" @click="form.choiceOptions.push('')">＋ 添加礼品</button></div>
+        <div class="form-row"><label>可选几件</label><input class="st-input" type="number" min="1" step="1" v-model.number="form.pickCount" /></div></template>
+      <template v-else><div class="contents-title"><b>礼包内容（核销时全部发放）</b><button class="st-btn ghost sm" @click="addContent">+ 添加奖励</button></div>
       <div class="content-head"><span>类型</span><span>奖励物品</span><span>数量</span><span>单位</span><span>有效天数</span><span></span></div>
       <div v-for="(c,i) in form.contents" :key="i" class="content-row">
         <select v-model="c.rewardType" class="st-select" @change="onContentTypeChange(c)"><option v-for="t in contentTypes" :key="t[0]" :value="t[0]">{{ t[1] }}</option><option v-if="!contentTypes.some(t=>t[0]===c.rewardType)" :value="c.rewardType">{{ typeLabel(c.rewardType) }}（历史）</option></select>
@@ -128,7 +136,7 @@ onMounted(async()=>{ const cached=readGiftsCache(); if(cached) load(); else awai
       </div>
       <div v-if="!form.contents.length" class="st-tiny" style="margin-bottom:8px">尚未添加奖励内容</div>
       <p class="contents-hint">游戏卡按张填写；酒卡按 Units 填写（1000 Units = 1 张，新增/切换默认 1000 Units）；已有礼包保留原数量；实物数量单位取自奖励物品。</p>
-      <p v-if="formErr" class="st-notice red" role="alert">{{ formErr }}</p>
+      </template><p v-if="formErr" class="st-notice red" role="alert">{{ formErr }}</p>
       <button class="st-btn primary" style="width:100%;margin-top:8px" @click="save">保存</button>
     </div></div>
 

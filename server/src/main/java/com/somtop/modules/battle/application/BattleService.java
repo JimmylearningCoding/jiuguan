@@ -320,6 +320,17 @@ public class BattleService {
         }
         ObjectNode snapshot = objectMapper.createObjectNode();
         snapshot.set("config", parse(template.configJson));
+        ObjectNode giftPrizes = snapshot.putObject("giftPrizes");
+        for (JsonNode row : snapshot.path("config").path("rewardsByRank")) {
+            if (!row.hasNonNull("giftId")) continue;
+            long giftId = row.path("giftId").asLong();
+            var gifts = jdbc.queryForList("SELECT name,choice_json AS rule FROM mk_gift WHERE tenant_id=? AND store_id=? AND id=? AND status=1 AND deleted_at IS NULL AND choice_json IS NOT NULL",
+                    TenantContext.tenantId(), TenantContext.storeId(), giftId);
+            if (gifts.isEmpty()) throw new BusinessException(ErrorCode.BAD_REQUEST,"名次礼包已停用或不存在，请更新比赛模板");
+            ObjectNode prize = (ObjectNode)parse(gifts.get(0).get("rule").toString());
+            prize.put("giftId",giftId).put("name",gifts.get(0).get("name").toString()).put("battleName",req.name());
+            giftPrizes.set(row.path("rank").asText(),prize);
+        }
         if (req.rebuyLimit() != null && !RebuySchedule.tiered(snapshot.path("config"))) {
             if (req.rebuyLimit() < 0) throw new BusinessException(ErrorCode.BAD_REQUEST, "Rebuy 上限不能小于 0");
             if (!(snapshot.path("config") instanceof ObjectNode config)) {
@@ -1016,9 +1027,16 @@ public class BattleService {
         }
 
         List<BattleConfig.RankReward> rewards = rankRewards(battle);
+        JsonNode giftPrizes = parse(battle.snapshotJson).path("giftPrizes");
         for (RankInput in : req.players()) {
             PlayerEntity p = appPlayerMapper.findEntityBySid(TenantContext.tenantId(), TenantContext.storeId(), in.sid());
             if (p == null) throw new BusinessException(ErrorCode.NOT_FOUND, "获奖玩家不存在");
+            JsonNode gift = giftPrizes.path(String.valueOf(in.rank()));
+            if (gift.isObject()) {
+                jdbc.update("INSERT INTO mk_gift_voucher(tenant_id,store_id,player_id,gift_id,code,status,source_biz_id,choice_json,idempotency_key) VALUES(?,?,?,?,?,0,?,?,?)",
+                        battle.tenantId,battle.storeId,p.id,gift.path("giftId").asLong(),com.somtop.modules.gift.application.GiftCodes.next(jdbc),
+                        "BATTLE-"+id,gift.toString(),"battle:"+id+":gift:"+p.id+":"+in.rank());
+            }
             for (int rewardIndex = 0; rewardIndex < rewards.size(); rewardIndex++) {
                 BattleConfig.RankReward reward = rewards.get(rewardIndex);
                 if (!Objects.equals(reward.rank(), in.rank()) || reward.itemId() == null

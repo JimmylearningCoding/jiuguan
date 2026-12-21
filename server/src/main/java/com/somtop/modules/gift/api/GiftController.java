@@ -15,6 +15,17 @@ import java.util.Map;
 public class GiftController {
     private final GiftService service;
     public GiftController(GiftService service) { this.service = service; }
+    @GetMapping("/choices/pending")
+    @PreAuthorize("@perm.has('battle:create')")
+    public ApiResult<List<Map<String,Object>>> pending(@RequestParam String phone) {
+        return ApiResult.ok(service.pendingByPhone(phone));
+    }
+    @PostMapping("/choices/{code}/redeem")
+    @PreAuthorize("@perm.has('battle:create')")
+    public ApiResult<Void> redeemChoice(@PathVariable String code,@RequestBody ChoiceRedemption req) {
+        service.redeemChoice(code,req);
+        return ApiResult.ok(null);
+    }
 
     @GetMapping
     @PreAuthorize("@perm.has('gift:view')")

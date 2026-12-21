@@ -223,7 +223,7 @@ const visibleTabs = computed(() => ({
   orders: permitted('dealer:drink') && permitted('order:view'),
   players: permitted('dealer:player'),
   packages: permitted('player:view') && permitted('order:create') && permitted('payment:create'),
-  gifts: permitted('dealer:gift-query') || permitted('dealer:gift-redeem'),
+  gifts: isManager.value || permitted('dealer:gift-query') || permitted('dealer:gift-redeem'),
   overview: permitted('dealer:operation') || permitted('dealer:worklog')
 }))
 const canSwitchStore = computed(() => permitted('dealer:switch-store'))
@@ -301,7 +301,7 @@ async function doLogout() { try { if (navigator.onLine) await logout() } finally
 function resetBusinessData() {
   matches.value = []; templates.value = []; rooms.value = []; orders.value = []; players.value = []
   dealerContext.value = { pendingCount: 0, currentTable: null }
-  gifts.value = []; workLogs.value = []; overview.value = {}; selected.value = null; assets.value = null
+  giftPhone.value=''; clearGiftSearch(); gifts.value = []; workLogs.value = []; overview.value = {}; selected.value = null; assets.value = null
   clockPage.value = false; clockState.value = null
   assignmentBoard.value = { assignments: [], operations: [], audits: [] }; staffDealers.value = []; transferTargets.value = {}
   movePlans.value = []; planSourceId.value = 0; planTargets.value = {}
@@ -418,17 +418,41 @@ async function refreshMatches() {
   } catch (e) { fail(e) } finally { refreshingMatches.value = false }
 }
 
+const giftPhone = ref('')
+const choiceRows = ref<any[]>([])
+const giftSearchDone = ref(false)
+const claimBusy = ref(false)
+function clearGiftSearch() { choiceRows.value=[]; giftSearchDone.value=false }
+async function searchChoices(){
+  const phone=giftPhone.value.trim()
+  clearGiftSearch()
+  if (!/^\d{11}$/.test(phone)) {error.value='请输入完整手机号';return}
+  try {
+    const rows=await apiGet<any[]>('/v1/gifts/choices/pending?phone='+encodeURIComponent(phone))
+    if (phone!==giftPhone.value.trim()) return
+    choiceRows.value=rows.map(v=>({...v, selected:[]})); giftSearchDone.value=true
+  } catch(e){fail(e)}
+}
+async function claimChoice(v:any){
+  if(claimBusy.value || v.selected.length!==v.choice.count || !window.confirm('确认已向'+v.playerName+'交付：'+v.selected.join('、')+'？'))return
+  claimBusy.value=true
+  try {
+    await apiPost('/v1/gifts/choices/'+encodeURIComponent(v.code)+'/redeem',{selected:v.selected})
+    ok('礼包已核销：'+v.selected.join('、')); await searchChoices()
+  }catch(e){fail(e)}finally{claimBusy.value=false}
+}
 async function loadGifts() { gifts.value = permitted('gift:view') ? await apiGet<any[]>('/v1/gifts') : [] }
+function giftCodeInput() { const value=redeemCode.value.trim(); return /^\d{6}$/.test(value) ? `GIFT-${value}` : value }
 async function lookupGift() {
   voucherPreview.value = null; redeemResult.value = null
   if (!redeemCode.value.trim()) { error.value = '请输入礼包码'; return }
-  try { voucherPreview.value = await apiGet<any>(`/v1/gifts/vouchers/lookup?code=${encodeURIComponent(redeemCode.value.trim())}`) }
+  try { voucherPreview.value = await apiGet<any>(`/v1/gifts/vouchers/lookup?code=${encodeURIComponent(giftCodeInput())}`) }
   catch (e) { fail(e) }
 }
 async function redeemGift() {
-  if (!voucherPreview.value?.redeemable || voucherPreview.value.code !== redeemCode.value.trim() || redeeming.value) return
+  if (!voucherPreview.value?.redeemable || voucherPreview.value.code !== giftCodeInput() || redeeming.value) return
   redeeming.value = true
-  try { redeemResult.value = await apiPost('/v1/gifts/redeem', { code: redeemCode.value.trim() }, idem('gift')); ok('礼包核销成功'); redeemCode.value = ''; voucherPreview.value = null; await loadGifts() }
+  try { redeemResult.value = await apiPost('/v1/gifts/redeem', { code: giftCodeInput() }, idem('gift')); ok('礼包核销成功'); redeemCode.value = ''; voucherPreview.value = null; await loadGifts() }
   catch (e) { fail(e); voucherPreview.value = null } finally { redeeming.value = false }
 }
 
@@ -635,6 +659,9 @@ function actionKey(action: string) {
   if (!eventKeys.value[action]) eventKeys.value[action] = newUuid()
   return eventKeys.value[action]
 }
+function packageSeatEligible(player: any, battleStatus: number) {
+  return player?.status === 5 || (battleStatus === 2 && player?.status === 1 && canOperatePlayer(player))
+}
 function openPlayerActions(p: any) {
   playerAction.value = p
   loadAssignmentBoard().catch(fail)
@@ -642,11 +669,11 @@ function openPlayerActions(p: any) {
   playerPackageKey.value = ''
   eventKeys.value = { zero: newUuid(), rebuy: newUuid(), addon: newUuid(), drop: newUuid(), withdraw: newUuid(), cancelPending: newUuid() }
   error.value = ''
-  if (p.status === 5 && permitted('order:create') && permitted('payment:create')) loadPackages().catch(fail)
+  if ((p.status === 5 || p.status === 1) && permitted('order:create') && permitted('payment:create')) loadPackages().catch(fail)
 }
 function choosePlayerPackage(pkg: any) {
-  if (!playerAction.value?.tableId || !playerAction.value?.seatNo || playerAction.value.status !== 5) return
-  playerPackageConfirm.value = { ...pkg, playerId: playerAction.value.id, sid: playerAction.value.sid,
+  if (!playerAction.value?.tableId || !playerAction.value?.seatNo || !packageSeatEligible(playerAction.value, selected.value?.battle?.status)) return
+  playerPackageConfirm.value = { ...pkg, battleId: selected.value.battle.id, status: playerAction.value.status, playerId: playerAction.value.id, sid: playerAction.value.sid,
     playerName: playerAction.value.name, tableId: playerAction.value.tableId,
     tableName: playerTableName(playerAction.value), seatNo: playerAction.value.seatNo }
   playerPackageMethod.value = 'POS_QR'
@@ -657,10 +684,10 @@ async function confirmPlayerPackage() {
   if (!choice || playerPackageSubmitting.value || !selected.value?.battle?.id) return
   playerPackageSubmitting.value = true
   try {
-    const latest = await apiGet<any>(`/v1/battles/${selected.value.battle.id}`)
+    const latest = await apiGet<any>(`/v1/battles/${choice.battleId}`)
     const player = latest.players.find((p:any) => p.id === choice.playerId && p.sid === choice.sid)
-    if (!player || player.status !== 5 || player.tableId !== choice.tableId || player.seatNo !== choice.seatNo)
-      throw new Error('玩家座位或待付状态已变化，请刷新比赛后重新核对')
+    if (selected.value?.battle?.id !== choice.battleId || !player || player.status !== choice.status || !packageSeatEligible(player, latest.battle.status) || player.tableId !== choice.tableId || player.seatNo !== choice.seatNo)
+      throw new Error('玩家座位或参赛状态已变化，请刷新比赛后重新核对')
     const available = await apiGet<any[]>('/v1/orders/packages')
     if (!available.some((p:any) => p.id === choice.id && p.gameCardItemId === latest.config?.gameCard?.itemId && p.priceCent === choice.priceCent))
       throw new Error('套餐已变化，请重新选择并核对金额')
@@ -669,7 +696,7 @@ async function confirmPlayerPackage() {
       playerPackageKey.value)
     playerPackageConfirm.value = null
     applyBattleDetail(await apiGet<any>(`/v1/battles/${latest.battle.id}`))
-    ok(`${choice.playerName} 的「${choice.name}」已发卡，订单 #${result.order.id}；请顾客刷新资产后报名`)
+    ok(`${choice.playerName} 的「${choice.name}」已发卡，订单 #${result.order.id}；${choice.status === 5 ? '请顾客刷新资产后报名' : '可继续办理现场操作'}`)
     if (visibleTabs.value.orders) await loadOrders().catch(fail)
   } catch (e) { fail(e) } finally { playerPackageSubmitting.value = false }
 }
@@ -1204,7 +1231,15 @@ onBeforeUnmount(() => {
     </template>
 
     <template v-if="tab === 'gifts'">
-      <div class="st-h5-card"><h3>礼包核销</h3><p class="muted">输入或扫描顾客出示的礼包码，先核对持有人和状态，再确认核销。</p><div class="search"><input v-model="redeemCode" placeholder="GIFT-XXXX" @input="voucherPreview=null" @keyup.enter="lookupGift" /><button @click="lookupGift">查询</button></div><div v-if="voucherPreview" class="st-h5-card"><b>{{ voucherPreview.giftName }}</b><p>{{ voucherPreview.playerName }} · SID {{ voucherPreview.playerSid }}</p><p class="muted">{{ voucherPreview.status===1?'已核销':voucherPreview.expired||voucherPreview.status===2?'已过期/作废':!voucherPreview.stockAvailable?'实物库存不足':'待核销' }} · 有效期 {{ fmt(voucherPreview.expireAt) }}</p><button v-if="voucherPreview.redeemable && permitted('gift:redeem')" class="h5-btn gold" :disabled="redeeming" @click="redeemGift">{{ redeeming?'核销中…':'确认核销此礼包' }}</button></div><div v-if="redeemResult" class="ok">已核销 {{ redeemResult.giftName }} · {{ redeemResult.code }}</div></div>
+      <div v-if="isManager" class="st-h5-card"><h3>自选礼包核销</h3>
+        <div class="search"><input type="tel" v-model="giftPhone" placeholder="玩家完整手机号" @input="clearGiftSearch" @keyup.enter="searchChoices"><button @click="searchChoices">查询</button></div>
+        <p v-if="giftSearchDone && !choiceRows.length" class="muted">该手机号在本店没有待领的自选礼包</p>
+        <div v-for="v in choiceRows" :key="v.code" class="st-h5-card"><b>{{ v.playerName }} · {{ v.choice.name }}</b>
+          <p>{{ v.choice.battleName }} · 请选择 {{ v.choice.count }} 件</p>
+          <label v-for="o in v.choice.options" :key="o" class="room-choice"><input type="checkbox" v-model="v.selected" :value="o" :disabled="!v.selected.includes(o) && v.selected.length>=v.choice.count"> {{ o }}</label>
+          <button class="h5-btn gold" :disabled="claimBusy || v.selected.length!==v.choice.count" @click="claimChoice(v)">确认交付并核销</button></div>
+      </div>
+      <div class="st-h5-card"><h3>礼包核销</h3><p class="muted">输入或扫描顾客出示的礼包码，先核对持有人和状态，再确认核销。</p><div class="search"><input v-model="redeemCode" placeholder="输入后六位数字" @input="voucherPreview=null" @keyup.enter="lookupGift" /><button @click="lookupGift">查询</button></div><div v-if="voucherPreview" class="st-h5-card"><b>{{ voucherPreview.giftName }}</b><p>{{ voucherPreview.playerName }} · SID {{ voucherPreview.playerSid }}</p><p class="muted">{{ voucherPreview.status===1?'已核销':voucherPreview.expired||voucherPreview.status===2?'已过期/作废':!voucherPreview.stockAvailable?'实物库存不足':'待核销' }} · 有效期 {{ fmt(voucherPreview.expireAt) }}</p><button v-if="voucherPreview.redeemable && permitted('gift:redeem')" class="h5-btn gold" :disabled="redeeming" @click="redeemGift">{{ redeeming?'核销中…':'确认核销此礼包' }}</button></div><div v-if="redeemResult" class="ok">已核销 {{ redeemResult.giftName }} · {{ redeemResult.code }}</div></div>
       <template v-if="permitted('gift:view')"><h3 class="sub">门店礼包</h3><div class="batch" v-for="g in gifts" :key="g.id"><span>{{ g.name }}<small>{{ g.category }} · {{ g.description }}</small></span><b>{{ (g.contents||[]).length }} 项</b></div><div v-if="!gifts.length" class="empty">暂无礼包</div></template>
 
     </template>
@@ -1232,7 +1267,7 @@ onBeforeUnmount(() => {
       <div class="event-stats"><div><small>Rebuy 次数</small><b>{{ playerAction.rebuyCount || 0 }} 次</b></div><div><small>Add-on 次数</small><b>{{ playerAction.addOnCount || 0 }} 次</b></div></div>
       <p class="muted">可用游戏卡 {{ playerAction.gameCardBalance ?? 0 }} 张。操作由服务端复核原座、次数、截止和余额。</p>
       <p v-if="error" class="error" role="alert">{{ error }}</p>
-      <div v-if="playerAction.status===5 && permitted('order:create') && permitted('payment:create')" class="player-package-section">
+      <div v-if="packageSeatEligible(playerAction, selected?.battle?.status) && permitted('order:create') && permitted('payment:create')" class="player-package-section">
         <h3>套餐菜单</h3>
         <p class="muted">请先核对玩家向你报的套餐，并在 POS 实际收款后选择；确认入账会发游戏卡与酒卡。</p>
         <button v-for="pkg in playerPackages" :key="pkg.id" type="button" class="player-package-choice" @click="choosePlayerPackage(pkg)">

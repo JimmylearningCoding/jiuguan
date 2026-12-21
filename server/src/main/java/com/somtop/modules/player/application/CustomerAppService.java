@@ -189,7 +189,9 @@ public class CustomerAppService {
         if (player == null) return Map.of();
         List<Map<String, Object>> rows = jdbc.queryForList(
                 "SELECT b.id AS battleId,b.name AS battleName,t.id AS tableId,t.table_name AS tableName," +
-                "bp.seat_no AS seatNo,bp.status,CASE WHEN bp.status=5 THEN " +
+                "bp.seat_no AS seatNo,bp.status,b.status AS battleStatus,bp.id AS battlePlayerId,bp.chips,bp.rebuy_count AS rebuyCount," +
+                "CAST(JSON_UNQUOTE(JSON_EXTRACT(b.snapshot_json,'$.config.gameCard.itemId')) AS UNSIGNED) AS gameCardItemId," +
+                "CASE WHEN bp.status=5 THEN " +
                 "GREATEST(0,TIMESTAMPDIFF(SECOND,NOW(3),DATE_ADD(bp.seated_at, INTERVAL 300 SECOND))) " +
                 "ELSE NULL END AS pendingSeconds FROM bt_battle_player bp " +
                 "JOIN bt_battle b ON b.id=bp.battle_id AND b.tenant_id=bp.tenant_id AND b.store_id=bp.store_id " +

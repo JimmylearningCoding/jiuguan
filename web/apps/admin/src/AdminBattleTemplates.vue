@@ -63,6 +63,7 @@ function rewardQuantity(item:any){ return isDrinkReward(item.itemId) ? Number(it
 function setRewardQuantity(item:any,value:string){ const quantity=Number(value); item.count=isDrinkReward(item.itemId) ? Math.round(quantity*1000) : quantity }
 function changeRewardItem(item:any){ item.count=isDrinkReward(item.itemId) ? 1000 : 1 }
 
+const prizeGifts = ref<any[]>([])
 async function load(){
   err.value=''
   try {
@@ -74,6 +75,10 @@ async function load(){
     templates.value = t.data || []
     if (c.code===0) items.value = c.data.items || []
     try { const rs = await http.get<ApiResult<any>>('/v1/rank/system'); rankMode.value = rs.code===0 && rs.data?.store?.currentMode==='RANK' } catch { rankMode.value=false }
+    try {
+      const g = await http.get<ApiResult<any[]>>('/v1/gifts')
+      prizeGifts.value = (g.data || []).filter(x => x.status===1 && x.choice)
+    } catch { prizeGifts.value = [] }
     writeTemplatesCache()
   } catch(e){ err.value=e instanceof Error?e.message:'加载失败' }
 }
@@ -332,7 +337,7 @@ onMounted(async()=>{ const cached=readTemplatesCache(); if(cached){ openRequest(
       </div>
       <div v-if="step==='rewards'" class="editor-body">
         <div v-if="rankMode" class="rank-banner"><div>当前为段位模式。段位积分规则仍在段位系统配置；本页名次奖励先保存到比赛模板。</div><button class="st-btn ghost sm" @click="goRankSystem">前往段位积分配置 →</button></div>
-        <div class="reward-intro">按需添加获奖名次。每个名次可设置积分、酒卡和游戏卡；没有奖励的名次无需添加。结算按创建比赛时保存的模板只读快照执行；修改模板只影响之后新建的比赛，不会回溯改变已经创建/已结算比赛的名次奖励。</div>
+        <div class="reward-intro">按需添加获奖名次。每个名次可设置积分、酒卡、游戏卡和自选礼包；没有奖励的名次无需添加。结算按创建比赛时保存的模板只读快照执行；修改模板只影响之后新建的比赛，不会回溯改变已经创建/已结算比赛的名次奖励。</div>
         <div v-for="(reward,index) in cfg.rewardsByRank" :key="index" class="rank-card">
           <div class="rank-head"><label>获奖名次 <input v-model.number="reward.rank" type="number" min="1" step="1" class="st-input rank-number" /></label><button type="button" class="st-btn link danger-text" @click="removeRank(index)">删除名次</button></div>
           <div class="form-row"><label>积分</label><input v-model.number="reward.score" type="number" min="0" step="1" class="st-input score-input" /></div>
@@ -342,7 +347,10 @@ onMounted(async()=>{ const cached=readTemplatesCache(); if(cached){ openRequest(
             <div class="form-row"><label>{{ isDrinkReward(item.itemId) ? '酒卡（张）' : '游戏卡（张）' }}</label><input :value="rewardQuantity(item)" @input="setRewardQuantity(item,($event.target as HTMLInputElement).value)" type="number" :min="isDrinkReward(item.itemId) ? 0.5 : 1" :step="isDrinkReward(item.itemId) ? 0.5 : 1" class="st-input" /></div>
             <button type="button" class="st-btn link danger-text" @click="removeRankItem(reward,itemIndex)">删除奖品</button>
           </div>
-          <div v-if="!reward.items?.length" class="st-tiny">当前名次只设置积分。</div>
+          <div class="form-row"><label>自选礼包（1 份）</label><select class="st-select" v-model="reward.giftId">
+            <option :value="null">不发礼包</option><option v-if="reward.giftId && !prizeGifts.some(g=>g.id===reward.giftId)" :value="reward.giftId">原礼包 #{{ reward.giftId }}</option><option v-for="g in prizeGifts" :key="g.id" :value="g.id">{{ g.name }}</option>
+          </select></div>
+          <div v-if="!reward.giftId && !reward.items?.length" class="st-tiny">当前名次只设置积分。</div>
         </div>
         <button type="button" class="st-btn ghost" @click="addRank">＋添加获奖名次</button>
         <div v-if="!cfg.rewardsByRank.length" class="st-empty">暂未设置名次奖励。</div>

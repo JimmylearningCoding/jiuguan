@@ -25,6 +25,7 @@ import java.util.*;
 
 @Service
 public class GiftService {
+    private final com.somtop.modules.identity.infrastructure.MembershipMapper memberships;
     private final JdbcTemplate jdbc;
     private final AssetService assetService;
     private final AuditService auditService;
@@ -32,7 +33,9 @@ public class GiftService {
     private final ObjectMapper objectMapper;
 
     public GiftService(JdbcTemplate jdbc, AssetService assetService, AuditService auditService,
-                       PlayerMapper playerMapper, ObjectMapper objectMapper) {
+                       PlayerMapper playerMapper, ObjectMapper objectMapper,
+                       com.somtop.modules.identity.infrastructure.MembershipMapper memberships) {
+        this.memberships = memberships;
         this.jdbc = jdbc;
         this.assetService = assetService;
         this.auditService = auditService;
@@ -41,20 +44,23 @@ public class GiftService {
     }
 
     public List<Map<String, Object>> listGifts() {
-        List<Map<String, Object>> gifts = jdbc.queryForList("SELECT g.id,g.name,g.category,g.description,g.icon_url AS iconUrl,g.unit,g.status," +
+        List<Map<String, Object>> gifts = jdbc.queryForList("SELECT g.id,g.name,g.category,g.description,g.icon_url AS iconUrl,g.unit,g.status,g.choice_json AS choiceJson," +
                 "(SELECT COUNT(DISTINCT v.player_id) FROM mk_gift_voucher v WHERE v.tenant_id=g.tenant_id AND v.store_id=g.store_id AND v.gift_id=g.id AND v.status=0 AND v.deleted_at IS NULL) AS holderCount," +
                 "(SELECT COUNT(v.id) FROM mk_gift_voucher v WHERE v.tenant_id=g.tenant_id AND v.store_id=g.store_id AND v.gift_id=g.id AND v.status=0 AND v.deleted_at IS NULL) AS heldQuantity " +
                 "FROM mk_gift g WHERE g.tenant_id=? AND g.store_id=? AND g.deleted_at IS NULL ORDER BY g.id", tenantId(), storeId());
-        for (Map<String, Object> g : gifts) g.put("contents", contents(((Number) g.get("id")).longValue()));
+        for (var g : gifts) {
+            g.put("contents", contents(((Number) g.get("id")).longValue()));
+            decodeChoices(g);
+        }
         return gifts;
     }
 
     @Transactional
     public Map<String, Object> createGift(GiftRequest req) {
         String unit = req.unit() == null || req.unit().isBlank() ? "份" : req.unit().trim();
-        long id = insert("INSERT INTO mk_gift(tenant_id,store_id,name,category,description,icon_url,unit,status) VALUES(?,?,?,?,?,?,?,?)",
+        long id = insert("INSERT INTO mk_gift(tenant_id,store_id,name,category,description,icon_url,unit,status,choice_json) VALUES(?,?,?,?,?,?,?,?,?)",
                 tenantId(), storeId(), req.name(), req.category() == null ? "GENERAL" : req.category(),
-                req.description(), req.iconUrl(), unit, req.status() == null ? 1 : req.status());
+                req.description(), req.iconUrl(), unit, req.status() == null ? 1 : req.status(), choiceJson(req));
         saveContents(id, req.contents());
         auditService.record("GIFT_CREATE", "GIFT", id, 1, Map.of("name", req.name()));
         return Map.of("id", id, "name", req.name());
@@ -63,9 +69,9 @@ public class GiftService {
     @Transactional
     public void updateGift(Long id, GiftRequest req) {
         String unit = req.unit() == null || req.unit().isBlank() ? "份" : req.unit().trim();
-        int n = jdbc.update("UPDATE mk_gift SET name=?,category=?,description=?,icon_url=?,unit=?,status=?,updated_at=NOW(3) WHERE id=? AND tenant_id=? AND store_id=? AND deleted_at IS NULL",
+        int n = jdbc.update("UPDATE mk_gift SET name=?,category=?,description=?,icon_url=?,unit=?,status=?,choice_json=?,updated_at=NOW(3) WHERE id=? AND tenant_id=? AND store_id=? AND deleted_at IS NULL",
                 req.name(), req.category() == null ? "GENERAL" : req.category(), req.description(), req.iconUrl(), unit,
-                req.status() == null ? 1 : req.status(), id, tenantId(), storeId());
+                req.status() == null ? 1 : req.status(), choiceJson(req), id, tenantId(), storeId());
         if (n == 0) throw new BusinessException(ErrorCode.NOT_FOUND, "礼包不存在");
         jdbc.update("DELETE FROM mk_gift_content WHERE tenant_id=? AND store_id=? AND gift_id=?", tenantId(), storeId(), id);
         saveContents(id, req.contents());
@@ -97,7 +103,7 @@ public class GiftService {
             if (d != null && ((Number) d).intValue() > 0) days = Math.max(days, ((Number) d).intValue());
         }
         LocalDateTime expire = LocalDateTime.now().plusDays(days);
-        String code = "GIFT-" + UUID.randomUUID().toString().replace("-", "").substring(0, 12).toUpperCase();
+        String code = GiftCodes.next(jdbc);
         String snapshot = json(contents);
         try {
             long id = insert("INSERT INTO mk_gift_voucher(tenant_id,store_id,player_id,gift_id,code,status,expire_at,source_biz_id,content_snapshot_json,idempotency_key) VALUES(?,?,?,?,?,0,?,?,?,?)",
@@ -123,7 +129,7 @@ public class GiftService {
         List<Map<String, Object>> rows = jdbc.queryForList("SELECT v.id,v.code,v.status,v.gift_id AS giftId,v.content_snapshot_json AS contentSnapshotJson,v.expire_at AS expireAt,g.name AS giftName,g.status AS giftStatus,p.sid AS playerSid,p.name AS playerName " +
                 "FROM mk_gift_voucher v JOIN mk_gift g ON g.id=v.gift_id AND g.tenant_id=v.tenant_id AND g.store_id=v.store_id " +
                 "JOIN as_player p ON p.id=v.player_id AND p.tenant_id=v.tenant_id AND p.store_id=v.store_id " +
-                "WHERE v.tenant_id=? AND v.store_id=? AND v.code=? AND v.deleted_at IS NULL LIMIT 1", tenantId(), storeId(), code.trim());
+                "WHERE v.tenant_id=? AND v.store_id=? AND v.code=? AND v.deleted_at IS NULL LIMIT 1", tenantId(), storeId(), GiftCodes.normalize(code));
         if (rows.isEmpty()) throw new BusinessException(ErrorCode.NOT_FOUND, "礼包码不存在");
         Map<String, Object> voucher = new LinkedHashMap<>(rows.get(0));
         Object expire = voucher.get("expireAt");
@@ -155,9 +161,10 @@ public class GiftService {
         if (idemKey == null || idemKey.isBlank()) throw new BusinessException(ErrorCode.BAD_REQUEST, "缺少 Idempotency-Key");
         List<Map<String, Object>> done = jdbc.queryForList("SELECT r.voucher_id AS voucherId,v.code,v.status,v.gift_id AS giftId,g.name AS giftName FROM mk_gift_redeem r JOIN mk_gift_voucher v ON v.id=r.voucher_id JOIN mk_gift g ON g.id=v.gift_id WHERE r.tenant_id=? AND r.store_id=? AND r.idempotency_key=? LIMIT 1", tenantId(), storeId(), idemKey);
         if (!done.isEmpty()) return done.get(0);
-        List<Map<String, Object>> rows = jdbc.queryForList("SELECT v.*,g.name AS giftName FROM mk_gift_voucher v JOIN mk_gift g ON g.id=v.gift_id WHERE v.code=? AND v.tenant_id=? AND v.store_id=? AND v.deleted_at IS NULL FOR UPDATE", code, tenantId(), storeId());
+        List<Map<String, Object>> rows = jdbc.queryForList("SELECT v.*,g.name AS giftName FROM mk_gift_voucher v JOIN mk_gift g ON g.id=v.gift_id WHERE v.code=? AND v.tenant_id=? AND v.store_id=? AND v.deleted_at IS NULL FOR UPDATE", GiftCodes.normalize(code), tenantId(), storeId());
         if (rows.isEmpty()) throw new BusinessException(ErrorCode.NOT_FOUND, "礼包码不存在");
         Map<String, Object> v = rows.get(0);
+        if (v.get("choice_json") != null) throw new BusinessException(ErrorCode.BUSINESS_ERROR,"请由店长按手机号选择礼品后核销");
         long voucherId = ((Number) v.get("id")).longValue();
         int status = ((Number) v.get("status")).intValue();
         if (status == 1) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "礼包已核销");
@@ -245,8 +252,10 @@ public class GiftService {
     public List<Map<String, Object>> customerVouchers(Long customerId) {
         PlayerEntity player = playerMapper.findByCustomer(tenantId(), storeId(), customerId);
         if (player == null) return List.of();
-        return jdbc.queryForList("SELECT v.id,v.code,v.gift_id AS giftId,g.name AS giftName,v.status,v.expire_at AS expireAt,v.created_at AS createdAt " +
+        var rows = jdbc.queryForList("SELECT v.id,v.code,v.gift_id AS giftId,g.name AS giftName,v.status,v.choice_json AS choiceJson,v.selected_json AS selectedJson,v.expire_at AS expireAt,v.created_at AS createdAt " +
                 "FROM mk_gift_voucher v JOIN mk_gift g ON g.id=v.gift_id WHERE v.tenant_id=? AND v.store_id=? AND v.player_id=? AND v.deleted_at IS NULL ORDER BY v.id DESC", tenantId(), storeId(), player.id);
+        rows.forEach(this::decodeChoices);
+        return rows;
     }
 
 
@@ -337,8 +346,74 @@ public class GiftService {
         } catch (Exception e) { return List.of(); }
     }
 
+    private String choiceJson(GiftRequest req) {
+        ChoiceRule rule = req.choice();
+        if (rule == null) return null;
+        if (req.contents() != null && !req.contents().isEmpty())
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "自选礼包请只填写礼品选项");
+        var options = rule.options() == null ? List.<String>of() :
+                rule.options().stream().map(s -> s == null ? "" : s.trim()).toList();
+        int count = rule.count() == null ? 1 : rule.count();
+        if (count < 1 || count > options.size() || options.stream().anyMatch(String::isBlank)
+                || new HashSet<>(options).size() != options.size())
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "请填写不重复的礼品名称，并检查可选件数");
+        return json(new ChoiceRule(count, options));
+    }
+
+    private void decodeChoices(Map<String,Object> row) {
+        try {
+            Object choice = row.remove("choiceJson"), selected = row.remove("selectedJson");
+            if (choice != null) row.put("choice", objectMapper.readTree(choice.toString()));
+            if (selected != null) row.put("selected", objectMapper.readTree(selected.toString()));
+        } catch (Exception e) { throw new IllegalStateException("礼包内容无法读取", e); }
+    }
+
+    private void requireManager() {
+        if (!Set.of("admin", "dealer").contains(TenantContext.audience()) ||
+                memberships.listByUser(tenantId(), TenantContext.userId()).stream().noneMatch(
+                        r -> Objects.equals(r.storeId, storeId()) && ("MANAGER".equals(r.roleKey) || "OWNER".equals(r.roleKey))))
+            throw new BusinessException(ErrorCode.FORBIDDEN, "仅本店店长可核销自选礼包");
+    }
+
+    public List<Map<String,Object>> pendingByPhone(String phone) {
+        requireManager();
+        if (phone == null || !phone.matches("[0-9]{11}"))
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "请输入完整手机号");
+        var rows = jdbc.queryForList("SELECT v.code,v.choice_json AS choiceJson,p.name AS playerName,p.sid " +
+                "FROM mk_gift_voucher v JOIN as_player p ON p.id=v.player_id AND p.store_id=v.store_id AND p.tenant_id=v.tenant_id " +
+                "WHERE v.tenant_id=? AND v.store_id=? AND p.phone=? AND p.deleted_at IS NULL AND v.deleted_at IS NULL " +
+                "AND v.choice_json IS NOT NULL AND v.status=0 AND (v.expire_at IS NULL OR v.expire_at>NOW()) ORDER BY v.id DESC",
+                tenantId(), storeId(), phone);
+        rows.forEach(this::decodeChoices);
+        return rows;
+    }
+
+    @Transactional
+    public void redeemChoice(String code, ChoiceRedemption req) {
+        requireManager();
+        var rows = jdbc.queryForList("SELECT id,status,choice_json AS choiceJson FROM mk_gift_voucher " +
+                "WHERE tenant_id=? AND store_id=? AND code=? AND deleted_at IS NULL AND choice_json IS NOT NULL " +
+                "AND (expire_at IS NULL OR expire_at>NOW()) FOR UPDATE", tenantId(), storeId(), GiftCodes.normalize(code));
+        if (rows.isEmpty()) throw new BusinessException(ErrorCode.NOT_FOUND, "未找到有效的自选礼包");
+        var row = rows.get(0);
+        if (((Number)row.get("status")).intValue()!=0) throw new BusinessException(ErrorCode.BUSINESS_ERROR,"礼包已核销或不可用");
+        decodeChoices(row);
+        var choice = (com.fasterxml.jackson.databind.JsonNode)row.get("choice");
+        Set<String> options = new HashSet<>();
+        choice.path("options").forEach(o -> options.add(o.asText()));
+        var selected = req.selected();
+        if (selected == null || selected.size()!=choice.path("count").asInt() ||
+                new HashSet<>(selected).size()!=selected.size() || !options.containsAll(selected))
+            throw new BusinessException(ErrorCode.BAD_REQUEST,"请按礼包规定件数选择不同礼品");
+        long id = ((Number)row.get("id")).longValue();
+        jdbc.update("UPDATE mk_gift_voucher SET status=1,selected_json=?,updated_by=? WHERE id=?", json(selected), TenantContext.userId(), id);
+        jdbc.update("INSERT INTO mk_gift_redeem(tenant_id,store_id,voucher_id,content_id,quantity,operator_id,redeemed_at) VALUES(?,?,?,0,1,?,NOW(3))",
+                tenantId(),storeId(),id,TenantContext.userId());
+        auditService.record("GIFT_REDEEM","GIFT_VOUCHER",id,2,Map.of("selected",selected));
+    }
+
     private String json(Object value) {
-        try { return objectMapper.writeValueAsString(value); } catch (Exception e) { return "[]"; }
+        try { return objectMapper.writeValueAsString(value); } catch (Exception e) { throw new IllegalStateException("礼包数据序列化失败", e); }
     }
 
     private long tenantId() { return TenantContext.tenantId(); }
