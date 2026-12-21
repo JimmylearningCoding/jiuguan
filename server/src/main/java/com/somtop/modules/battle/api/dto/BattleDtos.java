@@ -40,12 +40,14 @@ public final class BattleDtos {
                            Integer rankNo, Integer score, String ticketStatus,
                            Long chips, Integer addOnCount, Long gameCardBalance, Long pendingSeconds) {}
     public record BattleDetailVO(BattleVO battle, List<BattleTableVO> tables, List<PlayerVO> players,
-                                 JsonNode config, List<Long> roomIds, Long controllerUserId) {}
+                                 JsonNode config, List<Long> roomIds, Long controllerUserId, RebuyOffer rebuyOffer) {}
+    public record RebuyOffer(int level, long chips) {}
     public record JoinRequest(@NotBlank String sid, Long tableId, Integer seatNo) {}
     public record SeatRequest(@NotNull Long tableId, @NotNull Integer seatNo) {}
     public record MttMoveTarget(@NotNull Long playerId, @NotNull Long tableId) {}
     public record MttMovePlanRequest(@NotNull Long sourceTableId, @NotEmpty List<@Valid MttMoveTarget> targets) {}
     public record LiveEventRequest(@NotNull Long tableId) {}
+    public record RebuyRequest(@NotNull Long tableId, Long expectedChips) {}
     public record DropRequest(Long tableId, String reason) {}
     public record WithdrawRequest(Long tableId, String reason) {}
     public record RankInput(@NotBlank String sid, @NotNull Integer rank, Integer score) {}

@@ -5,15 +5,24 @@ import com.somtop.common.api.ErrorCode;
 import com.somtop.common.context.TenantContext;
 import com.somtop.common.exception.BusinessException;
 import com.somtop.modules.audit.application.AuditService;
+import org.apache.poi.ss.usermodel.Cell;
+import org.apache.poi.ss.usermodel.FillPatternType;
+import org.apache.poi.ss.usermodel.IndexedColors;
+import org.apache.poi.ss.util.CellRangeAddress;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.sql.PreparedStatement;
 import java.sql.Statement;
+import java.sql.Timestamp;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.*;
 
 @Service
@@ -70,8 +79,7 @@ public class FinanceService {
 
     public String paymentsCsv(String date) {
         LocalDate d = date == null || date.isBlank() ? LocalDate.now() : LocalDate.parse(date);
-        List<Map<String, Object>> rows = jdbc.queryForList("SELECT p.id,p.biz_id AS bizId,pl.sid,pl.name,p.method,p.amount_cent AS amountCent,p.status,p.paid_at AS paidAt,p.remark " +
-                "FROM pm_payment p LEFT JOIN as_player pl ON pl.id=p.player_id WHERE p.tenant_id=? AND p.store_id=? AND p.deleted_at IS NULL AND DATE(p.paid_at)=? ORDER BY p.id", TenantContext.tenantId(), TenantContext.storeId(), d);
+        List<Map<String, Object>> rows = paymentRows(d);
         StringBuilder b = new StringBuilder("paymentId,orderId,playerSid,playerName,method,amountCent,status,paidAt,remark\n");
         for (Map<String, Object> r : rows) {
             b.append(csv(r.get("id"))).append(',').append(csv(r.get("bizId"))).append(',').append(csv(r.get("sid"))).append(',')
@@ -80,6 +88,97 @@ public class FinanceService {
         }
         return b.toString();
     }
+
+    public byte[] paymentsXlsx(LocalDate date) throws IOException {
+        List<Map<String, Object>> rows = paymentRows(date);
+        try (var workbook = new XSSFWorkbook(); var output = new ByteArrayOutputStream()) {
+            var sheet = workbook.createSheet("收款明细");
+            var headerStyle = workbook.createCellStyle();
+            var headerFont = workbook.createFont();
+            headerFont.setBold(true);
+            headerStyle.setFont(headerFont);
+            headerStyle.setFillForegroundColor(IndexedColors.GREY_25_PERCENT.getIndex());
+            headerStyle.setFillPattern(FillPatternType.SOLID_FOREGROUND);
+
+            var moneyStyle = workbook.createCellStyle();
+            moneyStyle.setDataFormat(workbook.createDataFormat().getFormat("#,##0.00"));
+            var dateStyle = workbook.createCellStyle();
+            dateStyle.setDataFormat(workbook.createDataFormat().getFormat("yyyy-mm-dd hh:mm:ss"));
+
+            String[] columns = {"收款单号", "业务单号", "玩家编号", "玩家名称", "收款方式", "收款金额（元）", "收款状态", "收款时间", "备注"};
+            int[] widths = {22, 25, 17, 23, 18, 20, 17, 25, 44};
+            var header = sheet.createRow(0);
+            for (int i = 0; i < columns.length; i++) {
+                var cell = header.createCell(i);
+                cell.setCellValue(columns[i]);
+                cell.setCellStyle(headerStyle);
+                sheet.setColumnWidth(i, widths[i] * 256);
+            }
+            sheet.createFreezePane(0, 1);
+            sheet.setAutoFilter(new CellRangeAddress(0, rows.size(), 0, columns.length - 1));
+
+            int index = 1;
+            for (Map<String, Object> payment : rows) {
+                var row = sheet.createRow(index++);
+                row.createCell(0).setCellValue(text(payment.get("id")));
+                row.createCell(1).setCellValue(text(payment.get("bizId")));
+                row.createCell(2).setCellValue(text(payment.get("sid")));
+                row.createCell(3).setCellValue(text(payment.get("name")));
+                row.createCell(4).setCellValue(paymentMethod(text(payment.get("method"))));
+
+                Cell amount = row.createCell(5);
+                amount.setCellValue(((Number) payment.get("amountCent")).longValue() / 100.0);
+                amount.setCellStyle(moneyStyle);
+                row.createCell(6).setCellValue(paymentStatus(text(payment.get("status"))));
+
+                Cell paidAt = row.createCell(7);
+                Object paid = payment.get("paidAt");
+                if (paid instanceof LocalDateTime time) {
+                    paidAt.setCellValue(time);
+                    paidAt.setCellStyle(dateStyle);
+                } else if (paid instanceof Timestamp timestamp) {
+                    paidAt.setCellValue(timestamp.toLocalDateTime());
+                    paidAt.setCellStyle(dateStyle);
+                } else {
+                    paidAt.setCellValue(text(paid));
+                }
+                row.createCell(8).setCellValue(text(payment.get("remark")));
+            }
+            workbook.write(output);
+            return output.toByteArray();
+        }
+    }
+
+    private List<Map<String, Object>> paymentRows(LocalDate d) {
+        return jdbc.queryForList("SELECT p.id,p.biz_id AS bizId,pl.sid,pl.name,p.method,p.amount_cent AS amountCent,p.status,p.paid_at AS paidAt,p.remark " +
+                "FROM pm_payment p LEFT JOIN as_player pl ON pl.id=p.player_id WHERE p.tenant_id=? AND p.store_id=? AND p.deleted_at IS NULL AND DATE(p.paid_at)=? ORDER BY p.id", TenantContext.tenantId(), TenantContext.storeId(), d);
+    }
+
+    private String paymentMethod(String method) {
+        return switch (method) {
+            case "POS_CARD" -> "POS 刷卡";
+            case "POS_QR" -> "POS 扫码";
+            case "CASH" -> "现金";
+            case "TRANSFER" -> "转账";
+            case "BALANCE" -> "余额";
+            case "TICKET" -> "券卡";
+            case "DEBT" -> "欠费";
+            case "COMP" -> "免单";
+            default -> "其他方式";
+        };
+    }
+
+    private String paymentStatus(String status) {
+        return switch (status) {
+            case "0" -> "待确认";
+            case "1" -> "已确认";
+            case "2" -> "已作废";
+            case "3" -> "已退款";
+            default -> "未知状态";
+        };
+    }
+
+    private String text(Object value) { return value == null ? "" : value.toString(); }
 
     private String csv(Object value) {
         if (value == null) return "";

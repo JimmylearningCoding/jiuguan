@@ -239,7 +239,9 @@ public class BattleTemplateService {
                 throw new BusinessException(ErrorCode.BAD_REQUEST, "游戏卡道具不存在或类型不正确");
             }
             JsonNode chips = cfg.path("chipConfig");
-            for (String field : List.of("initial", "rebuyChips", "addOnChips")) {
+            List<String> chipFields = RebuySchedule.tiered(cfg) ? List.of("initial", "addOnChips")
+                    : List.of("initial", "rebuyChips", "addOnChips");
+            for (String field : chipFields) {
                 if (!chips.path(field).isIntegralNumber() || chips.path(field).asLong() <= 0) {
                     throw new BusinessException(ErrorCode.BAD_REQUEST, "请配置报名、Rebuy 和 Add-on 的正整数筹码数量");
                 }
@@ -278,15 +280,17 @@ public class BattleTemplateService {
                 throw new BusinessException(ErrorCode.BAD_REQUEST, "请填写有效的盲注级别和 1-240 分钟时长");
             if (!rest) levels++;
         }
+        int tierCutoff = RebuySchedule.validate(cfg, levels);
         JsonNode rules = cfg.path("liveEventRules");
         if (!rules.isMissingNode()) {
             if (!rules.isObject()) throw new BusinessException(ErrorCode.BAD_REQUEST, "截止规则格式不正确");
             for (String field : List.of("rebuyCutoffLevel", "addOnCutoffLevel")) {
+                if (tierCutoff > 0 && "rebuyCutoffLevel".equals(field)) continue;
                 JsonNode value = rules.path(field);
                 if (!value.isMissingNode() && (!value.isIntegralNumber() || value.asInt() < 0 || value.asInt() > levels))
                     throw new BusinessException(ErrorCode.BAD_REQUEST, "截止级别必须是已配置的盲注级别");
             }
-            if (rules.path("rebuyCutoffReminderEnabled").asBoolean(false) && rules.path("rebuyCutoffLevel").asInt(0) == 0)
+            if (rules.path("rebuyCutoffReminderEnabled").asBoolean(false) && tierCutoff == 0 && rules.path("rebuyCutoffLevel").asInt(0) == 0)
                 throw new BusinessException(ErrorCode.BAD_REQUEST, "启用 Rebuy 提醒前请设置截止级别");
         }
         JsonNode rewards = cfg.path("rewardsByRank");

@@ -10,7 +10,9 @@ public final class GiftDtos {
     private GiftDtos() {}
     public record GiftContentRequest(String rewardType, Long rewardItemId, Integer quantity, Integer expireDays) {}
     public record GiftRequest(@NotBlank String name, String category, String description, String iconUrl, String unit,
-                              Integer status, List<GiftContentRequest> contents) {}
+                              Integer status, List<GiftContentRequest> contents, ChoiceRule choice) {}
+    public record ChoiceRule(Integer count, List<String> options) {}
+    public record ChoiceRedemption(List<String> selected) {}
     public record GiftStatusRequest(Boolean enabled, Integer status) {}
     public record RewardProductRequest(@NotBlank String name, String unit, Integer stock,
                                        Integer allowRedeem, Integer status) {}

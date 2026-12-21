@@ -32,9 +32,7 @@ public final class MainActivity extends Activity {
     private static final int FOREGROUND = 0xfff6eada;
     private static final int MUTED = 0xffbeb0a1;
     private static final String SAVED_LINK = "display_link";
-    private static final String WEBVIEW_CHECK = "(function(){try{return typeof fetch==='function'"
-            + " && typeof AbortController==='function' && new Function('return ({n:1})?.n ?? 0')()===1}"
-            + "catch(e){return false}})()";
+    private static final String WEBVIEW_CHECK = "typeof XMLHttpRequest === 'function'";
 
     private SharedPreferences preferences;
     private String savedLink;
@@ -181,7 +179,7 @@ public final class MainActivity extends Activity {
                     view.evaluateJavascript(WEBVIEW_CHECK, supported -> {
                         if (view != browser) return;
                         if ("true".equals(supported)) loading.setVisibility(View.GONE);
-                        else showError(R.string.webview_unavailable);
+                        else showError(R.string.webview_incompatible);
                     });
                 }
 

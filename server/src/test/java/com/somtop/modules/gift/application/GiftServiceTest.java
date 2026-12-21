@@ -39,7 +39,7 @@ class GiftServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new GiftService(jdbc, assetService, auditService, playerMapper, objectMapper);
+        service = new GiftService(jdbc, assetService, auditService, playerMapper, objectMapper, mock(com.somtop.modules.identity.infrastructure.MembershipMapper.class));
         TenantContext.set(new TenantInfo(1L, 11L, 9L, "admin", null));
     }
 
@@ -86,6 +86,6 @@ class GiftServiceTest {
 
         assertThrows(BusinessException.class, () -> service.createGift(new GiftRequest(
                 "旧类型礼包", "GENERAL", "", "", "份", 1,
-                List.of(new GiftContentRequest("TICKET", 1001L, 1, 30)))));
+                List.of(new GiftContentRequest("TICKET", 1001L, 1, 30)), null)));
     }
 }

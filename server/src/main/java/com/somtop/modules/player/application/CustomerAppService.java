@@ -47,10 +47,7 @@ public class CustomerAppService {
         Map<String, Object> store = new LinkedHashMap<>(stores.get(0));
         Long tenantId = ((Number) store.remove("tenantId")).longValue();
         Long id = ((Number) store.get("id")).longValue();
-        List<Map<String, Object>> notices = jdbc.queryForList(
-                "SELECT id,title,type,body1 AS body,body2 AS body2,image_url AS imageUrl,external_url AS externalUrl FROM mk_notice WHERE tenant_id=? AND store_id=? " +
-                        "AND enabled=1 AND deleted_at IS NULL AND (expire_at IS NULL OR expire_at>NOW(3)) ORDER BY sort,id LIMIT 20",
-                tenantId, id);
+        List<Map<String, Object>> notices = activityPosters(tenantId, id, true);
         List<Map<String, Object>> battles = jdbc.queryForList(
                 "SELECT b.id,b.name,b.status,b.room_name AS roomName,b.open_time AS openTime,b.start_time AS startTime," +
                         "(SELECT COUNT(1) FROM bt_battle_player p WHERE p.battle_id=b.id AND p.deleted_at IS NULL) AS playerCount," +
@@ -60,6 +57,14 @@ public class CustomerAppService {
                 tenantId, id);
         return Map.of("store", store, "notices", notices, "battles", battles, "assets", Map.of(),
                 "topRanking", List.of(), "public", true);
+    }
+
+    private List<Map<String, Object>> activityPosters(Long tenantId, Long storeId, boolean publicHome) {
+        return jdbc.queryForList(
+                "SELECT id,title,TRIM(image_url) AS imageUrl FROM mk_notice WHERE tenant_id=? AND store_id=? " +
+                        "AND enabled=1 AND deleted_at IS NULL AND (expire_at IS NULL OR expire_at>NOW(3)) " +
+                        "AND TRIM(image_url)<>'' ORDER BY sort,id" + (publicHome ? " LIMIT 20" : ""),
+                tenantId, storeId);
     }
 
     public Map<String, Object> publicBooth(Long storeId, Long boothId) {
@@ -160,7 +165,7 @@ public class CustomerAppService {
         Map<String, Object> store = map(jdbc.queryForMap("SELECT id,name,address,logo_url AS logoUrl,banner_url AS bannerUrl FROM tn_store WHERE id=? AND tenant_id=? AND deleted_at IS NULL", storeId, tenantId));
         PlayerEntity player = playerMapper.findByCustomer(tenantId, storeId, customerId);
         Map<String, Object> assets = player == null ? Map.of() : assetBrief(player);
-        List<Map<String, Object>> notices = jdbc.queryForList("SELECT id,title,type,body1 AS body,body2 AS body2,image_url AS imageUrl,external_url AS externalUrl FROM mk_notice WHERE tenant_id=? AND store_id=? AND enabled=1 AND deleted_at IS NULL AND (expire_at IS NULL OR expire_at>NOW(3)) ORDER BY sort,id", tenantId, storeId);
+        List<Map<String, Object>> notices = activityPosters(tenantId, storeId, false);
         List<Map<String, Object>> battles = battles();
         List<Map<String, Object>> top = rankings("rank", "all");
         return Map.of("store", store, "assets", assets, "notices", notices, "battles", battles.subList(0, Math.min(3, battles.size())), "topRanking", top.subList(0, Math.min(3, top.size())));
@@ -184,7 +189,9 @@ public class CustomerAppService {
         if (player == null) return Map.of();
         List<Map<String, Object>> rows = jdbc.queryForList(
                 "SELECT b.id AS battleId,b.name AS battleName,t.id AS tableId,t.table_name AS tableName," +
-                "bp.seat_no AS seatNo,bp.status,CASE WHEN bp.status=5 THEN " +
+                "bp.seat_no AS seatNo,bp.status,b.status AS battleStatus,bp.id AS battlePlayerId,bp.chips,bp.rebuy_count AS rebuyCount," +
+                "CAST(JSON_UNQUOTE(JSON_EXTRACT(b.snapshot_json,'$.config.gameCard.itemId')) AS UNSIGNED) AS gameCardItemId," +
+                "CASE WHEN bp.status=5 THEN " +
                 "GREATEST(0,TIMESTAMPDIFF(SECOND,NOW(3),DATE_ADD(bp.seated_at, INTERVAL 300 SECOND))) " +
                 "ELSE NULL END AS pendingSeconds FROM bt_battle_player bp " +
                 "JOIN bt_battle b ON b.id=bp.battle_id AND b.tenant_id=bp.tenant_id AND b.store_id=bp.store_id " +
@@ -364,10 +371,25 @@ public class CustomerAppService {
     public Map<String, Object> logs(String type, int page, int pageSize) {
         PlayerEntity player = playerMapper.findByCustomer(TenantContext.tenantId(), TenantContext.storeId(), TenantContext.userId());
         if (player == null) return Map.of("rows", List.of(), "type", type);
-        List<?> rows = "item".equalsIgnoreCase(type) ? jdbc.queryForList("SELECT l.id,l.item_id AS itemId,i.name AS itemName,i.item_type AS itemType," +
+        boolean byCard = "GAME_CARD".equals(type) || "DRINK_CARD".equals(type);
+        if (!byCard && !"item".equalsIgnoreCase(type)) {
+            return Map.of("rows", assetService.walletLogs(player.sid, page, pageSize), "type", type);
+        }
+        int size = Math.max(1, Math.min(100, pageSize));
+        long offset = (long) (Math.max(1, page) - 1) * size;
+        String sql = "SELECT l.id,l.item_id AS itemId,i.name AS itemName,i.item_type AS itemType," +
                 "CASE WHEN i.item_type='DRINK_CARD' THEN 'DRINK_CARD' WHEN i.item_type='GAME_CARD' THEN 'GAME_CARD' WHEN EXISTS (SELECT 1 FROM it_component c WHERE c.tenant_id=l.tenant_id AND c.store_id=l.store_id AND c.comp_item_id=l.item_id AND c.comp_type='GAME_CARD' AND c.deleted_at IS NULL) OR l.biz_type IN ('BATTLE_JOIN','BATTLE_REBUY','BATTLE_ADD_ON') THEN 'GAME_CARD' ELSE 'LEGACY' END AS cardKind," +
-                "l.change_qty AS changeQty,l.biz_type AS bizType,l.remark,l.created_at AS createdAt FROM as_item_log l JOIN it_item i ON i.id=l.item_id AND i.tenant_id=l.tenant_id AND i.store_id=l.store_id WHERE l.tenant_id=? AND l.store_id=? AND l.player_id=? AND l.deleted_at IS NULL ORDER BY l.id DESC LIMIT ? OFFSET ?", TenantContext.tenantId(), TenantContext.storeId(), player.id, Math.max(1, Math.min(100, pageSize)), (Math.max(1, page)-1)*Math.max(1, Math.min(100, pageSize))) : assetService.walletLogs(player.sid, page, pageSize);
-        return Map.of("rows", rows, "type", type);
+                "l.change_qty AS changeQty,l.biz_type AS bizType,l.remark,l.created_at AS createdAt FROM as_item_log l JOIN it_item i ON i.id=l.item_id AND i.tenant_id=l.tenant_id AND i.store_id=l.store_id WHERE l.tenant_id=? AND l.store_id=? AND l.player_id=? AND l.deleted_at IS NULL";
+        List<Object> params = new ArrayList<>(List.of(TenantContext.tenantId(), TenantContext.storeId(), player.id));
+        if (byCard) {
+            sql += " HAVING cardKind = ?";
+            params.add(type);
+        }
+        params.add(byCard ? size + 1 : size);
+        params.add(offset);
+        var rows = jdbc.queryForList(sql + " ORDER BY l.id DESC LIMIT ? OFFSET ?", params.toArray());
+        boolean hasMore = rows.size() > size;
+        return Map.of("rows", hasMore ? rows.subList(0, size) : rows, "type", type, "hasMore", hasMore);
     }
 
     public List<Map<String, Object>> journey() {

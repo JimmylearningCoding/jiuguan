@@ -32,7 +32,7 @@ const clockPage = ref(false)
 const clockState = ref<any>(null)
 const clockFetchedAt = ref(0)
 const clockSubmitting = ref(false)
-let battleTouchStart: { x: number; y: number } | null = null
+let battleTouchStart: { x: number; y: number; pullToRefresh: boolean } | null = null
 const assignmentBoard = ref<any>({ assignments: [], operations: [], audits: [] })
 const movePlans = ref<any[]>([])
 const planSourceId = ref(0)
@@ -73,6 +73,8 @@ const consumptionRanking = ref<any[]>([])
 const rankingPage = ref(1)
 const keyword = ref('')
 const statusFilter = ref<number | undefined>(0)
+const refreshingMatches = ref(false)
+let matchRequest: { token: string; status: number | undefined; pending: Promise<void> } | undefined
 const playerAction = ref<any>(null)
 const playerPackageConfirm = ref<any>(null)
 const playerPackageMethod = ref<'POS_QR'|'POS_CARD'>('POS_QR')
@@ -130,20 +132,37 @@ function showClockPage() {
   loadClock().catch(fail)
 }
 function onBattleTouchStart(event: TouchEvent) {
+  battleTouchStart = null
   const target = event.target as HTMLElement
-  battleTouchStart = tab.value === 'matches' && !!selected.value
-    && !target.closest('.modal-bg,.bottom,.return-table,input,select,textarea')
-    ? { x: event.changedTouches[0].clientX, y: event.changedTouches[0].clientY } : null
+  if (tab.value !== 'matches' || event.touches.length !== 1
+    || target.closest('.modal-bg,.bottom,.return-table,input,select,textarea')) return
+  const pullToRefresh = !selected.value && window.scrollY <= 0
+  if (!selected.value && !pullToRefresh) return
+  const { clientX, clientY } = event.changedTouches[0]
+  battleTouchStart = { x: clientX, y: clientY, pullToRefresh }
+}
+function onBattleTouchMove(event: TouchEvent) {
+  const start = battleTouchStart
+  if (!start?.pullToRefresh || event.touches.length !== 1 || !event.cancelable) return
+  const touch = event.touches[0]
+  const dy = touch.clientY - start.y
+  if (dy > 8 && dy > Math.abs(touch.clientX - start.x) * 1.5 && window.scrollY <= 0) event.preventDefault()
 }
 function onBattleTouchEnd(event: TouchEvent) {
-  const start = battleTouchStart; battleTouchStart = null
-  if (!start || tab.value !== 'matches' || !selected.value) return
+  const start = battleTouchStart
+  battleTouchStart = null
+  if (!start || event.touches.length || tab.value !== 'matches') return
   const dx = event.changedTouches[0].clientX - start.x
   const dy = event.changedTouches[0].clientY - start.y
-  if (Math.abs(dx) < 70 || Math.abs(dx) < Math.abs(dy) * 1.5) return
+  if (start.pullToRefresh) {
+    if (!selected.value && window.scrollY <= 0 && dy >= 70 && dy > Math.abs(dx) * 1.5) void refreshMatches()
+    return
+  }
+  if (!selected.value || Math.abs(dx) < 70 || Math.abs(dx) < Math.abs(dy) * 1.5) return
   if (dx < 0 && !clockPage.value) showClockPage()
   if (dx > 0 && clockPage.value) clockPage.value = false
 }
+function cancelBattleTouch() { battleTouchStart = null }
 async function controlClock(action: string) {
   if (!canControlClock.value || clockSubmitting.value) return
   const manual = ['NEXT', 'PREVIOUS', 'ADD_MINUTE', 'SUBTRACT_MINUTE'].includes(action)
@@ -174,14 +193,12 @@ const actionError = ref('')
 const step = ref(1)
 const pad2 = (n: number) => String(n).padStart(2, '0')
 function localDateTime(d: Date) { return `${d.getFullYear()}-${pad2(d.getMonth()+1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}` }
-function defaultTimes() {
+function defaultOpenTime() {
   const open = new Date(); open.setHours(19, 0, 0, 0)
   if (open.getTime() <= Date.now()) open.setDate(open.getDate() + 1)
-  const start = new Date(open); start.setHours(open.getHours() + 1)
-  return { open: localDateTime(open), start: localDateTime(start) }
+  return localDateTime(open)
 }
-const initialTimes = defaultTimes()
-const form = ref({ templateId: 0, roomIds: [] as number[], name: '', openTime: initialTimes.open, startTime: initialTimes.start })
+const form = ref({ templateId: 0, roomIds: [] as number[], name: '', openTime: defaultOpenTime() })
 const selectedTemplate = computed(() => templates.value.find(t => t.id === form.value.templateId))
 const isMulti = computed(() => String(selectedTemplate.value?.tableMode).toUpperCase() === 'MULTI')
 const cardCosts = (config: any) => config?.gameCard
@@ -206,7 +223,7 @@ const visibleTabs = computed(() => ({
   orders: permitted('dealer:drink') && permitted('order:view'),
   players: permitted('dealer:player'),
   packages: permitted('player:view') && permitted('order:create') && permitted('payment:create'),
-  gifts: permitted('dealer:gift-query') || permitted('dealer:gift-redeem'),
+  gifts: isManager.value || permitted('dealer:gift-query') || permitted('dealer:gift-redeem'),
   overview: permitted('dealer:operation') || permitted('dealer:worklog')
 }))
 const canSwitchStore = computed(() => permitted('dealer:switch-store'))
@@ -284,7 +301,7 @@ async function doLogout() { try { if (navigator.onLine) await logout() } finally
 function resetBusinessData() {
   matches.value = []; templates.value = []; rooms.value = []; orders.value = []; players.value = []
   dealerContext.value = { pendingCount: 0, currentTable: null }
-  gifts.value = []; workLogs.value = []; overview.value = {}; selected.value = null; assets.value = null
+  giftPhone.value=''; clearGiftSearch(); gifts.value = []; workLogs.value = []; overview.value = {}; selected.value = null; assets.value = null
   clockPage.value = false; clockState.value = null
   assignmentBoard.value = { assignments: [], operations: [], audits: [] }; staffDealers.value = []; transferTargets.value = {}
   movePlans.value = []; planSourceId.value = 0; planTargets.value = {}
@@ -338,9 +355,30 @@ async function changeStore(storeId: number) {
   } catch (e) { fail(e) } finally { switching.value = false }
 }
 
-async function loadMatches() {
-  const res = await apiGet<any>(`/v1/battles?page=1&pageSize=50${statusFilter.value === undefined ? '' : '&status=' + statusFilter.value}`)
-  matches.value = res.rows || []
+function loadMatches() {
+  const session = token.value
+  const status = statusFilter.value
+  if (matchRequest && matchRequest.token === session && matchRequest.status === status) return matchRequest.pending
+  const pending = apiGet<any>(`/v1/battles?page=1&pageSize=50${status === undefined ? '' : '&status=' + status}`)
+    .then(result => {
+      if (matchRequest?.pending === pending && token.value === session && statusFilter.value === status) {
+        matches.value = result.rows || []
+      }
+    })
+    .catch(error => {
+      if (matchRequest?.pending === pending && token.value === session && statusFilter.value === status) throw error
+    })
+    .finally(() => {
+      if (matchRequest?.pending === pending) matchRequest = undefined
+    })
+  matchRequest = { token: session, status, pending }
+  return pending
+}
+function returnToMatches() {
+  selected.value = null
+  clockPage.value = false
+  clockState.value = null
+  loadMatches().catch(fail)
 }
 async function loadOrders() {
   const res = await apiGet<any>('/v1/orders?page=1&pageSize=100')
@@ -371,28 +409,50 @@ async function loadConsumptionRanking() {
   const result = await apiGet<any>(`/v1/dealer/consumption-ranking?period=${rankingPeriod.value}&page=${rankingPage.value}`)
   consumptionRanking.value = result.rows || []
 }
-async function refresh() {
+async function refreshMatches() {
+  if (refreshingMatches.value || loading.value || switching.value || createOpen.value || storeModal.value) return
+  refreshingMatches.value = true
   try {
-    if (tab.value === 'matches') await loadMatches()
-    else if (tab.value === 'orders') await Promise.all([loadOrders(), loadDealerContext()])
-    else if (tab.value === 'players' || tab.value === 'packages') await loadPlayers()
-    else if (tab.value === 'overview') await Promise.all([loadOverview(), loadConsumptionRanking()])
-    else if (tab.value === 'gifts') await loadGifts()
+    await loadMatches()
     ok('已刷新')
-  } catch (e) { fail(e) }
+  } catch (e) { fail(e) } finally { refreshingMatches.value = false }
 }
 
+const giftPhone = ref('')
+const choiceRows = ref<any[]>([])
+const giftSearchDone = ref(false)
+const claimBusy = ref(false)
+function clearGiftSearch() { choiceRows.value=[]; giftSearchDone.value=false }
+async function searchChoices(){
+  const phone=giftPhone.value.trim()
+  clearGiftSearch()
+  if (!/^\d{11}$/.test(phone)) {error.value='请输入完整手机号';return}
+  try {
+    const rows=await apiGet<any[]>('/v1/gifts/choices/pending?phone='+encodeURIComponent(phone))
+    if (phone!==giftPhone.value.trim()) return
+    choiceRows.value=rows.map(v=>({...v, selected:[]})); giftSearchDone.value=true
+  } catch(e){fail(e)}
+}
+async function claimChoice(v:any){
+  if(claimBusy.value || v.selected.length!==v.choice.count || !window.confirm('确认已向'+v.playerName+'交付：'+v.selected.join('、')+'？'))return
+  claimBusy.value=true
+  try {
+    await apiPost('/v1/gifts/choices/'+encodeURIComponent(v.code)+'/redeem',{selected:v.selected})
+    ok('礼包已核销：'+v.selected.join('、')); await searchChoices()
+  }catch(e){fail(e)}finally{claimBusy.value=false}
+}
 async function loadGifts() { gifts.value = permitted('gift:view') ? await apiGet<any[]>('/v1/gifts') : [] }
+function giftCodeInput() { const value=redeemCode.value.trim(); return /^\d{6}$/.test(value) ? `GIFT-${value}` : value }
 async function lookupGift() {
   voucherPreview.value = null; redeemResult.value = null
   if (!redeemCode.value.trim()) { error.value = '请输入礼包码'; return }
-  try { voucherPreview.value = await apiGet<any>(`/v1/gifts/vouchers/lookup?code=${encodeURIComponent(redeemCode.value.trim())}`) }
+  try { voucherPreview.value = await apiGet<any>(`/v1/gifts/vouchers/lookup?code=${encodeURIComponent(giftCodeInput())}`) }
   catch (e) { fail(e) }
 }
 async function redeemGift() {
-  if (!voucherPreview.value?.redeemable || voucherPreview.value.code !== redeemCode.value.trim() || redeeming.value) return
+  if (!voucherPreview.value?.redeemable || voucherPreview.value.code !== giftCodeInput() || redeeming.value) return
   redeeming.value = true
-  try { redeemResult.value = await apiPost('/v1/gifts/redeem', { code: redeemCode.value.trim() }, idem('gift')); ok('礼包核销成功'); redeemCode.value = ''; voucherPreview.value = null; await loadGifts() }
+  try { redeemResult.value = await apiPost('/v1/gifts/redeem', { code: giftCodeInput() }, idem('gift')); ok('礼包核销成功'); redeemCode.value = ''; voucherPreview.value = null; await loadGifts() }
   catch (e) { fail(e); voucherPreview.value = null } finally { redeeming.value = false }
 }
 
@@ -516,7 +576,11 @@ async function openBattle(b: any) {
 }
 async function reloadBattle() {
   if (!selected.value) return
-  applyBattleDetail(await apiGet<any>(`/v1/battles/${selected.value.battle.id}`))
+  const previous = selected.value
+  const session = token.value
+  const detail = await apiGet<any>(`/v1/battles/${previous.battle.id}`)
+  if (selected.value !== previous || token.value !== session) return
+  applyBattleDetail(detail)
   await loadAssignmentBoard()
   await loadMovePlans()
   if (clockPage.value) await loadClock()
@@ -595,6 +659,9 @@ function actionKey(action: string) {
   if (!eventKeys.value[action]) eventKeys.value[action] = newUuid()
   return eventKeys.value[action]
 }
+function packageSeatEligible(player: any, battleStatus: number) {
+  return player?.status === 5 || (battleStatus === 2 && player?.status === 1 && canOperatePlayer(player))
+}
 function openPlayerActions(p: any) {
   playerAction.value = p
   loadAssignmentBoard().catch(fail)
@@ -602,11 +669,11 @@ function openPlayerActions(p: any) {
   playerPackageKey.value = ''
   eventKeys.value = { zero: newUuid(), rebuy: newUuid(), addon: newUuid(), drop: newUuid(), withdraw: newUuid(), cancelPending: newUuid() }
   error.value = ''
-  if (p.status === 5 && permitted('order:create') && permitted('payment:create')) loadPackages().catch(fail)
+  if ((p.status === 5 || p.status === 1) && permitted('order:create') && permitted('payment:create')) loadPackages().catch(fail)
 }
 function choosePlayerPackage(pkg: any) {
-  if (!playerAction.value?.tableId || !playerAction.value?.seatNo || playerAction.value.status !== 5) return
-  playerPackageConfirm.value = { ...pkg, playerId: playerAction.value.id, sid: playerAction.value.sid,
+  if (!playerAction.value?.tableId || !playerAction.value?.seatNo || !packageSeatEligible(playerAction.value, selected.value?.battle?.status)) return
+  playerPackageConfirm.value = { ...pkg, battleId: selected.value.battle.id, status: playerAction.value.status, playerId: playerAction.value.id, sid: playerAction.value.sid,
     playerName: playerAction.value.name, tableId: playerAction.value.tableId,
     tableName: playerTableName(playerAction.value), seatNo: playerAction.value.seatNo }
   playerPackageMethod.value = 'POS_QR'
@@ -617,10 +684,10 @@ async function confirmPlayerPackage() {
   if (!choice || playerPackageSubmitting.value || !selected.value?.battle?.id) return
   playerPackageSubmitting.value = true
   try {
-    const latest = await apiGet<any>(`/v1/battles/${selected.value.battle.id}`)
+    const latest = await apiGet<any>(`/v1/battles/${choice.battleId}`)
     const player = latest.players.find((p:any) => p.id === choice.playerId && p.sid === choice.sid)
-    if (!player || player.status !== 5 || player.tableId !== choice.tableId || player.seatNo !== choice.seatNo)
-      throw new Error('玩家座位或待付状态已变化，请刷新比赛后重新核对')
+    if (selected.value?.battle?.id !== choice.battleId || !player || player.status !== choice.status || !packageSeatEligible(player, latest.battle.status) || player.tableId !== choice.tableId || player.seatNo !== choice.seatNo)
+      throw new Error('玩家座位或参赛状态已变化，请刷新比赛后重新核对')
     const available = await apiGet<any[]>('/v1/orders/packages')
     if (!available.some((p:any) => p.id === choice.id && p.gameCardItemId === latest.config?.gameCard?.itemId && p.priceCent === choice.priceCent))
       throw new Error('套餐已变化，请重新选择并核对金额')
@@ -629,7 +696,7 @@ async function confirmPlayerPackage() {
       playerPackageKey.value)
     playerPackageConfirm.value = null
     applyBattleDetail(await apiGet<any>(`/v1/battles/${latest.battle.id}`))
-    ok(`${choice.playerName} 的「${choice.name}」已发卡，订单 #${result.order.id}；请顾客刷新资产后报名`)
+    ok(`${choice.playerName} 的「${choice.name}」已发卡，订单 #${result.order.id}；${choice.status === 5 ? '请顾客刷新资产后报名' : '可继续办理现场操作'}`)
     if (visibleTabs.value.orders) await loadOrders().catch(fail)
   } catch (e) { fail(e) } finally { playerPackageSubmitting.value = false }
 }
@@ -660,17 +727,41 @@ async function cancelPendingSeat() {
   } catch (e) { fail(e); await reloadBattle().catch(() => {}) } finally { eventSubmitting.value = false }
 }
 function playerTableName(p: any) { return selected.value?.tables?.find((t:any) => t.id === p?.tableId)?.tableName || '未落座' }
+const tieredRebuy = computed(() => selected.value?.config?.chipConfig?.rebuyMode === 'LEVELS')
+function rebuySummary(config: any) {
+  if (config?.gameCard?.rebuyQty === 0) return '未启用'
+  const chips = config?.chipConfig
+  if (chips?.rebuyMode !== 'LEVELS') return chips?.rebuyChips ? `${chips.rebuyChips} 码` : '待配置'
+  return (chips.rebuyTiers || []).map((tier: any) => {
+    const levels = tier.fromLevel === tier.toLevel ? tier.fromLevel : `${tier.fromLevel}–${tier.toLevel}`
+    return `第 ${levels} 级 ${tier.chips} 码`
+  }).join(' · ')
+}
+async function refreshRebuyOffer() {
+  const battle = selected.value
+  if (!battle || !tieredRebuy.value || eventSubmitting.value) return
+  const detail = await apiGet<any>(`/v1/battles/${battle.battle.id}`)
+  if (selected.value === battle && !eventSubmitting.value) battle.rebuyOffer = detail.rebuyOffer
+}
 function liveRule(type: 'rebuy'|'addon') {
   const cfg = selected.value?.config || {}
   const rebuy = type === 'rebuy'
   return {
     qty: Number(cfg.gameCard?.[rebuy ? 'rebuyQty' : 'addOnQty'] || 0),
-    chips: Number(cfg.chipConfig?.[rebuy ? 'rebuyChips' : 'addOnChips'] || 0),
+    chips: Number((rebuy && tieredRebuy.value ? selected.value?.rebuyOffer?.chips
+      : cfg.chipConfig?.[rebuy ? 'rebuyChips' : 'addOnChips']) || 0),
     limit: Number(cfg.liveEventRules?.[rebuy ? 'rebuyLimit' : 'addOnLimit'] || 0),
     cutoff: Number(cfg.liveEventRules?.[rebuy ? 'rebuyCutoffMinutes' : 'addOnCutoffMinutes'] || 0),
   }
 }
 function liveCutoffText(type: 'rebuy'|'addon') {
+  const rules = selected.value?.config?.liveEventRules
+  if (type === 'rebuy' && tieredRebuy.value) {
+    const level = selected.value?.rebuyOffer?.level
+    return `${level ? `第 ${level} 级 · ` : ''}${liveRule(type).chips ? '当前开放' : '当前未开放'}`
+  }
+  const cutoffLevel = type === 'rebuy' ? rules?.rebuyCutoffLevel : rules?.addOnCutoffLevel
+  if (cutoffLevel) return `第 ${cutoffLevel} 级结束后截止`
   const rule = liveRule(type)
   if (!rule.cutoff) return '不限时间'
   const start = selected.value?.battle?.startTime
@@ -690,16 +781,29 @@ async function markChipsZero() {
 }
 async function runLiveEvent(type: 'rebuy'|'addon') {
   const p = playerAction.value
-  if (!p || eventSubmitting.value) return
-  const rebuy = type === 'rebuy', rule = liveRule(type), name = rebuy ? 'Rebuy' : 'Add-on'
-  if (!rule.qty) { error.value = `本场未启用 ${name}`; return }
-  if (rebuy && Number(p.chips) !== 0) { error.value = '请先确认筹码归零'; return }
-  if (!window.confirm(`${p.name} · ${playerTableName(p)} ${p.seatNo} 号座\n确认办理 ${name}：扣游戏卡 ${rule.qty} 张，发放 ${rule.chips} 筹码。\n不收取 POS、现金、钱包或欠费。`)) return
+  const battleId = selected.value?.battle.id
+  if (!p || !battleId || eventSubmitting.value) return
+  const rebuy = type === 'rebuy'
+  const usesLevels = rebuy && tieredRebuy.value
+  const name = rebuy ? 'Rebuy' : 'Add-on'
   eventSubmitting.value = true
   try {
-    const detail = await apiPost(`/v1/battles/${selected.value.battle.id}/players/${encodeURIComponent(p.sid)}/${rebuy ? 'rebuy' : 'add-on'}`, { tableId:p.tableId }, actionKey(type))
+    if (usesLevels) {
+      const latest = await apiGet<any>(`/v1/battles/${battleId}`)
+      if (selected.value?.battle.id !== battleId || playerAction.value?.id !== p.id) return
+      applyBattleDetail(latest)
+    }
+    const rule = liveRule(type)
+    if (!rule.qty) { error.value = `本场未启用 ${name}`; return }
+    if (rebuy && (!playerAction.value || Number(playerAction.value.chips) !== 0)) { error.value = '请先确认筹码归零'; return }
+    if (usesLevels && !rule.chips) { error.value = '当前盲注阶段未开放 Rebuy'; return }
+    if (!window.confirm(`${p.name} · ${playerTableName(p)} ${p.seatNo} 号座
+确认办理 ${name}：扣游戏卡 ${rule.qty} 张，发放 ${rule.chips} 筹码。
+不收取 POS、现金、钱包或欠费。`)) return
+    const detail = await apiPost(`/v1/battles/${battleId}/players/${encodeURIComponent(p.sid)}/${rebuy ? 'rebuy' : 'add-on'}`,
+      { tableId:p.tableId, ...(usesLevels ? { expectedChips: rule.chips } : {}) }, actionKey(type))
     applyBattleDetail(detail); playerAction.value = null; ok(`${name} 已完成，游戏卡流水与筹码已同步`)
-  } catch (e) { fail(e); await reloadBattle() } finally { eventSubmitting.value = false }
+  } catch (e) { fail(e); await reloadBattle().catch(() => {}) } finally { eventSubmitting.value = false }
 }
 async function dropPlayer() {
   const p = playerAction.value
@@ -783,7 +887,7 @@ async function openCreate() {
     await loadCreateOptions()
     createKey.value = newUuid()
     form.value.templateId = templates.value[0]?.id || 0; form.value.roomIds = []
-    if (!form.value.openTime) { const t = defaultTimes(); form.value.openTime = t.open; form.value.startTime = t.start }
+    if (!form.value.openTime) form.value.openTime = defaultOpenTime()
     step.value = 1; createOpen.value = true
   } catch (e) { fail(e) } finally { createOptionsLoading.value = false }
 }
@@ -798,17 +902,14 @@ function nextStep() {
     error.value = isMulti.value ? '多桌比赛至少选择两张牌桌' : '单桌比赛只能选择一张牌桌'; return
   }
   if (step.value === 3 && !form.value.name.trim()) { error.value = '请输入比赛名称'; return }
-  if (step.value === 4) {
-    if (!form.value.openTime || !form.value.startTime) { error.value = '请选择开放和开局时间'; return }
-    if (new Date(form.value.startTime.replace(' ', 'T')).getTime() <= new Date(form.value.openTime.replace(' ', 'T')).getTime()) { error.value = '开局时间必须晚于开放时间'; return }
-  }
-  step.value = Math.min(5, step.value + 1)
+  if (step.value === 3 && !form.value.openTime) { error.value = '请选择开放报名时间'; return }
+  step.value = Math.min(4, step.value + 1)
 }
 async function submitCreate() {
   if (creating.value) return
   creating.value = true
   try {
-    const res = await apiPost<any>('/v1/battles', { templateId: form.value.templateId, roomIds: form.value.roomIds, name: form.value.name, openTime: toApiDateTime(form.value.openTime), startTime: toApiDateTime(form.value.startTime) }, createKey.value)
+    const res = await apiPost<any>('/v1/battles', { templateId: form.value.templateId, roomIds: form.value.roomIds, name: form.value.name, openTime: toApiDateTime(form.value.openTime) }, createKey.value)
     createOpen.value = false; ok('比赛已创建'); selected.value = res; await loadMatches()
   } catch (e) { fail(e) } finally { creating.value = false }
 }
@@ -913,24 +1014,31 @@ async function handleOnline() {
     ok('网络已恢复，已刷新服务端权威状态；可用原操作安全重试')
   } catch (e) { notice.value = ''; fail(e) } finally { reconnecting = false }
 }
-function startLiveRefresh() {
-  if (liveRefreshTimer) return
-  liveRefreshTimer = setInterval(() => {
-    if (!token.value || !online.value || document.hidden) return
+let liveRefreshPending = false
+async function pollLiveData() {
+  if (liveRefreshPending || !token.value || !online.value || document.hidden
+    || loading.value || switching.value || reconnecting) return
+  liveRefreshPending = true
+  try {
+    const jobs: Promise<void>[] = []
     if (visibleTabs.value.orders) {
-      loadDealerContext().catch(() => { /* next poll retries */ })
-      if (tab.value === 'orders') loadOrders().catch(() => { /* next poll retries */ })
+      jobs.push(loadDealerContext())
+      if (tab.value === 'orders') jobs.push(loadOrders())
     }
-    if (tab.value !== 'matches' || !selected.value) return
-    if (playerAction.value || actionDialog.value || settleOpen.value || settlePrompt.value || createOpen.value || seatTarget.value) return
-    reloadBattle().catch(() => { /* next poll retries */ })
-  }, 8000)
+    if (tab.value === 'matches' && visibleTabs.value.matches && !storeModal.value && !createOpen.value) {
+      if (!selected.value) jobs.push(loadMatches())
+      else if (playerAction.value && tieredRebuy.value) jobs.push(refreshRebuyOffer())
+      else if (!playerAction.value && !actionDialog.value && !settleOpen.value
+        && !settlePrompt.value && !seatTarget.value && !joinOpen.value) jobs.push(reloadBattle())
+    }
+    await Promise.allSettled(jobs)
+  } finally { liveRefreshPending = false }
 }
 onMounted(async () => {
   window.addEventListener('offline', handleOffline)
   window.addEventListener('online', handleOnline)
   if (token.value) await boot()
-  startLiveRefresh()
+  liveRefreshTimer = setInterval(pollLiveData, 5000)
   seatClockTimer = setInterval(() => { seatClock.value = Date.now() }, 100)
 })
 onBeforeUnmount(() => {
@@ -952,7 +1060,7 @@ onBeforeUnmount(() => {
     <p v-if="error" class="error">{{ error }}</p><button class="primary" :disabled="loading" @click="doLogin">{{ loading ? '登录中…' : '登录' }}</button>
   </div>
 
-  <div v-else class="h5" @touchstart.passive="onBattleTouchStart" @touchend.passive="onBattleTouchEnd">
+  <div v-else class="h5" @touchstart.passive="onBattleTouchStart" @touchmove="onBattleTouchMove" @touchend.passive="onBattleTouchEnd" @touchcancel.passive="cancelBattleTouch">
     <div class="wm">{{ storeName }} · {{ profile?.user?.displayName || '荷官' }} · {{ profile?.user?.username || '' }}</div>
     <header class="h5-head">
       <div><h1>{{ tab==='matches' ? (selected?.battle?.name || storeName) : tabTitle }}</h1><p v-if="tab==='matches' && !selected">管理未开始、开放落座和进行中的比赛</p><p v-else>{{ storeName }}</p></div>
@@ -964,7 +1072,7 @@ onBeforeUnmount(() => {
 
     <template v-if="tab === 'matches'">
       <template v-if="!selected">
-        <div class="hero-actions"><button class="h5-btn gold" :disabled="createOptionsLoading" @click="openCreate">{{ createOptionsLoading ? '读取模板中…' : '＋ 创建比赛' }}</button><button class="h5-btn ghost" @click="refresh">刷新</button></div>
+        <div class="hero-actions"><button class="h5-btn gold" :disabled="createOptionsLoading" @click="openCreate">{{ createOptionsLoading ? '读取模板中…' : '＋ 创建比赛' }}</button><button class="h5-btn ghost" :disabled="refreshingMatches || loading" @click="refreshMatches">{{ refreshingMatches ? '刷新中…' : '刷新' }}</button></div>
         <div class="seg three"><button :class="{on: statusFilter===0}" @click="statusFilter=0; loadMatches().catch(fail)">未开始</button><button :class="{on: statusFilter===1}" @click="statusFilter=1; loadMatches().catch(fail)">开放落座</button><button :class="{on: statusFilter===2}" @click="statusFilter=2; loadMatches().catch(fail)">进行中</button></div>
         <div class="list">
           <div class="match" v-for="m in matches" :key="m.id">
@@ -978,7 +1086,7 @@ onBeforeUnmount(() => {
       </template>
 
       <template v-else>
-        <button class="back" @click="selected=null;clockPage=false;clockState=null">‹ 返回比赛列表</button>
+        <button class="back" @click="returnToMatches">‹ 返回比赛列表</button>
         <div class="battle-head"><div><h2>{{ selected.battle.name }}</h2><p>{{ selected.battle.templateName }} · {{ selected.battle.roomName }}</p><div class="chips"><span class="pill" :class="'s'+selected.battle.status">{{ statusText(selected.battle.status) }}</span><span class="tag-gold">现场赛</span><span v-if="isMttBattle && isBattleController" class="tag-gold">本场总控</span></div></div></div>
         <div v-if="isMultiBattle" class="mtt-room-tabs" aria-label="本场牌桌">
           <button v-for="t in selected.tables" :key="t.id" :class="{on:selectedTableId===t.id}" @click="selectedTableId=t.id"><b>{{ t.tableName }}</b><small>{{ t.closedAt ? '已关闭' : `${selected.players.filter((p:any)=>p.tableId===t.id && [1,5].includes(p.status)).length} 人 · ${activeAssignment(t.id)?.dealerName || '暂未认领'}` }}</small></button>
@@ -1020,7 +1128,7 @@ onBeforeUnmount(() => {
           <p class="clock-swipe-hint">向右滑动返回桌位</p>
         </div>
         <template v-else>
-        <div class="timeline"><div><span>开放</span><b>{{ fmt(selected.battle.openTime) || '—' }}</b></div><div><span>落座</span><b>{{ fmt(selected.battle.startTime) || '—' }}</b></div><div><span>玩家</span><b>{{ selected.players.length }} 人</b></div></div>
+        <div class="timeline"><div><span>开放</span><b>{{ fmt(selected.battle.openTime) || '—' }}</b></div><div><span>实际开局</span><b>{{ fmt(selected.battle.startTime) || '—' }}</b></div><div><span>玩家</span><b>{{ selected.players.length }} 人</b></div></div>
         <div class="quick-actions"><button v-if="selected.battle.status===0 && canRunBattle" @click="openSeating">开放落座</button><button v-if="selected.battle.status===1 && canRunBattle" @click="startBattle">开始比赛</button><button v-if="(selected.battle.status===0||selected.battle.status===1) && canRunBattle" @click="joinOpen=true;loadPlayers().catch(fail)">代报名</button><button @click="reloadBattle">刷新现场</button><button v-if="selected.battle.status===2 && canRunBattle" class="gold" @click="openSettlement">结算</button><button v-if="selected.battle.status<3 && canRunBattle" class="danger" @click="voidBattle">作废比赛</button></div>
         <details v-if="isMultiBattle && selected.battle.status===2" ref="movePlanPanel" class="st-h5-card mtt-plan-panel">
           <summary>手动拼桌 <span v-if="pendingMovePlans.length" class="tag-gold">{{ pendingMovePlans.length }} 人待扫码</span></summary>
@@ -1071,7 +1179,7 @@ onBeforeUnmount(() => {
             <h4>成功与失败审计</h4><div v-for="a in assignmentBoard.audits" :key="'a'+a.id"><small>{{ a.result }} · {{ a.action }} · {{ a.operatorName || a.operatorId }} · {{ fmt(a.createdAt) }}</small></div>
           </details>
         </div>
-        <div v-if="selected.battle.status===2" class="st-h5-card live-rules"><b>现场事件按本场快照执行</b><p class="muted">Rebuy：{{ liveRule('rebuy').qty }} 张游戏卡 / {{ liveRule('rebuy').chips }} 码 · 每人 {{ liveRule('rebuy').limit || '不限' }} 次 · {{ liveCutoffText('rebuy') }}</p><p class="muted">Add-on：{{ liveRule('addon').qty }} 张游戏卡 / {{ liveRule('addon').chips }} 码 · 每人 {{ liveRule('addon').limit || '不限' }} 次 · {{ liveCutoffText('addon') }}</p><p class="muted">筹码归零先询问；拒绝后才掉落。两类事件均不另收现金。</p></div>
+        <div v-if="selected.battle.status===2" class="st-h5-card live-rules"><b>现场事件按本场快照执行</b><p class="muted">Rebuy：{{ liveRule('rebuy').qty }} 张游戏卡 / {{ tieredRebuy && !liveRule('rebuy').chips ? '当前未开放' : liveRule('rebuy').chips + ' 码' }} · 每人 {{ liveRule('rebuy').limit || '不限' }} 次 · {{ liveCutoffText('rebuy') }}</p><p class="muted">Add-on：{{ liveRule('addon').qty }} 张游戏卡 / {{ liveRule('addon').chips }} 码 · 每人 {{ liveRule('addon').limit || '不限' }} 次 · {{ liveCutoffText('addon') }}</p><p class="muted">筹码归零先询问；拒绝后才掉落。两类事件均不另收现金。</p></div>
         <h3 class="sub">桌位视图 <span class="muted" style="font-weight:400">· 每 8 秒自动刷新</span></h3>
         <div class="dealer-tables">
           <div class="dealer-table-card" v-for="t in visibleBattleTables" :key="t.id">
@@ -1123,7 +1231,15 @@ onBeforeUnmount(() => {
     </template>
 
     <template v-if="tab === 'gifts'">
-      <div class="st-h5-card"><h3>礼包核销</h3><p class="muted">输入或扫描顾客出示的礼包码，先核对持有人和状态，再确认核销。</p><div class="search"><input v-model="redeemCode" placeholder="GIFT-XXXX" @input="voucherPreview=null" @keyup.enter="lookupGift" /><button @click="lookupGift">查询</button></div><div v-if="voucherPreview" class="st-h5-card"><b>{{ voucherPreview.giftName }}</b><p>{{ voucherPreview.playerName }} · SID {{ voucherPreview.playerSid }}</p><p class="muted">{{ voucherPreview.status===1?'已核销':voucherPreview.expired||voucherPreview.status===2?'已过期/作废':!voucherPreview.stockAvailable?'实物库存不足':'待核销' }} · 有效期 {{ fmt(voucherPreview.expireAt) }}</p><button v-if="voucherPreview.redeemable && permitted('gift:redeem')" class="h5-btn gold" :disabled="redeeming" @click="redeemGift">{{ redeeming?'核销中…':'确认核销此礼包' }}</button></div><div v-if="redeemResult" class="ok">已核销 {{ redeemResult.giftName }} · {{ redeemResult.code }}</div></div>
+      <div v-if="isManager" class="st-h5-card"><h3>自选礼包核销</h3>
+        <div class="search"><input type="tel" v-model="giftPhone" placeholder="玩家完整手机号" @input="clearGiftSearch" @keyup.enter="searchChoices"><button @click="searchChoices">查询</button></div>
+        <p v-if="giftSearchDone && !choiceRows.length" class="muted">该手机号在本店没有待领的自选礼包</p>
+        <div v-for="v in choiceRows" :key="v.code" class="st-h5-card"><b>{{ v.playerName }} · {{ v.choice.name }}</b>
+          <p>{{ v.choice.battleName }} · 请选择 {{ v.choice.count }} 件</p>
+          <label v-for="o in v.choice.options" :key="o" class="room-choice"><input type="checkbox" v-model="v.selected" :value="o" :disabled="!v.selected.includes(o) && v.selected.length>=v.choice.count"> {{ o }}</label>
+          <button class="h5-btn gold" :disabled="claimBusy || v.selected.length!==v.choice.count" @click="claimChoice(v)">确认交付并核销</button></div>
+      </div>
+      <div class="st-h5-card"><h3>礼包核销</h3><p class="muted">输入或扫描顾客出示的礼包码，先核对持有人和状态，再确认核销。</p><div class="search"><input v-model="redeemCode" placeholder="输入后六位数字" @input="voucherPreview=null" @keyup.enter="lookupGift" /><button @click="lookupGift">查询</button></div><div v-if="voucherPreview" class="st-h5-card"><b>{{ voucherPreview.giftName }}</b><p>{{ voucherPreview.playerName }} · SID {{ voucherPreview.playerSid }}</p><p class="muted">{{ voucherPreview.status===1?'已核销':voucherPreview.expired||voucherPreview.status===2?'已过期/作废':!voucherPreview.stockAvailable?'实物库存不足':'待核销' }} · 有效期 {{ fmt(voucherPreview.expireAt) }}</p><button v-if="voucherPreview.redeemable && permitted('gift:redeem')" class="h5-btn gold" :disabled="redeeming" @click="redeemGift">{{ redeeming?'核销中…':'确认核销此礼包' }}</button></div><div v-if="redeemResult" class="ok">已核销 {{ redeemResult.giftName }} · {{ redeemResult.code }}</div></div>
       <template v-if="permitted('gift:view')"><h3 class="sub">门店礼包</h3><div class="batch" v-for="g in gifts" :key="g.id"><span>{{ g.name }}<small>{{ g.category }} · {{ g.description }}</small></span><b>{{ (g.contents||[]).length }} 项</b></div><div v-if="!gifts.length" class="empty">暂无礼包</div></template>
 
     </template>
@@ -1151,7 +1267,7 @@ onBeforeUnmount(() => {
       <div class="event-stats"><div><small>Rebuy 次数</small><b>{{ playerAction.rebuyCount || 0 }} 次</b></div><div><small>Add-on 次数</small><b>{{ playerAction.addOnCount || 0 }} 次</b></div></div>
       <p class="muted">可用游戏卡 {{ playerAction.gameCardBalance ?? 0 }} 张。操作由服务端复核原座、次数、截止和余额。</p>
       <p v-if="error" class="error" role="alert">{{ error }}</p>
-      <div v-if="playerAction.status===5 && permitted('order:create') && permitted('payment:create')" class="player-package-section">
+      <div v-if="packageSeatEligible(playerAction, selected?.battle?.status) && permitted('order:create') && permitted('payment:create')" class="player-package-section">
         <h3>套餐菜单</h3>
         <p class="muted">请先核对玩家向你报的套餐，并在 POS 实际收款后选择；确认入账会发游戏卡与酒卡。</p>
         <button v-for="pkg in playerPackages" :key="pkg.id" type="button" class="player-package-choice" @click="choosePlayerPackage(pkg)">
@@ -1163,7 +1279,7 @@ onBeforeUnmount(() => {
       <template v-if="selected?.battle?.status===2 && playerAction.status===1 && canOperatePlayer(playerAction)">
         <div v-if="Number(playerAction.chips)===0" class="zero-prompt">玩家筹码已归零：先询问是否 Rebuy；只有明确拒绝后才掉落。</div>
         <button v-if="Number(playerAction.chips)>0" class="primary event-btn" :disabled="eventSubmitting" @click="markChipsZero">确认筹码归零并询问 Rebuy</button>
-        <button v-if="Number(playerAction.chips)===0 && liveRule('rebuy').qty>0" class="primary event-btn" :disabled="eventSubmitting" @click="runLiveEvent('rebuy')">同意 Rebuy · 扣 {{ liveRule('rebuy').qty }} 张 / 发 {{ liveRule('rebuy').chips }} 码</button>
+        <button v-if="Number(playerAction.chips)===0 && liveRule('rebuy').qty>0 && (!tieredRebuy || liveRule('rebuy').chips>0)" class="primary event-btn" :disabled="eventSubmitting" @click="runLiveEvent('rebuy')">同意 Rebuy · 扣 {{ liveRule('rebuy').qty }} 张 / 发 {{ liveRule('rebuy').chips }} 码</button>
         <p v-if="liveRule('rebuy').qty>0" class="muted">Rebuy {{ liveCutoffText('rebuy') }} · 每人 {{ liveRule('rebuy').limit || '不限' }} 次</p>
         <button v-if="liveRule('addon').qty>0" class="ghost event-btn" :disabled="eventSubmitting" @click="runLiveEvent('addon')">办理 Add-on · 扣 {{ liveRule('addon').qty }} 张 / 发 {{ liveRule('addon').chips }} 码</button>
         <p v-if="liveRule('addon').qty>0" class="muted">Add-on {{ liveCutoffText('addon') }} · 每人 {{ liveRule('addon').limit || '不限' }} 次 · 不改变人数</p>
@@ -1206,14 +1322,14 @@ onBeforeUnmount(() => {
     </div></div>
 
     <div v-if="createOpen" class="modal-bg" @click.self="createOpen=false"><div class="modal">
-      <div class="modal-head"><b>创建比赛</b><span>步骤 {{ step }}/5</span></div>
-      <div class="steps"><i v-for="n in 5" :key="n" :class="{on:n<=step}"></i></div>
+      <div class="modal-head"><b>创建比赛</b><span>步骤 {{ step }}/4</span></div>
+      <div class="steps"><i v-for="n in 4" :key="n" :class="{on:n<=step}"></i></div>
       <div v-if="step===1">
         <p class="label">选择后台比赛模板</p>
         <select v-model.number="form.templateId" @change="form.roomIds=[]"><option v-for="t in templates" :key="t.id" :value="t.id">{{ t.name }} · {{ t.tableMode==='MULTI' ? '多桌' : '单桌' }}</option></select>
         <p v-if="!templates.length" class="muted">后台暂无启用的比赛模板，请先在比赛配置中启用模板。</p>
         <p v-if="cardCosts(selectedTemplate?.config)" class="muted">游戏卡：报名 {{ cardCosts(selectedTemplate?.config).entryQty }} 张 · Rebuy {{ cardCosts(selectedTemplate?.config).rebuyQty }} 张 · Add-on {{ cardCosts(selectedTemplate?.config).addOnQty }} 张</p>
-        <p v-if="selectedTemplate?.config?.chipConfig" class="muted">筹码：报名 {{ selectedTemplate.config.chipConfig.initial }} · Rebuy {{ selectedTemplate.config.chipConfig.rebuyChips ?? '待配置' }} · Add-on {{ selectedTemplate.config.chipConfig.addOnChips ?? '待配置' }}</p>
+        <p v-if="selectedTemplate?.config?.chipConfig" class="muted">筹码：报名 {{ selectedTemplate.config.chipConfig.initial }} · Rebuy {{ rebuySummary(selectedTemplate.config) }} · Add-on {{ selectedTemplate.config.chipConfig.addOnChips ?? '待配置' }}</p>
         <p v-else-if="selectedTemplate?.config?.startingChips" class="muted">旧版模板：入场券 {{ selectedTemplate.config.ticketQty || 1 }} 张 · 初始筹码 {{ selectedTemplate.config.startingChips }}；未配置游戏卡扫码报名。</p>
       </div>
       <div v-if="step===2">
@@ -1221,11 +1337,10 @@ onBeforeUnmount(() => {
         <div v-for="r in rooms" :key="r.id" class="room-choice"><label><input type="checkbox" :checked="form.roomIds.includes(r.id)" :disabled="!isMulti && !form.roomIds.includes(r.id) && form.roomIds.length>0" @change="toggleRoom(r.id)" />{{ r.name }} · {{ r.seatCount }} 座</label></div>
         <p v-if="!rooms.length" class="muted">暂无可用牌桌</p>
       </div>
-      <div v-if="step===3"><p class="label">比赛名称</p><input v-model="form.name" placeholder="例如：听雨赛" /></div>
-      <div v-if="step===4"><p class="label">开放报名时间</p><DateTimePicker v-model="form.openTime" mode="datetime" placeholder="选择开放报名时间" /><p class="label" style="margin-top:8px">正式开局时间</p><DateTimePicker v-model="form.startTime" mode="datetime" placeholder="选择正式开局时间" /><p class="muted" style="margin-top:4px">点击时间框选择日期和时间，无需手动输入格式</p></div>
-      <div v-if="step===5" class="confirm"><p>类型：{{ selectedTemplate?.name }}</p><p>牌桌：{{ rooms.filter(r=>form.roomIds.includes(r.id)).map(r=>r.name).join(' / ') }}</p><p>名称：{{ form.name }}</p><p>开放：{{ form.openTime.replace('T',' ') }}</p><p>开局：{{ form.startTime.replace('T',' ') }}</p></div>
+      <div v-if="step===3"><p class="label">比赛名称</p><input v-model="form.name" placeholder="例如：听雨赛" /><p class="label">开放报名时间</p><DateTimePicker v-model="form.openTime" mode="datetime" placeholder="选择开放报名时间" /><p class="muted" style="margin-top:4px">点击时间框选择日期和时间，无需手动输入格式</p></div>
+      <div v-if="step===4" class="confirm"><p>类型：{{ selectedTemplate?.name }}</p><p>牌桌：{{ rooms.filter(r=>form.roomIds.includes(r.id)).map(r=>r.name).join(' / ') }}</p><p>名称：{{ form.name }}</p><p>开放：{{ form.openTime.replace('T',' ') }}</p></div>
       <p v-if="error" class="error">{{ error }}</p>
-      <div class="modal-actions"><button v-if="step>1" :disabled="creating" @click="step--">上一步</button><button v-if="step<5" class="primary" @click="nextStep">下一步</button><button v-else class="primary" :disabled="creating" @click="submitCreate">{{ creating ? '创建中…' : '提交' }}</button></div>
+      <div class="modal-actions"><button v-if="step>1" :disabled="creating" @click="step--">上一步</button><button v-if="step<4" class="primary" @click="nextStep">下一步</button><button v-else class="primary" :disabled="creating" @click="submitCreate">{{ creating ? '创建中…' : '提交' }}</button></div>
     </div></div>
   </div>
 </template>

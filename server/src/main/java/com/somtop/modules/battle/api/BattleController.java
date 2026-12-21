@@ -157,10 +157,10 @@ public class BattleController {
     @PostMapping("/{id}/players/{sid}/rebuy")
     @PreAuthorize("@perm.has('battle:create')")
     public ApiResult<BattleDetailVO> rebuy(@PathVariable Long id, @PathVariable String sid,
-                                           @Valid @RequestBody LiveEventRequest request,
+                                           @Valid @RequestBody RebuyRequest request,
                                            @RequestHeader(value = "Idempotency-Key", required = false) String idemKey) {
         return playerOperation(id, sid, request.tableId(), "BATTLE_REBUY",
-                () -> ApiResult.ok(service.rebuy(id, sid, request.tableId(), idemKey)));
+                () -> ApiResult.ok(service.rebuy(id, sid, request.tableId(), request.expectedChips(), idemKey)));
     }
 
     @PostMapping("/{id}/players/{sid}/add-on")

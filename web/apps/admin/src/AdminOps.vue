@@ -24,6 +24,7 @@ const nf = ref({ title:'', type:'NORMAL', body:'', sort:10, enabled:true })
 const err = ref(''); const msg = ref('')
 const closeConfirmOpen = ref(false)
 const closeSubmitting = ref(false)
+const financeExporting = ref(false)
 const closeError = ref('')
 const financeClosedForSelectedDate = computed(() => finance.value?.date === date.value && !!finance.value?.closed)
 
@@ -111,7 +112,29 @@ async function confirmClose() {
     closeSubmitting.value = false
   }
 }
-async function csv() { const token=sessionStorage.getItem('somtop.accessToken')||''; const res=await fetch(`/api/v1/finance/export?date=${date.value}`,{headers:{Authorization:`Bearer ${token}`}}); if(!res.ok){err.value='导出失败';return} const b=await res.blob(); const a=document.createElement('a'); a.href=URL.createObjectURL(b); a.download=`finance-${date.value}.csv`; a.click(); URL.revokeObjectURL(a.href) }
+async function exportFinanceExcel() {
+  if (financeExporting.value) return
+  const selectedDate = date.value
+  financeExporting.value = true
+  err.value = ''
+  try {
+    const token = sessionStorage.getItem('somtop.accessToken') || ''
+    const query = new URLSearchParams({date: selectedDate})
+    const response = await fetch(`/api/v1/finance/export.xlsx?${query}`, {headers: {Authorization: `Bearer ${token}`}})
+    if (!response.ok) throw new Error('导出失败，请重试')
+    const file = await response.blob()
+    const url = URL.createObjectURL(file)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `财务对账-${selectedDate}.xlsx`
+    link.click()
+    URL.revokeObjectURL(url)
+  } catch (e) {
+    err.value = e instanceof Error ? e.message : '导出失败'
+  } finally {
+    financeExporting.value = false
+  }
+}
 async function createNotice(){ try { const r=await http.post<ApiResult<any>>('/v1/notices',nf.value); if(r.code!==0) throw new Error(r.message); noticeModal.value=false; msg.value='公告已创建'; await load() } catch(e){ err.value=e instanceof Error?e.message:'创建失败' } }
 async function deleteNotice(id:number){ if(!window.confirm('确认删除该公告？')) return; try { const r=await http.delete<ApiResult<any>>('/v1/notices/'+id); if(r.code!==0) throw new Error(r.message); msg.value='公告已删除'; await load() } catch(e){ err.value=e instanceof Error?e.message:'删除失败' } }
 function money(c:number|undefined){return '¥'+((c||0)/100).toFixed(2)}
@@ -144,7 +167,7 @@ onMounted(load)
 
     <template v-if="mode==='business-data'"><div class="st-metrics"><div class="st-metric"><div class="k">今日实收</div><div class="v">{{ money(business.revenueCent) }}</div></div><div class="st-metric"><div class="k">进行中比赛</div><div class="v">{{ business.activeBattles||0 }}</div></div><div class="st-metric"><div class="k">待处理订单</div><div class="v">{{ business.pendingOrders||0 }}</div></div><div class="st-metric"><div class="k">未结欠费</div><div class="v">{{ money(business.debtCent) }}</div></div></div><div class="st-panel"><h3>经营明细</h3><p class="st-tiny">实收、消费、余额、游戏卡/酒卡、欠费；报表导出见「报表导出」。</p></div></template>
 
-    <template v-if="mode==='exports'"><div class="st-panel"><div class="st-panel-head"><h2>报表导出</h2><span class="st-tiny">CSV / 收款记录</span></div><div class="st-filterbar"><input v-model="date" type="date" class="st-input" /><button class="st-btn primary" @click="csv">导出收款 CSV</button></div><p class="st-tiny">导出文件含 UTF-8 BOM，可直接用 Excel 打开。</p></div></template>
+    <template v-if="mode==='exports'"><div class="st-panel"><div class="st-panel-head"><h2>报表导出</h2><span class="st-tiny">Excel / 收款记录</span></div><div class="st-filterbar"><input v-model="date" type="date" class="st-input" /><button class="st-btn primary" :disabled="financeExporting" @click="exportFinanceExcel">导出收款表</button></div><p class="st-tiny">导出文件可直接用 Excel 打开。</p></div></template>
 
     <template v-if="mode==='bar-orders'"><div class="st-panel"><div class="st-panel-head"><h2>吧台订单</h2><span class="st-tiny">{{ rows.length }} 单</span></div><table class="st-table"><thead><tr><th>ID</th><th>玩家</th><th>送达位置</th><th>酒卡 / 金额</th><th>状态</th><th>时间</th></tr></thead><tbody><tr v-for="o in rows" :key="o.id"><td>{{ o.id }}</td><td>{{ o.playerName }}</td><td>{{ o.deliveryPosition || '—' }}</td><td>{{ o.deliveryType==='DRINK_CARD' ? `${(Number(o.drinkCardUnits)||0)/1000} 张酒卡` : money(o.totalCent) }}</td><td>{{ o.status }}</td><td>{{ o.createdAt }}</td></tr></tbody></table></div></template>
 
@@ -169,7 +192,7 @@ onMounted(load)
             </div>
           </div>
           <button class="st-btn primary" @click="load">查询</button>
-          <button class="st-btn ghost" @click="csv">导出 CSV</button>
+          <button class="st-btn ghost" :disabled="financeExporting" @click="exportFinanceExcel">{{ financeExporting ? '导出中…' : '导出对账表' }}</button>
           <span class="st-spacer"></span>
           <button class="st-btn primary" :disabled="financeClosedForSelectedDate" @click="openCloseConfirm">{{ financeClosedForSelectedDate ? '已日结' : '日结' }}</button>
         </div>

@@ -24,13 +24,14 @@ const queued = [];
 let stream;
 let watchdog;
 let stopped = false;
-let usePolling = typeof ReadableStream === 'undefined' || typeof TextDecoder === 'undefined';
+const useLegacyRequest = typeof fetch === 'undefined' || typeof AbortController === 'undefined';
+let usePolling = useLegacyRequest || typeof ReadableStream === 'undefined' || typeof TextDecoder === 'undefined';
 let wakeLock;
 
 function referenceSeconds(clock, now, anchor = receivedAt) {
   if (!clock || ['UNCONFIGURED', 'VOID'].includes(clock.phase)) return null;
   const elapsed = clock.phase === 'RUNNING' ? Math.max(0, now - anchor) : 0;
-  const remaining = clock.remainingMs ?? clock.remainingSeconds * 1000;
+  const remaining = clock.remainingMs == null ? clock.remainingSeconds * 1000 : clock.remainingMs;
   return Math.max(0, Math.ceil((remaining - elapsed) / 1000));
 }
 
@@ -59,7 +60,7 @@ function tick(now = performance.now()) {
     const { snapshot, playAt } = queued.shift();
     show(snapshot, playAt, now);
   }
-  if (!current?.clock || disconnected) return;
+  if (!current || !current.clock || disconnected) return;
   const target = referenceSeconds(current.clock, now);
   if (transition && now < transition.until) return;
   if (!transition && shownSeconds != null && target != null && Math.abs(shownSeconds - target) > 1) {
@@ -75,9 +76,9 @@ function tick(now = performance.now()) {
 function queueSnapshot(snapshot, now = performance.now()) {
   const sample = snapshot.sampledAtMs;
   if (!Number.isFinite(sample) || (latestSample != null && sample < latestSample)) return;
-  clockOffset ??= now - sample;
+  if (clockOffset == null) clockOffset = now - sample;
   const playAt = sample + clockOffset + playbackDelay;
-  if (playAt < now - lateTolerance && current?.clock) {
+  if (playAt < now - lateTolerance && (current && current.clock)) {
     // A late packet must not shift the playback time of later, timely packets.
     disconnected = true;
     transition = { label: '正在同步时钟', until: now + transitionDuration };
@@ -88,7 +89,7 @@ function queueSnapshot(snapshot, now = performance.now()) {
 }
 
 function updateClock(snapshot, playAt, now) {
-  const previous = current?.clock;
+  const previous = current && current.clock;
   const clock = snapshot.clock;
   const sameStage = previous && clock && previous.battleId === clock.battleId &&
     previous.stageIndex === clock.stageIndex;
@@ -104,7 +105,7 @@ function updateClock(snapshot, playAt, now) {
       shownSeconds = target;
     } else if (shownSeconds != null && target != null && target !== shownSeconds &&
         (disconnected || target > shownSeconds || shownSeconds - target > 1)) {
-      const label = disconnected ? '正在同步时钟' : previous?.phase !== clock.phase
+      const label = disconnected ? '正在同步时钟' : (previous && previous.phase) !== clock.phase
         ? phases[clock.phase] : '时间已调整';
       transition = { label, until: now + transitionDuration };
     }
@@ -141,17 +142,18 @@ function show(snapshot, playAt, now) {
     return;
   }
   element('level').textContent = stageLabel(clock.current);
-  element('phase').textContent = clock.phase === 'RUNNING' && clock.current?.kind === 'BREAK' ? '休息中' : phases[clock.phase];
-  element('blinds').hidden = clock.current?.kind !== 'BLIND';
-  element('small').textContent = number(clock.current?.smallBlind);
-  element('big').textContent = number(clock.current?.bigBlind);
-  element('ante').textContent = number(clock.current?.ante);
+  const stage = clock.current;
+  element('phase').textContent = clock.phase === 'RUNNING' && (stage && stage.kind) === 'BREAK' ? '休息中' : phases[clock.phase];
+  element('blinds').hidden = (stage && stage.kind) !== 'BLIND';
+  element('small').textContent = number(stage && stage.smallBlind);
+  element('big').textContent = number(stage && stage.bigBlind);
+  element('ante').textContent = number(stage && stage.ante);
   const next = clock.next;
   let nextText = next ? stageLabel(next) + ' · ' + next.durationSeconds / 60 + ' 分钟' : '—';
-  if (next?.kind === 'BLIND') nextText += ' · ' + number(next.smallBlind) + ' / ' + number(next.bigBlind) + ' · Ante ' + number(next.ante);
+  if ((next && next.kind) === 'BLIND') nextText += ' · ' + number(next.smallBlind) + ' / ' + number(next.bigBlind) + ' · Ante ' + number(next.ante);
   element('next').textContent = '下一阶段  ' + nextText;
   ['remaining', 'entries', 'chips', 'average', 'rebuys', 'addOns'].forEach(key => {
-    element(key).textContent = number(snapshot.stats?.[key]);
+    element(key).textContent = number(snapshot.stats && snapshot.stats[key]);
   });
 }
 
@@ -203,6 +205,34 @@ async function readEvents(response) {
   }
 }
 
+// Some vendor WebViews provide XMLHttpRequest but no working fetch cancellation.
+function connectLegacy() {
+  if (stopped) return;
+  const xhr = new XMLHttpRequest();
+  stream = xhr;
+  xhr.open('GET', endpoint);
+  xhr.timeout = 6500;
+  xhr.setRequestHeader('X-Display-Token', token);
+  xhr.onload = () => {
+    if (xhr.status === 404) { invalid(); return; }
+    if (xhr.status === 200) {
+      try {
+        queueSnapshot(JSON.parse(xhr.responseText));
+      } catch (error) {
+        offline();
+      }
+    } else {
+      offline();
+    }
+    setTimeout(connectLegacy, 2000);
+  };
+  xhr.onerror = xhr.ontimeout = xhr.onabort = () => {
+    offline();
+    if (!stopped) setTimeout(connectLegacy, 2000);
+  };
+  xhr.send();
+}
+
 async function connect() {
   if (stopped) return;
   stream = new AbortController();
@@ -217,12 +247,12 @@ async function connect() {
     if (usePolling) {
       queueSnapshot(await response.json());
       pollSucceeded = true;
-    } else if (response.body?.getReader) {
+    } else if (response.body && response.body.getReader) {
       await readEvents(response);
     } else {
       usePolling = true;
     }
-  } catch {
+  } catch (error) {
     // Keep the last confirmed display until the server can be reached again.
   } finally {
     clearTimeout(watchdog);
@@ -239,7 +269,7 @@ async function keepAwake() {
     try {
       wakeLock = await navigator.wakeLock.request('screen');
       wakeLock.addEventListener('release', () => { wakeLock = undefined; });
-    } catch { /* The TV may manage its own sleep settings. */ }
+    } catch (error) { /* The TV may manage its own sleep settings. */ }
   }
 }
 
@@ -250,7 +280,7 @@ if (document.documentElement.requestFullscreen) {
       if (document.fullscreenElement) await document.exitFullscreen();
       else await document.documentElement.requestFullscreen();
       await keepAwake();
-    } catch { /* Some TVs provide fullscreen in browser settings. */ }
+    } catch (error) { /* Some TVs provide fullscreen in browser settings. */ }
   });
   document.addEventListener('fullscreenchange', () => {
     element('fullscreen').textContent = document.fullscreenElement ? '退出全屏' : '全屏';
@@ -258,8 +288,12 @@ if (document.documentElement.requestFullscreen) {
 }
 document.addEventListener('visibilitychange', keepAwake);
 window.addEventListener('hashchange', () => location.reload());
-window.addEventListener('offline', () => { offline(); stream?.abort(); });
+window.addEventListener('offline', () => { offline(); if (stream) stream.abort(); });
 setInterval(tick, 100);
 
-if (/^[A-Za-z0-9_-]{43}$/.test(token)) { connect(); keepAwake(); }
+if (/^[A-Za-z0-9_-]{43}$/.test(token)) {
+  if (useLegacyRequest) connectLegacy();
+  else connect();
+  keepAwake();
+}
 else invalid();

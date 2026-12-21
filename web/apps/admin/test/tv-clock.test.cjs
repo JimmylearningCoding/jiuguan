@@ -4,7 +4,7 @@ const { join } = require('node:path')
 const test = require('node:test')
 const vm = require('node:vm')
 
-function display() {
+function display(globals = {}) {
   const elements = new Map()
   const element = id => {
     if (!elements.has(id)) {
@@ -24,10 +24,11 @@ function display() {
     window: { addEventListener() {} },
     setInterval() {},
     clockTest: undefined,
+    ...globals,
   })
   const source = readFileSync(join(__dirname, '../public/tv-clock.js'), 'utf8')
-  vm.runInContext(source + '\nstopped = false; clockTest = { queueSnapshot, tick, offline };', context)
-  return { ...context.clockTest, time: element('time'), label: element('time-transition') }
+  vm.runInContext(source + '\nstopped = false; clockTest = { queueSnapshot, tick, offline, connectLegacy };', context)
+  return { ...context.clockTest, time: element('time'), label: element('time-transition'), location: element('location') }
 }
 
 const snapshot = (sampledAtMs, seconds, phase = 'RUNNING', revision = 1, stageIndex = 0) => ({
@@ -109,4 +110,40 @@ test('a late packet shows sync without increasing the delay for the next command
   assert.equal(tv.time.textContent, '00:07')
   tv.tick(8900)
   assert.equal(tv.time.textContent, '00:06')
+})
+
+test('legacy WebViews poll using the same token and render the delayed clock', () => {
+  const token = 'a'.repeat(43)
+  const requests = []
+  const scheduled = []
+  class Request {
+    open(method, url) { this.method = method; this.url = url }
+    setRequestHeader(name, value) { this.header = [name, value] }
+    send() { requests.push(this) }
+  }
+  const tv = display({
+    location: { hash: '#' + token },
+    XMLHttpRequest: Request,
+    performance: { now: () => 0 },
+    navigator: {},
+    setTimeout: (callback, delay) => scheduled.push({ callback, delay }),
+  })
+  assert.equal(requests.length, 1)
+  const request = requests[0]
+  assert.equal(request.method, 'GET')
+  assert.equal(request.url, '/api/v1/clock-display')
+  assert.deepEqual(request.header, ['X-Display-Token', token])
+  request.status = 200
+  request.responseText = JSON.stringify(snapshot(10000, 9))
+  request.onload()
+  tv.tick(2499)
+  assert.equal(tv.time.textContent, '')
+  tv.tick(2500)
+  assert.equal(tv.time.textContent, '00:09')
+  assert.equal(scheduled[0].delay, 2000)
+  scheduled[0].callback()
+  assert.equal(requests.length, 2)
+  requests[1].status = 404
+  requests[1].onload()
+  assert.equal(scheduled.length, 1)
 })

@@ -119,13 +119,6 @@ public class BattleClockDisplayService {
     }
 
     private Stats stats(long id, long tenant, long store, String snapshot) {
-        var counts = jdbc.queryForMap("""
-                SELECT COUNT(*) AS entries,
-                    COALESCE(SUM(CASE WHEN status IN (0,1) THEN 1 ELSE 0 END),0) AS remaining,
-                    COALESCE(SUM(rebuy_count),0) AS rebuys, COALESCE(SUM(add_on_count),0) AS addons
-                FROM bt_battle_player
-                WHERE battle_id=? AND tenant_id=? AND store_id=? AND deleted_at IS NULL AND status IN (0,1,2)
-                """, id, tenant, store);
         JsonNode config;
         try {
             config = json.readTree(snapshot).path("config");
@@ -135,9 +128,25 @@ public class BattleClockDisplayService {
         JsonNode chipsConfig = config.path("chipConfig");
         long initial = config.path("gameCard").isObject()
                 ? chipsConfig.path("initial").asLong() : config.path("startingChips").asLong();
+        boolean tiered = RebuySchedule.tiered(config);
+        String issued = tiered ? """
+                , COALESCE(SUM((SELECT SUM(CAST(JSON_UNQUOTE(JSON_EXTRACT(a.payload_json, '$.chipsAdded')) AS SIGNED))
+                    FROM bt_battle_action a
+                    WHERE a.tenant_id=p.tenant_id AND a.store_id=p.store_id AND a.battle_id=p.battle_id
+                      AND a.player_id=p.player_id AND a.action_type='REBUY' AND a.deleted_at IS NULL)),0) AS issued_rebuys
+                """ : "";
+        var counts = jdbc.queryForMap("""
+                SELECT COUNT(*) AS entries,
+                    COALESCE(SUM(CASE WHEN status IN (0,1) THEN 1 ELSE 0 END),0) AS remaining,
+                    COALESCE(SUM(rebuy_count),0) AS rebuys, COALESCE(SUM(add_on_count),0) AS addons
+                """ + issued + """
+                FROM bt_battle_player p
+                WHERE battle_id=? AND tenant_id=? AND store_id=? AND deleted_at IS NULL AND status IN (0,1,2)
+                """, id, tenant, store);
         long entries = num(counts, "entries"), remaining = num(counts, "remaining");
         long rebuys = num(counts, "rebuys"), addOns = num(counts, "addons");
-        long chips = entries * initial + rebuys * chipsConfig.path("rebuyChips").asLong()
+        long rebuyChips = tiered ? num(counts, "issued_rebuys") : rebuys * chipsConfig.path("rebuyChips").asLong();
+        long chips = entries * initial + rebuyChips
                 + addOns * chipsConfig.path("addOnChips").asLong();
         return new Stats(remaining, entries, chips, remaining == 0 ? null : chips / remaining, rebuys, addOns);
     }

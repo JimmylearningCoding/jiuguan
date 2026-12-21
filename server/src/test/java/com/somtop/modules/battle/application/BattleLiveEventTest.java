@@ -72,7 +72,7 @@ class BattleLiveEventTest {
     @AfterEach void tearDown() { TenantContext.clear(); }
 
     @Test void rebuyConsumesSnapshotCardsAndIssuesChipsAtOriginalSeat() {
-        service.rebuy(99L, "P06-TEST", 10L, "rebuy-once");
+        service.rebuy(99L, "P06-TEST", 10L, null, "rebuy-once");
         verify(assets).consumeItemForBiz(1L, 11L, 301L, 1006L, 2L, "BATTLE_REBUY", "BATTLE-99",
                 "battle:99:rebuy:301:1", "比赛 Rebuy 扣游戏卡");
         ArgumentCaptor<BattlePlayerEntity> saved = ArgumentCaptor.forClass(BattlePlayerEntity.class);
@@ -105,20 +105,20 @@ class BattleLiveEventTest {
         doThrow(new BusinessException(com.somtop.common.api.ErrorCode.BUSINESS_ERROR, "券卡余额不足"))
                 .when(assets).consumeItemForBiz(anyLong(), anyLong(), anyLong(), anyLong(), anyLong(),
                         anyString(), anyString(), anyString(), anyString());
-        assertThrows(BusinessException.class, () -> service.rebuy(99L, "P06-TEST", 10L, "not-enough"));
+        assertThrows(BusinessException.class, () -> service.rebuy(99L, "P06-TEST", 10L, null, "not-enough"));
         verify(entrants, never()).updateById(any(BattlePlayerEntity.class));
         verify(actions, never()).insert(any(BattleActionEntity.class));
         verify(assets, never()).createDebtForBiz(anyLong(), anyLong(), anyLong(), anyLong(), anyString(), anyString(), anyString());
     }
 
     @Test void rejectsWrongTableNonZeroChipsLimitCutoffAndSettledBattle() {
-        assertThrows(BusinessException.class, () -> service.rebuy(99L, "P06-TEST", 11L, "wrong-table"));
+        assertThrows(BusinessException.class, () -> service.rebuy(99L, "P06-TEST", 11L, null, "wrong-table"));
         entrant.chips = 1L;
-        assertThrows(BusinessException.class, () -> service.rebuy(99L, "P06-TEST", 10L, "not-zero"));
+        assertThrows(BusinessException.class, () -> service.rebuy(99L, "P06-TEST", 10L, null, "not-zero"));
         entrant.chips = 0L; entrant.rebuyCount = 2;
-        assertThrows(BusinessException.class, () -> service.rebuy(99L, "P06-TEST", 10L, "over-limit"));
+        assertThrows(BusinessException.class, () -> service.rebuy(99L, "P06-TEST", 10L, null, "over-limit"));
         entrant.rebuyCount = 0; battle.startTime = LocalDateTime.now().minusHours(3);
-        assertThrows(BusinessException.class, () -> service.rebuy(99L, "P06-TEST", 10L, "over-rebuy-cutoff"));
+        assertThrows(BusinessException.class, () -> service.rebuy(99L, "P06-TEST", 10L, null, "over-rebuy-cutoff"));
         assertThrows(BusinessException.class, () -> service.addOn(99L, "P06-TEST", 10L, "over-cutoff"));
         battle.startTime = LocalDateTime.now(); battle.status = 3;
         assertThrows(BusinessException.class, () -> service.addOn(99L, "P06-TEST", 10L, "settled"));
@@ -131,13 +131,13 @@ class BattleLiveEventTest {
         previous.battleId = 99L; previous.playerId = 301L; previous.actionType = "REBUY";
         previous.payloadJson = "{\"tableId\":10,\"seatNo\":4,\"assignmentId\":77}";
         when(actions.findByIdem("same-key")).thenReturn(previous);
-        service.rebuy(99L, "P06-TEST", 10L, "same-key");
+        service.rebuy(99L, "P06-TEST", 10L, null, "same-key");
         verify(tableAssignments).requireLiveTableAccess(99L, 10L, 301L, "REBUY");
         verify(assets, never()).consumeItemForBiz(anyLong(), anyLong(), anyLong(), anyLong(), anyLong(),
                 anyString(), anyString(), anyString(), anyString());
         verify(entrants, never()).updateById(any(BattlePlayerEntity.class));
         previous.playerId = 999L;
-        assertThrows(BusinessException.class, () -> service.rebuy(99L, "P06-TEST", 10L, "same-key"));
+        assertThrows(BusinessException.class, () -> service.rebuy(99L, "P06-TEST", 10L, null, "same-key"));
     }
 
     @Test void zeroChipsKeepsSeatAndExplicitDropReleasesIt() {

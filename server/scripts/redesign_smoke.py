@@ -37,7 +37,7 @@ def main():
     s,x=call(a,'GET','/api/v1/admin/dashboard',token=at); check('dashboard',s==200 and 'revenueCent' in x['data'] and 'settings' in x['data'],str(x))
     s,x=call(a,'PUT','/api/v1/admin/store-settings',{'rebuyLimit':1},at); check('settings save',s==200 and x['data']['rebuyLimit']==1,str(x))
     s,x=call(a,'PUT','/api/v1/admin/store-logo',{'logoUrl':''},at); check('logo save',s==200,str(x))
-    s,x=call(a,'POST','/api/v1/notices',{'title':'重构冒烟公告','type':'NORMAL','body':'用于验证','sort':1,'enabled':True},at); check('notice create',s==200,str(x)); nid=x['data']['id']
+    s,x=call(a,'POST','/api/v1/notices',{'title':'重构冒烟公告','type':'NORMAL','body':'用于验证','imgUrl':'/uploads/notice-smoke.png','sort':1,'enabled':True},at); check('notice create',s==200,str(x)); nid=x['data']['id']
     s,x=call(a,'GET','/api/v1/admin/work-logs',token=at); check('work logs',s==200 and isinstance(x['data'],list),str(x))
     s,x=call(a,'GET','/api/v1/rank/overview',token=at); check('rank overview',s==200 and len(x['data']['rankings'])>=1,str(x))
     check('ranking tierName','tierName' in x['data']['rankings'][0],str(x))
