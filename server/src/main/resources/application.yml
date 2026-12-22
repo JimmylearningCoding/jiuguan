@@ -58,11 +58,12 @@ somtop:
     allowed-origins: https://manager.example.com,https://dlr.example.com,https://huc.example.com,https://platform.example.com
   features:
     group-buy: false
-    online-pay: false
+    online-pay: ${ONLINE_PAY_ENABLED:false}
   payment:
     provider: ${PAYMENT_PROVIDER:none}
     notify-url: ${PAYMENT_NOTIFY_URL:}
     return-url: ${PAYMENT_RETURN_URL:}
+    mock-customer-ids: ${PAYMENT_MOCK_CUSTOMER_IDS:}
   h5:
     base-url: ${H5_BASE_URL:http://localhost:5276}
   qr:
