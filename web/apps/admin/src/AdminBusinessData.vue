@@ -24,7 +24,7 @@ const filterScopeActive=computed(()=>data.value.playerFilter?.mode==='PLAYER')
 const filterScopeText=computed(()=>{ const f=data.value.playerFilter; if(!f || f.mode!=='PLAYER') return '全部玩家'; const parts:string[]=[]; if(f.sid) parts.push(`SID ${f.sid}`); if(f.nickname) parts.push(f.nickname); return parts.join(' · ') || '指定玩家' })
 const time=(s:any)=>s?String(s).replace('T',' ').slice(0,16):'—'
 const fundBizLabel=(t:any)=>({RECHARGE:'充值',PAYMENT:'收款',REFUND:'退款'} as Record<string,string>)[t]||t||'—'
-const methodLabel=(m:any)=>({CASH:'现金',POS_CARD:'POS 刷卡',POS_QR:'POS 扫码',TRANSFER:'转账',BALANCE:'余额',TICKET:'旧券',DEBT:'欠费',COMP:'免单'} as Record<string,string>)[m]||m||'—'
+const methodLabel=(m:any)=>({CASH:'现金',POS_CARD:'POS 刷卡',POS_QR:'POS 扫码',TRANSFER:'转账',LAKALA:'拉卡拉',MOCK:'模拟支付',BALANCE:'余额',TICKET:'旧券',DEBT:'欠费',COMP:'免单'} as Record<string,string>)[m]||m||'—'
 const fundStatus=(s:any)=>({0:'待确认',1:'已确认',2:'已作废',3:'已退款'} as Record<string,string>)[String(Number(s))]||'—'
 const assetLogQty=(type:any,qty:any)=>{ const n=Number(qty)||0; const sign=n>0?'+':''; return type==='DRINK_CARD' ? `${sign}${(n/1000).toFixed(1)} 张` : type==='GAME_CARD' ? `${sign}${num(n)} 张` : `${sign}${num(n)}` }
 const maxTrend=computed(()=>Math.max(1,...(data.value.trend||[]).map((x:any)=>Math.max(Number(x.receiptsCent)||0,Number(x.consumptionCent)||0))))

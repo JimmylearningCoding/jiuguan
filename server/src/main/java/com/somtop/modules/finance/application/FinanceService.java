@@ -164,6 +164,8 @@ public class FinanceService {
             case "TICKET" -> "券卡";
             case "DEBT" -> "欠费";
             case "COMP" -> "免单";
+            case "LAKALA" -> "拉卡拉";
+            case "MOCK" -> "模拟支付";
             default -> "其他方式";
         };
     }

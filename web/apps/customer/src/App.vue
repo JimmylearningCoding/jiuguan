@@ -88,6 +88,12 @@ function openRebuyMenu() {
 }
 const cartOpen = ref(false)
 const servicePackageOpen = ref<any>(null)
+const onlinePayment = ref<{enabled:boolean, provider:string|null, mock:boolean}>({ enabled:false, provider:null, mock:false })
+const onlinePaymentSession = ref<any>(null)
+const onlinePaymentTitle = ref('')
+const onlinePaymentBusy = ref(false)
+const onlinePaymentRefreshing = ref(false)
+let onlinePaymentTimer: ReturnType<typeof setInterval> | undefined
 const serviceRefreshing = ref(false)
 const joining = ref(false)
 const cart = ref<any[]>([])
@@ -509,6 +515,9 @@ function resetPrivateData() {
   activeCategory.value = null; deliveryPosition.value = ''; orderRemark.value = ''; orderKey.value = ''; submittingOrder.value = false
   battleDetail.value = null; battleOpen.value = false; battleStatusOpen.value = false; packageMenuOpen.value = false; seatResult.value = null; activeTableId.value = null
   drinkCardShortageOpen.value = false; seatRemovalNotice.value = null
+  onlinePayment.value = { enabled:false, provider:null, mock:false }; onlinePaymentSession.value = null; onlinePaymentTitle.value = ''
+  onlinePaymentBusy.value = false; onlinePaymentRefreshing.value = false
+  stopOnlinePaymentPolling()
   setCurrentSeat(null); boundBooth.value = null
   tab.value = 'home'
 }
@@ -546,6 +555,7 @@ async function boot() {
     storeId.value = Number(me.value.storeId)
     localStorage.setItem('somtop.customer.storeId', String(storeId.value))
     await Promise.all([loadHome(), loadRankings(), loadRank(), loadOrders(), loadCatalog(), loadAssets(), loadStores(), loadPackages(), loadCurrentSeat(), loadDeliveryLocations()])
+    await loadOnlinePaymentAvailability()
     if (!await syncBattleRoute()) return false
     const roomId = Number(initialParams.get('roomId') || 0)
     const seatNo = Number(initialParams.get('seatNo') || 0)
@@ -614,6 +624,90 @@ async function refreshService() {
   } catch (e) { fail(e) } finally { serviceRefreshing.value = false }
 }
 function openServicePackage(p: any) { error.value = ''; servicePackageOpen.value = p }
+
+async function loadOnlinePaymentAvailability() {
+  if (!token.value) { onlinePayment.value = { enabled:false, provider:null, mock:false }; return }
+  try {
+    onlinePayment.value = await get<any>('/v1/customer/online-payments/availability')
+  } catch {
+    onlinePayment.value = { enabled:false, provider:null, mock:false }
+  }
+}
+function stopOnlinePaymentPolling() {
+  if (onlinePaymentTimer) { clearInterval(onlinePaymentTimer); onlinePaymentTimer = undefined }
+}
+async function refreshOnlinePaymentStatus(silent = false) {
+  const p = onlinePaymentSession.value
+  if (!p || onlinePaymentRefreshing.value) return
+  onlinePaymentRefreshing.value = true
+  try {
+    const latest = await get<any>(`/v1/customer/online-payments/${p.id}`)
+    onlinePaymentSession.value = latest
+    if (latest.status === 'PAID' && latest.fulfillStatus === 'FULFILLED') {
+      stopOnlinePaymentPolling()
+      await Promise.all([loadHome(), loadAssets(), loadOrders(), loadPackages()])
+      if (!silent) ok('支付成功，套餐权益已到账')
+    } else if (latest.status === 'CLOSED' || latest.status === 'FAILED') {
+      stopOnlinePaymentPolling()
+    }
+  } catch (e) { if (!silent) fail(e) } finally { onlinePaymentRefreshing.value = false }
+}
+function startOnlinePaymentPolling() {
+  stopOnlinePaymentPolling()
+  onlinePaymentTimer = setInterval(() => {
+    if (document.hidden || !onlinePaymentSession.value) return
+    if (['PAID', 'CLOSED', 'FAILED'].includes(onlinePaymentSession.value.status) && onlinePaymentSession.value.fulfillStatus === 'FULFILLED') return
+    void refreshOnlinePaymentStatus(true)
+  }, 2000)
+}
+async function startOnlinePackagePayment() {
+  const p = servicePackageOpen.value
+  if (!p || onlinePaymentBusy.value || !onlinePayment.value.enabled) return
+  error.value = ''
+  onlinePaymentBusy.value = true
+  try {
+    const res = await http.post<ApiResult<any>>('/v1/customer/online-payments/packages', { packageId: p.id },
+      { headers: { 'Idempotency-Key': newUuid() } })
+    if (res.code !== 0) throw new Error(res.message)
+    onlinePaymentTitle.value = p.name
+    onlinePaymentSession.value = res.data
+    servicePackageOpen.value = null
+    if (res.data.provider !== 'mock' && res.data.payUrl) {
+      window.location.assign(res.data.payUrl)
+      return
+    }
+    startOnlinePaymentPolling()
+  } catch (e) { fail(e) } finally { onlinePaymentBusy.value = false }
+}
+async function mockOnlinePayment() {
+  const p = onlinePaymentSession.value
+  if (!p || p.provider !== 'mock' || onlinePaymentBusy.value) return
+  onlinePaymentBusy.value = true
+  try {
+    const res = await http.post<ApiResult<any>>(`/v1/customer/online-payments/${p.id}/mock-pay`)
+    if (res.code !== 0) throw new Error(res.message)
+    onlinePaymentSession.value = res.data
+    await refreshOnlinePaymentStatus(true)
+  } catch (e) { fail(e) } finally { onlinePaymentBusy.value = false }
+}
+function openOnlinePaymentPayUrl() {
+  const url = onlinePaymentSession.value?.payUrl
+  if (url) window.location.assign(url)
+}
+function closeOnlinePayment() {
+  stopOnlinePaymentPolling()
+  onlinePaymentSession.value = null
+  onlinePaymentTitle.value = ''
+}
+function onlinePaymentStatusText(p: any) {
+  if (!p) return ''
+  if (p.status === 'CREATED') return '等待支付'
+  if (p.status === 'CLOSED') return '支付已关闭'
+  if (p.status === 'FAILED') return '支付失败'
+  if (p.status === 'PAID' && p.fulfillStatus === 'FULFILLED') return '支付成功，权益已到账'
+  if (p.status === 'PAID') return '支付成功，权益发放中'
+  return '处理中'
+}
 async function copyServicePackage() {
   const p = servicePackageOpen.value
   if (!p) return
@@ -1138,6 +1232,7 @@ onMounted(async () => {
   } catch (e) { fail(e) }
 })
 onBeforeUnmount(() => {
+  stopOnlinePaymentPolling()
   if (seatClockTimer) clearInterval(seatClockTimer)
   if (currentSeatTimer) clearInterval(currentSeatTimer)
   if (smsTimer) clearInterval(smsTimer)
@@ -1469,9 +1564,24 @@ onBeforeUnmount(() => {
         </div>
         <div><h2>{{ servicePackageOpen.name }}</h2><p>{{ packageSummary(servicePackageOpen) }}</p><b class="service-price">{{ money(servicePackageOpen.priceCent) }}</b></div>
       </div>
-      <p class="muted">套餐需向荷官报名称，由荷官完成 POS 收款并发放游戏卡和酒卡；这里不会直接扣款或自动下单。</p>
+      <p class="muted" v-if="onlinePayment.enabled">可选择在线支付，支付成功后游戏卡和酒卡自动到账；也可到店由荷官确认 POS 收款。</p>
+      <p class="muted" v-else>套餐需向荷官报名称，由荷官完成 POS 收款并发放游戏卡和酒卡；这里不会直接扣款或自动下单。</p>
       <div class="service-package-bags"><span>当前游戏卡 <b>{{ myAssets.gameCardQty ?? 0 }} 张</b></span><span>当前酒卡 <b>{{ ((myAssets.drinkCardUnits || 0) / 1000).toFixed(1) }} 张</b></span></div>
-      <button type="button" class="c-primary" @click="copyServicePackage">复制套餐名称</button>
+      <button v-if="onlinePayment.enabled" type="button" class="c-primary" :disabled="onlinePaymentBusy" @click="startOnlinePackagePayment">{{ onlinePaymentBusy ? '正在创建支付…' : `在线支付 ${money(servicePackageOpen.priceCent)}` }}</button>
+      <button type="button" class="c-primary" :class="{ghost:onlinePayment.enabled}" @click="copyServicePackage">{{ onlinePayment.enabled ? '到店由荷官收款' : '复制套餐名称' }}</button>
+    </div></div>
+
+    <div v-if="onlinePaymentSession" class="c-modal-bg online-payment-bg" @click.self="closeOnlinePayment"><div class="c-modal online-payment-modal" role="dialog" aria-modal="true" aria-labelledby="online-payment-title">
+      <div class="c-row"><h3 id="online-payment-title">在线支付</h3><button type="button" class="st-btn ghost sm" @click="closeOnlinePayment">关闭</button></div>
+      <div v-if="onlinePaymentTitle" class="online-payment-summary"><b>{{ onlinePaymentTitle }}</b><span>{{ money(onlinePaymentSession.amountCent) }}</span></div>
+      <p class="online-payment-state">{{ onlinePaymentStatusText(onlinePaymentSession) }}</p>
+      <p v-if="onlinePaymentSession.status==='CREATED'" class="muted">订单已创建，请在支付页面完成付款。页面关闭后可重新进入套餐购买，不要重复付款。</p>
+      <p v-if="onlinePaymentSession.status==='PAID' && onlinePaymentSession.fulfillStatus!=='FULFILLED'" class="muted">支付已确认，权益正在发放，稍后会显示到账结果。</p>
+      <p v-if="onlinePaymentSession.status==='PAID' && onlinePaymentSession.fulfillStatus==='FULFILLED'" class="online-payment-success">支付成功，游戏卡和酒卡已到账。</p>
+      <p v-if="onlinePaymentSession.provider==='mock' && onlinePaymentSession.status==='CREATED'" class="muted">当前为本地模拟支付渠道，仅开发/测试环境可用。</p>
+      <button v-if="onlinePaymentSession.provider==='mock' && onlinePaymentSession.status==='CREATED'" type="button" class="c-primary" :disabled="onlinePaymentBusy" @click="mockOnlinePayment">{{ onlinePaymentBusy ? '处理中…' : '模拟支付成功' }}</button>
+      <button v-if="onlinePaymentSession.provider!=='mock' && onlinePaymentSession.status==='CREATED' && onlinePaymentSession.payUrl" type="button" class="c-primary" @click="openOnlinePaymentPayUrl">前往支付</button>
+      <button type="button" class="c-primary" :class="{ghost:onlinePaymentSession.status==='CREATED'}" :disabled="onlinePaymentRefreshing" @click="refreshOnlinePaymentStatus()">{{ onlinePaymentRefreshing ? '查询中…' : '刷新支付状态' }}</button>
     </div></div>
 
     <div v-if="noBattleOpen" class="c-modal-bg no-battle-bg" @click.self="closeNoBattle"><div class="c-modal no-battle-modal" role="dialog" aria-modal="true" aria-labelledby="no-battle-title">
@@ -1583,6 +1693,8 @@ onBeforeUnmount(() => {
 .battle-menu-button{width:100%;min-height:48px;margin:8px 0;border:1px solid #8c6a3b;border-radius:8px;background:#241a11;color:#f0c77e;font-size:13px;font-weight:700;display:flex;align-items:center;justify-content:space-between;padding:0 14px}.battle-menu-button span{font-size:24px;font-weight:400}.package-menu-bg{z-index:42}.package-menu-modal{box-sizing:border-box;max-height:calc(100dvh - 48px);padding-bottom:calc(20px + env(safe-area-inset-bottom,0px))}.package-menu-item{width:100%;min-height:68px;display:flex;align-items:center;justify-content:space-between;gap:10px;text-align:left;margin-top:10px;padding:12px;border:1px solid #5a4a30;border-radius:9px;background:#1b1510;color:#f0e0c8}.package-menu-item.chosen{border-color:#d5ad74;background:#2b1d11}.package-menu-item b,.package-menu-item small{display:block}.package-menu-item b{font-size:13px}.package-menu-item small{margin-top:5px;color:#b7a58d;font-size:10px}.package-menu-item strong{white-space:nowrap;color:#f1cf78;font-size:13px}
 .battle-seat.playing{border-color:#4caf73;background:linear-gradient(180deg,#142b20,#0b1510);box-shadow:0 0 0 1px #3b8e5d,0 0 16px #36b86b55}.battle-seat-playing-dot{width:9px;height:9px;border-radius:50%;background:#62d988;box-shadow:0 0 0 2px #102218,0 0 8px #62d988;flex:none}.battle-seat-playing-text{color:#79dea0;font-size:8px;line-height:1}
 .current-battle-float{position:fixed!important;right:max(12px,calc((100vw - 430px)/2 + 12px));bottom:calc(84px + env(safe-area-inset-bottom,0px));z-index:20!important;display:flex;flex-direction:column;gap:2px;align-items:flex-start;max-width:min(210px,55vw);padding:10px 13px;border:1px solid #d5ad74;border-radius:12px;background:#241b11;color:#f1cf78;box-shadow:0 8px 24px #000a;text-align:left}.current-battle-float b{font-size:12px}.current-battle-float small{font-size:10px;color:#c8b89c;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+
+.online-payment-summary{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:12px 0 4px;color:#e8d6bb}.online-payment-summary span{color:#f1cf78;font-weight:700}.online-payment-state{margin:10px 0 4px;font-size:16px;font-weight:700;color:#f1cf78}.online-payment-success{color:#8fd09c;font-weight:700}.online-payment-modal .c-primary{margin-top:10px}
 </style>
 <style scoped>
 .prompt-overlay{z-index:100;align-items:center;padding:20px;box-sizing:border-box}

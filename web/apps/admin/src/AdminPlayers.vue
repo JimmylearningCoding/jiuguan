@@ -51,7 +51,7 @@ const playerSid = computed(() => assets.value?.player?.sid || '')
 function txKind(row:any) {
   if(row.kind==='PAYMENT') return '收款'
   if(row.kind==='REFUND') return '退款'
-  return row.deliveryType==='PACKAGE_POS' ? '套餐消费' : row.deliveryType==='DRINK_CARD' ? '酒水消费' : '订单消费'
+  return row.deliveryType==='PACKAGE_POS' || row.deliveryType==='PACKAGE_ONLINE' ? '套餐消费' : row.deliveryType==='DRINK_CARD' ? '酒水消费' : '订单消费'
 }
 function txStatus(row:any) {
   if(row.kind==='PAYMENT') return ({0:'待确认',1:'已确认',2:'已作废',3:'已退款'} as any)[row.status] || '—'
@@ -59,7 +59,7 @@ function txStatus(row:any) {
   return ({0:'待处理',1:'配送中',2:'已完成',3:'已关闭',4:'已退款'} as any)[row.status] || '—'
 }
 function txAmount(row:any) { const n=Number(row.amountCent||0); return `${n<0?'-':''}${money(Math.abs(n))}` }
-function txMethod(row:any) { return row.method || (row.deliveryType==='PACKAGE_POS' ? 'POS' : row.deliveryType==='DRINK_CARD' ? '酒卡' : '—') }
+function txMethod(row:any) { const m = row.method ? ({LAKALA:'在线支付',MOCK:'模拟支付'} as any)[row.method] || row.method : ''; return m || (row.deliveryType==='PACKAGE_POS' ? 'POS' : row.deliveryType==='PACKAGE_ONLINE' ? '在线支付' : row.deliveryType==='DRINK_CARD' ? '酒卡' : '—') }
 async function loadList(reset = false) {
   if (reset) listPage.value = 1
   err.value=''; loading.value=true

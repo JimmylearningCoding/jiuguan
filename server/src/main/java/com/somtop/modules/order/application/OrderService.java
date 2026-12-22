@@ -1,5 +1,6 @@
 package com.somtop.modules.order.application;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.somtop.common.api.ErrorCode;
@@ -174,7 +175,7 @@ public class OrderService {
     @Transactional
     public OrderDetailVO createForStaff(CreateOrderRequest req, String idemKey) {
         PlayerEntity player = requirePlayer(req.playerSid());
-        return create(player, req, idemKey, false, false);
+        return create(player, req, idemKey, false, false, null);
     }
 
     @Transactional
@@ -184,7 +185,7 @@ public class OrderService {
         // 同一顾客的下单串行化：并发重试等待首笔事务提交后读取原单，避免唯一键竞争变成 500。
         PlayerEntity player = playerMapper.lockByCustomer(TenantContext.tenantId(), TenantContext.storeId(), customerId);
         if (player == null) throw new BusinessException(ErrorCode.NOT_FOUND, "资产尚未开通，请联系门店");
-        return create(player, req, "drink:" + customerId + ":" + idemKey, false, true);
+        return create(player, req, "drink:" + customerId + ":" + idemKey, false, true, null);
     }
 
     public List<Map<String, Object>> availablePackages() {
@@ -206,6 +207,55 @@ public class OrderService {
                     "drinkCardItemId", drink.compItemId, "drinkCardQty", drink.quantity));
         }
         return result;
+    }
+
+    /** 顾客在 H5 创建待在线支付的套餐订单；此时不收款、不发卡。 */
+    @Transactional
+    public OrderDetailVO createOnlinePackageOrder(Long customerId, Long packageId, String idemKey) {
+        requireIdem(idemKey);
+        if (idemKey.length() > 40) throw new BusinessException(ErrorCode.BAD_REQUEST, "在线支付幂等键不能超过 40 个字符");
+        PlayerEntity player = playerMapper.lockByCustomer(TenantContext.tenantId(), TenantContext.storeId(), customerId);
+        if (player == null) throw new BusinessException(ErrorCode.NOT_FOUND, "资产尚未开通，请联系门店");
+        ItemEntity pkgItem = catalogItemMapper.findOne(packageId, TenantContext.tenantId(), TenantContext.storeId());
+        if (pkgItem == null || !"PACKAGE".equals(pkgItem.itemType) || pkgItem.sellStatus == null || pkgItem.sellStatus != 1)
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "套餐未启用或不存在");
+        availablePackages().stream().filter(p -> Objects.equals(p.get("id"), packageId)).findFirst()
+                .orElseThrow(() -> new BusinessException(ErrorCode.BUSINESS_ERROR, "套餐未启用或配置不完整"));
+        SkuEntity sku = skuMapper.listByItem(TenantContext.tenantId(), TenantContext.storeId(), packageId).get(0);
+        return create(player, new CreateOrderRequest(player.sid, List.of(new ItemInput(packageId, sku.id, 1)),
+                "PACKAGE_ONLINE", null, "在线支付套餐"), "online:" + customerId + ":" + idemKey, true, false, "PACKAGE_ONLINE");
+    }
+
+    /** 在线支付到账后发放套餐权益并完成订单；重复调用是幂等的。 */
+    @Transactional
+    public void fulfillOnlinePackageOrder(Long orderId, Long onlinePaymentId) {
+        OrderEntity order = lock(orderId);
+        if (order == null) throw new BusinessException(ErrorCode.NOT_FOUND, "订单不存在");
+        if (!"PACKAGE_ONLINE".equals(order.deliveryType)) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "不是在线支付套餐订单");
+        if (order.status == 2) return;
+        if (order.status != 0) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "在线支付订单状态异常");
+        long paid = paymentMapper.paid(order.tenantId, order.storeId, order.id);
+        if (paid < order.totalCent) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "在线支付订单未收款");
+        List<OrderItemEntity> lines = itemMapper.listByOrder(order.tenantId, order.storeId, order.id);
+        if (lines.size() != 1) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "在线支付套餐订单明细异常");
+        OrderItemEntity line = lines.get(0);
+        List<ComponentSnapshot> components = snapshotComponents(line);
+        if (components.isEmpty()) {
+            List<ComponentEntity> current = componentMapper.listByPackage(order.tenantId, order.storeId, line.itemId);
+            components = current.stream().map(c -> new ComponentSnapshot(c.compItemId, c.compType, c.quantity, c.expireDays)).toList();
+        }
+        ComponentSnapshot game = components.stream().filter(c -> "GAME_CARD".equals(c.compType)).findFirst().orElse(null);
+        ComponentSnapshot drink = components.stream().filter(c -> "DRINK_CARD".equals(c.compType)).findFirst().orElse(null);
+        if (game == null || drink == null || game.quantity() == null || game.quantity() <= 0 || drink.quantity() == null || drink.quantity() <= 0)
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "套餐权益快照不完整");
+        String prefix = "online:" + onlinePaymentId;
+        assetService.grantItemForBiz(order.tenantId, order.storeId, order.playerId, game.compItemId(), game.quantity(),
+                "PACKAGE", "ORDER-" + order.id, prefix + ":game", "在线支付套餐游戏卡入账", null);
+        assetService.grantItemForBiz(order.tenantId, order.storeId, order.playerId, drink.compItemId(), drink.quantity() * 1000L,
+                "PACKAGE", "ORDER-" + order.id, prefix + ":drink", "在线支付套餐酒卡入账", null);
+        order.status = 2; order.completedAt = LocalDateTime.now(); order.handlerId = null;
+        orderMapper.updateById(order);
+        auditService.record("ORDER_ONLINE_FULFILL", "ORDER", order.id, 1, Map.of("onlinePaymentId", onlinePaymentId));
     }
 
     @Transactional
@@ -236,7 +286,7 @@ public class OrderService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.BUSINESS_ERROR, "套餐未启用或配置不完整"));
         SkuEntity sku = skuMapper.listByItem(TenantContext.tenantId(), TenantContext.storeId(), req.packageId()).get(0);
         OrderDetailVO created = create(player, new CreateOrderRequest(player.sid,
-                List.of(new ItemInput(req.packageId(), sku.id, 1)), "PACKAGE_POS", null, "POS 已收款后荷官确认套餐"), key, true, false);
+                List.of(new ItemInput(req.packageId(), sku.id, 1)), "PACKAGE_POS", null, "POS 已收款后荷官确认套餐"), key, true, false, "PACKAGE_POS");
         if (!created.order().playerId().equals(player.id) || created.items().size() != 1
                 || !created.items().get(0).itemId().equals(req.packageId())) {
             throw new BusinessException(ErrorCode.IDEMPOTENT_CONFLICT, "幂等键已用于其他套餐或顾客");
@@ -253,12 +303,12 @@ public class OrderService {
     }
 
     private OrderDetailVO create(PlayerEntity player, CreateOrderRequest req, String idemKey,
-                                 boolean packageConfirmed, boolean drinkOrder) {
+                                 boolean packageConfirmed, boolean drinkOrder, String packageType) {
         requireIdem(idemKey);
         if (req.items() == null || req.items().isEmpty()) throw new BusinessException(ErrorCode.BAD_REQUEST, "订单不能为空");
         if (req.items().size() > 20) throw new BusinessException(ErrorCode.BAD_REQUEST, "单笔订单最多 20 行商品");
         OrderEntity previous = orderMapper.findByIdem(idemKey);
-        if (previous != null) return repeatCreate(previous, player, req, packageConfirmed, drinkOrder);
+        if (previous != null) return repeatCreate(previous, player, req, packageConfirmed, drinkOrder, packageType);
         long total = 0, drinkUnits = 0;
         Long drinkCardItemId = null;
         List<ItemSnapshot> snapshots = new ArrayList<>();
@@ -310,14 +360,15 @@ public class OrderService {
             }
             snapshots.add(new ItemSnapshot(item.id, sku == null ? null : sku.id, item.name, item.itemType, item.unit,
                     in.quantity(), price, sku == null ? null : sku.skuCode,
-                    drinkOrder ? sku.drinkCardItemId : null, drinkOrder ? sku.unitsPrice : 0));
+                    drinkOrder ? sku.drinkCardItemId : null, drinkOrder ? sku.unitsPrice : 0,
+                    "PACKAGE".equals(item.itemType) ? componentSnapshots(item) : List.of()));
         }
         OrderEntity order = new OrderEntity();
         order.tenantId = TenantContext.tenantId(); order.storeId = TenantContext.storeId();
         order.playerId = player.id; order.status = drinkOrder ? 1 : 0; order.totalCent = total;
         order.drinkCardItemId = drinkCardItemId; order.drinkCardUnits = drinkUnits;
         Map<String, Object> seat = drinkOrder ? customerAppService.currentSeat() : Map.of();
-        order.deliveryType = drinkOrder ? "DRINK_CARD" : req.deliveryType();
+        order.deliveryType = drinkOrder ? "DRINK_CARD" : (packageConfirmed && packageType != null ? packageType : req.deliveryType());
         order.deliveryPosition = drinkOrder ? drinkDeliveryPosition(req, seat) : req.deliveryPosition();
         if (seat != null && !seat.isEmpty()) {
             order.deliveryBattleId = ((Number) seat.get("battleId")).longValue();
@@ -329,7 +380,7 @@ public class OrderService {
         catch (DuplicateKeyException e) {
             OrderEntity concurrent = orderMapper.findByIdem(idemKey);
             if (concurrent == null) throw e;
-            return repeatCreate(concurrent, player, req, packageConfirmed, drinkOrder);
+            return repeatCreate(concurrent, player, req, packageConfirmed, drinkOrder, packageType);
         }
         for (ItemSnapshot s : snapshots) {
             OrderItemEntity oi = new OrderItemEntity();
@@ -365,14 +416,14 @@ public class OrderService {
     }
 
     private OrderDetailVO repeatCreate(OrderEntity previous, PlayerEntity player, CreateOrderRequest req,
-                                       boolean packageConfirmed, boolean drinkOrder) {
-        String expectedType = drinkOrder ? "DRINK_CARD" : packageConfirmed ? "PACKAGE_POS" : previous.deliveryType;
+                                       boolean packageConfirmed, boolean drinkOrder, String packageType) {
+        String expectedType = drinkOrder ? "DRINK_CARD" : packageConfirmed ? packageType : previous.deliveryType;
         if (!previous.tenantId.equals(TenantContext.tenantId()) || !previous.storeId.equals(TenantContext.storeId())
                 || !previous.playerId.equals(player.id) || !Objects.equals(expectedType, previous.deliveryType)
                 || (drinkOrder && !"DRINK_CARD".equals(previous.deliveryType))
                 || (!drinkOrder && !packageConfirmed
-                    && ("DRINK_CARD".equals(previous.deliveryType) || "PACKAGE_POS".equals(previous.deliveryType)))
-                || (!drinkOrder && packageConfirmed && !"PACKAGE_POS".equals(previous.deliveryType))) {
+                    && ("DRINK_CARD".equals(previous.deliveryType) || "PACKAGE_POS".equals(previous.deliveryType) || "PACKAGE_ONLINE".equals(previous.deliveryType)))
+                || (!drinkOrder && packageConfirmed && !Objects.equals(expectedType, previous.deliveryType))) {
             throw new BusinessException(ErrorCode.IDEMPOTENT_CONFLICT, "幂等键已用于其他顾客或订单类型");
         }
         OrderDetailVO old = detail(previous.id);
@@ -399,6 +450,9 @@ public class OrderService {
                 .anyMatch(line -> isProductLine(line, order));
         if ("DRINK_CARD".equals(order.deliveryType) || hasProduct) {
             throw new BusinessException(ErrorCode.BUSINESS_ERROR, "饮品仅支持酒卡核销，禁止现金/POS/钱包/欠费等收款");
+        }
+        if ("PACKAGE_ONLINE".equals(order.deliveryType)) {
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "在线支付订单由支付成功通知自动入账，不能手工收款");
         }
         if (paymentMapper.findByIdem(idemKey) != null) return detail(id);
         if (order.status == 3 || order.status == 4) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "订单已关闭/退款");
@@ -446,6 +500,9 @@ public class OrderService {
         OrderEntity order = lock(id);
         if (order.status == 2) return detail(id);
         if (order.status == 3 || order.status == 4) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "订单已关闭/退款");
+        if ("PACKAGE_ONLINE".equals(order.deliveryType)) {
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "在线支付订单由系统自动发放权益，不能手工确认送达");
+        }
         boolean drink = "DRINK_CARD".equals(order.deliveryType);
         if (drink && (order.status != 1 || order.drinkCardUnits == null || order.drinkCardUnits <= 0)) {
             throw new BusinessException(ErrorCode.BUSINESS_ERROR, "酒卡核销状态不完整，不能交付");
@@ -466,6 +523,7 @@ public class OrderService {
         requireIdem(idemKey);
         OrderEntity order = lock(id);
         if ("PACKAGE_POS".equals(order.deliveryType)) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "套餐退款及返卡规则待确认，请联系管理员处理");
+        if ("PACKAGE_ONLINE".equals(order.deliveryType)) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "在线套餐退款及返卡规则待确认，请联系管理员处理");
         if ("DRINK_CARD".equals(order.deliveryType)) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "饮品取消、返卡及有效期规则待商家确认，当前不允许自动取消或返卡");
         if (order.status == 3 || order.status == 4) return detail(id);
         long paid = paymentMapper.paid(order.tenantId, order.storeId, order.id);
@@ -486,6 +544,7 @@ public class OrderService {
         if (refundMapper.findByIdem(idemKey) != null) return detail(id);
         OrderEntity order = lock(id);
         if ("PACKAGE_POS".equals(order.deliveryType)) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "套餐退款及返卡规则待确认，请联系管理员处理");
+        if ("PACKAGE_ONLINE".equals(order.deliveryType)) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "在线套餐退款及返卡规则待确认，请联系管理员处理");
         if ("DRINK_CARD".equals(order.deliveryType)) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "饮品取消、返卡及有效期规则待商家确认，禁止现金退款或自动返卡");
         long paid = paymentMapper.paid(order.tenantId, order.storeId, order.id);
         long refunded = refundMapper.refunded(order.tenantId, order.storeId, order.id);
@@ -583,7 +642,29 @@ public class OrderService {
                 v.handlerId, v.handlerName, v.handlerUsername);
     }
 
+    private List<ComponentSnapshot> componentSnapshots(ItemEntity item) {
+        return componentMapper.listByPackage(item.tenantId, item.storeId, item.id).stream()
+                .map(c -> new ComponentSnapshot(c.compItemId, c.compType, c.quantity, c.expireDays)).toList();
+    }
+
+    private List<ComponentSnapshot> snapshotComponents(OrderItemEntity line) {
+        if (line.snapshotJson == null || line.snapshotJson.isBlank()) return List.of();
+        try {
+            JsonNode components = objectMapper.readTree(line.snapshotJson).path("components");
+            if (!components.isArray()) return List.of();
+            List<ComponentSnapshot> result = new ArrayList<>();
+            for (JsonNode c : components) {
+                result.add(new ComponentSnapshot(c.path("compItemId").isNumber() ? c.path("compItemId").asLong() : null,
+                        c.path("compType").asText(null), c.path("quantity").isNumber() ? c.path("quantity").asInt() : null,
+                        c.path("expireDays").isNumber() ? c.path("expireDays").asInt() : null));
+            }
+            return result;
+        } catch (Exception e) { return List.of(); }
+    }
+
+    private record ComponentSnapshot(Long compItemId, String compType, Integer quantity, Integer expireDays) {}
+
     private record ItemSnapshot(Long itemId, Long skuId, String name, String itemType, String unit,
                                 Integer quantity, Long priceCent, String skuCode,
-                                Long drinkCardItemId, Long drinkCardUnits) {}
+                                Long drinkCardItemId, Long drinkCardUnits, List<ComponentSnapshot> components) {}
 }

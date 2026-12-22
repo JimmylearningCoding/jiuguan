@@ -102,7 +102,7 @@ public class OrderExportService {
     private Object[] summaryRow(OrderVO o, OrderDetailVO detail) {
         return new Object[]{
                 o.id(), o.sid(), o.playerName(), o.productSummary(), blank(o.deliveryPosition()),
-                handlerName(o), handlerAccount(o), orderType(o), status(o.status()),
+                handlerName(o), handlerAccount(o), orderType(o), orderStatus(o),
                 time(o.createdAt()), time(o.completedAt()), paymentSummary(o, detail.payments()),
                 money(o.paidCent()), cardQty(o.drinkCardUnits()), money(o.refundedCent()), blank(o.remark())
         };
@@ -118,7 +118,7 @@ public class OrderExportService {
                 o.id(), o.sid(), o.playerName(), name, blank(text(snapshot, "skuCode", "")),
                 itemType(text(snapshot, "itemType", "")), item.quantity() == null ? 0 : item.quantity(),
                 cashPrice, cardPrice, blank(o.deliveryPosition()), handlerName(o), handlerAccount(o),
-                orderType(o), status(o.status()), time(o.createdAt()), blank(o.remark())
+                orderType(o), orderStatus(o), time(o.createdAt()), blank(o.remark())
         };
     }
 
@@ -199,7 +199,12 @@ public class OrderExportService {
     }
 
     private String orderType(OrderVO o) {
-        return "PACKAGE_POS".equals(o.deliveryType()) ? "POS 机支付" : "DRINK_CARD".equals(o.deliveryType()) ? "酒卡支付" : "其他订单";
+        return "PACKAGE_POS".equals(o.deliveryType()) ? "POS 机支付" : "PACKAGE_ONLINE".equals(o.deliveryType()) ? "在线支付" : "DRINK_CARD".equals(o.deliveryType()) ? "酒卡支付" : "其他订单";
+    }
+
+    private String orderStatus(OrderVO o) {
+        if ("PACKAGE_ONLINE".equals(o.deliveryType()) && o.status() != null && o.status() == 0) return "待支付";
+        return status(o.status());
     }
 
     private String status(Integer status) {
@@ -230,6 +235,8 @@ public class OrderExportService {
             case "TICKET" -> "券卡";
             case "DEBT" -> "欠费";
             case "COMP" -> "免单";
+            case "LAKALA" -> "拉卡拉";
+            case "MOCK" -> "模拟支付";
             default -> method == null ? "—" : method;
         };
     }
@@ -245,6 +252,7 @@ public class OrderExportService {
     }
 
     private String handlerName(OrderVO o) {
+        if ("PACKAGE_ONLINE".equals(o.deliveryType())) return o.status() != null && o.status() == 2 ? "在线支付（系统）" : "待支付";
         if (o.handlerName() != null && !o.handlerName().isBlank()) return o.handlerName().trim();
         if (o.handlerUsername() != null && !o.handlerUsername().isBlank()) return o.handlerUsername().trim();
         if (o.handlerId() != null) return "员工#" + o.handlerId();

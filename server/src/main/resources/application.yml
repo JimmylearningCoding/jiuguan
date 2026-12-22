@@ -59,6 +59,10 @@ somtop:
   features:
     group-buy: false
     online-pay: false
+  payment:
+    provider: ${PAYMENT_PROVIDER:none}
+    notify-url: ${PAYMENT_NOTIFY_URL:}
+    return-url: ${PAYMENT_RETURN_URL:}
   h5:
     base-url: ${H5_BASE_URL:http://localhost:5276}
   qr:
