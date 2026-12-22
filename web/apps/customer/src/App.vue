@@ -91,6 +91,9 @@ const servicePackageOpen = ref<any>(null)
 const onlinePayment = ref<{enabled:boolean, provider:string|null, mock:boolean}>({ enabled:false, provider:null, mock:false })
 const onlinePaymentSession = ref<any>(null)
 const onlinePaymentTitle = ref('')
+const onlinePaymentContext = ref<'service'|'battle'|'rebuy'>('service')
+const packageCheckout = ref<any>(null)
+const packageCheckoutOrigin = ref<'battle'|'rebuy'>('battle')
 const onlinePaymentBusy = ref(false)
 const onlinePaymentRefreshing = ref(false)
 let onlinePaymentTimer: ReturnType<typeof setInterval> | undefined
@@ -516,6 +519,7 @@ function resetPrivateData() {
   battleDetail.value = null; battleOpen.value = false; battleStatusOpen.value = false; packageMenuOpen.value = false; seatResult.value = null; activeTableId.value = null
   drinkCardShortageOpen.value = false; seatRemovalNotice.value = null
   onlinePayment.value = { enabled:false, provider:null, mock:false }; onlinePaymentSession.value = null; onlinePaymentTitle.value = ''
+  onlinePaymentContext.value = 'service'; packageCheckout.value = null
   onlinePaymentBusy.value = false; onlinePaymentRefreshing.value = false
   stopOnlinePaymentPolling()
   setCurrentSeat(null); boundBooth.value = null
@@ -636,6 +640,10 @@ async function loadOnlinePaymentAvailability() {
 function stopOnlinePaymentPolling() {
   if (onlinePaymentTimer) { clearInterval(onlinePaymentTimer); onlinePaymentTimer = undefined }
 }
+async function refreshAfterOnlinePayment() {
+  try { await Promise.all([loadHome(), loadAssets(), loadOrders(), loadPackages()]) } catch (e) { fail(e) }
+  if (battleOpen.value) await refreshBattle()
+}
 async function refreshOnlinePaymentStatus(silent = false) {
   const p = onlinePaymentSession.value
   if (!p || onlinePaymentRefreshing.value) return
@@ -645,7 +653,7 @@ async function refreshOnlinePaymentStatus(silent = false) {
     onlinePaymentSession.value = latest
     if (latest.status === 'PAID' && latest.fulfillStatus === 'FULFILLED') {
       stopOnlinePaymentPolling()
-      await Promise.all([loadHome(), loadAssets(), loadOrders(), loadPackages()])
+      await refreshAfterOnlinePayment()
       if (!silent) ok('支付成功，套餐权益已到账')
     } else if (latest.status === 'CLOSED' || latest.status === 'FAILED') {
       stopOnlinePaymentPolling()
@@ -660,11 +668,11 @@ function startOnlinePaymentPolling() {
     void refreshOnlinePaymentStatus(true)
   }, 2000)
 }
-async function startOnlinePackagePayment() {
-  const p = servicePackageOpen.value
+async function startOnlinePackagePayment(p: any = servicePackageOpen.value, context: 'service'|'battle'|'rebuy' = 'service') {
   if (!p || onlinePaymentBusy.value || !onlinePayment.value.enabled) return
   error.value = ''
   onlinePaymentBusy.value = true
+  onlinePaymentContext.value = context
   try {
     const res = await http.post<ApiResult<any>>('/v1/customer/online-payments/packages', { packageId: p.id },
       { headers: { 'Idempotency-Key': newUuid() } })
@@ -672,6 +680,7 @@ async function startOnlinePackagePayment() {
     onlinePaymentTitle.value = p.name
     onlinePaymentSession.value = res.data
     servicePackageOpen.value = null
+    packageCheckout.value = null
     if (res.data.provider !== 'mock' && res.data.payUrl) {
       window.location.assign(res.data.payUrl)
       return
@@ -707,6 +716,44 @@ function onlinePaymentStatusText(p: any) {
   if (p.status === 'PAID' && p.fulfillStatus === 'FULFILLED') return '支付成功，权益已到账'
   if (p.status === 'PAID') return '支付成功，权益发放中'
   return '处理中'
+}
+function onlinePaymentSuccessHint() {
+  if (onlinePaymentContext.value === 'battle') return '游戏卡和酒卡已到账，可继续消耗游戏卡报名。'
+  if (onlinePaymentContext.value === 'rebuy') return '游戏卡和酒卡已到账，请刷新当前桌况后继续比赛。'
+  return '支付成功，游戏卡和酒卡已到账。'
+}
+function openPackageCheckout(p: any, origin: 'battle'|'rebuy') {
+  error.value = ''
+  packageCheckoutOrigin.value = origin
+  packageCheckout.value = p
+}
+function closePackageCheckout() { packageCheckout.value = null }
+function choosePosFromCheckout() {
+  const p = packageCheckout.value
+  if (!p) return
+  selectedPackageId.value = p.id
+  packageCheckout.value = null
+  closePackageMenu()
+}
+function choosePackageForPos(p: any) {
+  selectedPackageId.value = p.id
+  closePackageMenu()
+}
+function selectMenuPackage(p: any) {
+  if (onlinePayment.value.enabled) {
+    const origin: 'battle'|'rebuy' = rebuyMenuOpen.value ? 'rebuy' : 'battle'
+    openPackageCheckout(p, origin)
+    closePackageMenu()
+    return
+  }
+  choosePackageForPos(p)
+}
+async function confirmPackageCheckout() {
+  const p = packageCheckout.value
+  if (!p) return
+  const origin = packageCheckoutOrigin.value
+  packageCheckout.value = null
+  await startOnlinePackagePayment(p, origin)
 }
 async function copyServicePackage() {
   const p = servicePackageOpen.value
@@ -1296,16 +1343,16 @@ onBeforeUnmount(() => {
             <p v-if="myBattlePlayer.seatNo" class="battle-muted">当前座位：{{ myBattleSeatTable?.tableName || activeRoom?.roomName }} {{ myBattlePlayer.seatNo }} 号座</p>
           </div>
           <div v-if="!myBattlePlayer || myBattlePlayer.status===5" class="battle-package">
-            <p class="battle-muted">{{ myBattlePlayer?.status===5 ? '座位已保留，待消耗游戏卡完成报名。' : '已有游戏卡可直接报名；余额不足时请联系荷官。' }}</p>
+            <p class="battle-muted">{{ myBattlePlayer?.status===5 ? '座位已保留，待消耗游戏卡完成报名。' : (onlinePayment.enabled ? '已有游戏卡可直接报名；余额不足可在套餐菜单在线购买。' : '已有游戏卡可直接报名；余额不足时请联系荷官。') }}</p>
             <p class="battle-muted">我的卡：游戏卡 {{ myAssets.gameCardQty ?? 0 }} 张 · 酒卡 {{ ((myAssets.drinkCardUnits || 0) / 1000).toFixed(1) }} 张</p>
             <button type="button" class="battle-menu-button" @click="openPackageMenu">选择查看菜单 <span>›</span></button>
-            <p class="battle-muted">{{ selectedBattlePackage ? `已选择「${selectedBattlePackage.name}」，请向荷官报套餐名称并由荷官 POS 收款。` : '想购买游戏卡时，点开菜单选套餐，再向荷官报套餐名称。' }}</p>
+            <p class="battle-muted">{{ selectedBattlePackage ? `已选择「${selectedBattlePackage.name}」，${onlinePayment.enabled ? '可到店由荷官 POS 收款，也可点菜单在线支付。' : '请向荷官报套餐名称并由荷官 POS 收款。'}` : (onlinePayment.enabled ? '想购买游戏卡时，点开菜单选择套餐，可在线支付，也可到店由荷官 POS 收款。' : '想购买游戏卡时，点开菜单选套餐，再向荷官报套餐名称。') }}</p>
             <p class="battle-muted">本场可用游戏卡 {{ battleDetail.battle.entryCardBalance || 0 }} 张 · 报名需 {{ battleDetail.battle.gameCard?.entryQty || 0 }} 张</p>
             <div class="battle-links"><button class="battle-link-btn" @click="refreshCards">已付款？刷新资产</button><button class="battle-link-btn" :disabled="joining || !battleDetail.battle.gameCard" @click="joinBattle">{{ joining ? '报名中…' : '消耗游戏卡报名' }}</button></div>
           </div>
           <div v-if="playingSeat && battleDetail.battle.id === currentSeat?.battleId" class="battle-package">
             <button type="button" class="battle-menu-button" @click="openRebuyMenu">查看套餐菜单 <span>›</span></button>
-            <p v-if="selectedBattlePackage" class="battle-muted">已选「{{ selectedBattlePackage.name }}」，请向荷官报套餐名称。</p>
+            <p v-if="selectedBattlePackage" class="battle-muted">已选「{{ selectedBattlePackage.name }}」，{{ onlinePayment.enabled ? '可到店由荷官 POS 收款，也可点菜单在线支付。' : '请向荷官报套餐名称。' }}</p>
           </div>
           <div v-if="myBattlePlayer" class="battle-logs"><div class="c-row"><b>本场卡与奖励流水</b><button class="privacy-link" @click="refreshBattle">刷新</button></div><div class="c-row battle-log" v-for="l in battleDetail.myItemLogs || []" :key="l.id"><span>{{ battleLogType(l.bizType) }} · {{ l.itemName }}</span><b>{{ battleLogQty(l) }}</b></div><div v-if="!(battleDetail.myItemLogs || []).length" class="c-empty">暂无流水</div></div>
         </div>
@@ -1314,8 +1361,8 @@ onBeforeUnmount(() => {
     <div v-if="(battleOpen && packageMenuOpen) || rebuyMenuOpen" class="c-modal-bg package-menu-bg" @click.self="closePackageMenu"><div class="c-modal package-menu-modal">
       <div class="c-row"><h3>套餐菜单</h3><button class="st-btn ghost sm" @click="closePackageMenu">关闭</button></div>
       <p class="battle-muted">现有游戏卡 {{ myAssets.gameCardQty ?? 0 }} 张 · 酒卡 {{ ((myAssets.drinkCardUnits || 0) / 1000).toFixed(1) }} 张</p>
-      <p class="battle-muted">选好后把套餐名称告诉荷官，由荷官 POS 收款并发卡；在这里选择不会扣款或发卡。</p>
-      <button v-for="p in menuPackages" :key="p.id" type="button" class="package-menu-item" :class="{chosen:selectedPackageId===p.id}" @click="selectedPackageId=p.id;closePackageMenu()">
+      <p class="battle-muted">{{ onlinePayment.enabled ? '点击套餐可在线支付，或选择到店由荷官 POS 收款并发卡。在线支付成功后自动发卡，仍需按比赛流程消耗游戏卡。' : '选好后把套餐名称告诉荷官，由荷官 POS 收款并发卡；在这里选择不会扣款或发卡。' }}</p>
+      <button v-for="p in menuPackages" :key="p.id" type="button" class="package-menu-item" :class="{chosen:selectedPackageId===p.id}" @click="selectMenuPackage(p)">
         <span><b>{{ p.name }}</b><small>游戏卡 {{ p.gameCardQty }} 张 · 酒卡 {{ p.drinkCardQty }} 张</small></span><strong>{{ money(p.priceCent) }}</strong>
       </button>
       <p v-if="!menuPackages.length" class="c-empty">本场暂无可购买的套餐，请联系荷官。</p>
@@ -1455,7 +1502,7 @@ onBeforeUnmount(() => {
 
     <template v-if="tab==='order'">
       <div class="service-page">
-        <div class="service-head"><h2>店内服务</h2><p>酒卡点单 · 套餐咨询</p></div>
+        <div class="service-head"><h2>店内服务</h2><p>{{ onlinePayment.enabled ? '酒卡点单 · 套餐在线购买' : '酒卡点单 · 套餐咨询' }}</p></div>
         <div class="service-balance">
           <div class="service-balance-item"><small>酒卡余额</small><b>{{ ((myAssets.drinkCardUnits || 0) / 1000).toFixed(1) }}</b><em>张</em></div>
           <div class="service-balance-item"><small>店内余额</small><b>{{ money(serviceWalletBalance) }}</b></div>
@@ -1567,8 +1614,17 @@ onBeforeUnmount(() => {
       <p class="muted" v-if="onlinePayment.enabled">可选择在线支付，支付成功后游戏卡和酒卡自动到账；也可到店由荷官确认 POS 收款。</p>
       <p class="muted" v-else>套餐需向荷官报名称，由荷官完成 POS 收款并发放游戏卡和酒卡；这里不会直接扣款或自动下单。</p>
       <div class="service-package-bags"><span>当前游戏卡 <b>{{ myAssets.gameCardQty ?? 0 }} 张</b></span><span>当前酒卡 <b>{{ ((myAssets.drinkCardUnits || 0) / 1000).toFixed(1) }} 张</b></span></div>
-      <button v-if="onlinePayment.enabled" type="button" class="c-primary" :disabled="onlinePaymentBusy" @click="startOnlinePackagePayment">{{ onlinePaymentBusy ? '正在创建支付…' : `在线支付 ${money(servicePackageOpen.priceCent)}` }}</button>
+      <button v-if="onlinePayment.enabled" type="button" class="c-primary" :disabled="onlinePaymentBusy" @click="startOnlinePackagePayment(servicePackageOpen, 'service')">{{ onlinePaymentBusy ? '正在创建支付…' : `确认下单 · 在线支付 ${money(servicePackageOpen.priceCent)}` }}</button>
       <button type="button" class="c-primary" :class="{ghost:onlinePayment.enabled}" @click="copyServicePackage">{{ onlinePayment.enabled ? '到店由荷官收款' : '复制套餐名称' }}</button>
+    </div></div>
+
+    <div v-if="packageCheckout" class="c-modal-bg package-checkout-bg" @click.self="closePackageCheckout"><div class="c-modal package-checkout-modal" role="dialog" aria-modal="true" aria-labelledby="package-checkout-title">
+      <div class="c-row"><h3 id="package-checkout-title">确认套餐</h3><button type="button" class="st-btn ghost sm" @click="closePackageCheckout">关闭</button></div>
+      <div class="package-checkout-summary"><div><b>{{ packageCheckout.name }}</b><small>游戏卡 {{ packageCheckout.gameCardQty }} 张 · 酒卡 {{ packageCheckout.drinkCardQty }} 张</small></div><strong>{{ money(packageCheckout.priceCent) }}</strong></div>
+      <p class="battle-muted">支付成功后游戏卡和酒卡自动到账；报名、Rebuy 仍需按现有比赛流程消耗游戏卡。</p>
+      <p class="battle-muted">当前游戏卡 {{ myAssets.gameCardQty ?? 0 }} 张 · 酒卡 {{ ((myAssets.drinkCardUnits || 0) / 1000).toFixed(1) }} 张</p>
+      <button v-if="onlinePayment.enabled" type="button" class="c-primary" :disabled="onlinePaymentBusy" @click="confirmPackageCheckout">{{ onlinePaymentBusy ? '正在创建支付…' : `在线支付 ${money(packageCheckout.priceCent)}` }}</button>
+      <button type="button" class="c-primary" :class="{ghost:onlinePayment.enabled}" @click="choosePosFromCheckout">到店由荷官 POS 收款</button>
     </div></div>
 
     <div v-if="onlinePaymentSession" class="c-modal-bg online-payment-bg" @click.self="closeOnlinePayment"><div class="c-modal online-payment-modal" role="dialog" aria-modal="true" aria-labelledby="online-payment-title">
@@ -1577,7 +1633,7 @@ onBeforeUnmount(() => {
       <p class="online-payment-state">{{ onlinePaymentStatusText(onlinePaymentSession) }}</p>
       <p v-if="onlinePaymentSession.status==='CREATED'" class="muted">订单已创建，请在支付页面完成付款。页面关闭后可重新进入套餐购买，不要重复付款。</p>
       <p v-if="onlinePaymentSession.status==='PAID' && onlinePaymentSession.fulfillStatus!=='FULFILLED'" class="muted">支付已确认，权益正在发放，稍后会显示到账结果。</p>
-      <p v-if="onlinePaymentSession.status==='PAID' && onlinePaymentSession.fulfillStatus==='FULFILLED'" class="online-payment-success">支付成功，游戏卡和酒卡已到账。</p>
+      <p v-if="onlinePaymentSession.status==='PAID' && onlinePaymentSession.fulfillStatus==='FULFILLED'" class="online-payment-success">{{ onlinePaymentSuccessHint() }}</p>
       <p v-if="onlinePaymentSession.provider==='mock' && onlinePaymentSession.status==='CREATED'" class="muted">当前为本地模拟支付渠道，仅开发/测试环境可用。</p>
       <button v-if="onlinePaymentSession.provider==='mock' && onlinePaymentSession.status==='CREATED'" type="button" class="c-primary" :disabled="onlinePaymentBusy" @click="mockOnlinePayment">{{ onlinePaymentBusy ? '处理中…' : '模拟支付成功' }}</button>
       <button v-if="onlinePaymentSession.provider!=='mock' && onlinePaymentSession.status==='CREATED' && onlinePaymentSession.payUrl" type="button" class="c-primary" @click="openOnlinePaymentPayUrl">前往支付</button>
@@ -1694,6 +1750,7 @@ onBeforeUnmount(() => {
 .battle-seat.playing{border-color:#4caf73;background:linear-gradient(180deg,#142b20,#0b1510);box-shadow:0 0 0 1px #3b8e5d,0 0 16px #36b86b55}.battle-seat-playing-dot{width:9px;height:9px;border-radius:50%;background:#62d988;box-shadow:0 0 0 2px #102218,0 0 8px #62d988;flex:none}.battle-seat-playing-text{color:#79dea0;font-size:8px;line-height:1}
 .current-battle-float{position:fixed!important;right:max(12px,calc((100vw - 430px)/2 + 12px));bottom:calc(84px + env(safe-area-inset-bottom,0px));z-index:20!important;display:flex;flex-direction:column;gap:2px;align-items:flex-start;max-width:min(210px,55vw);padding:10px 13px;border:1px solid #d5ad74;border-radius:12px;background:#241b11;color:#f1cf78;box-shadow:0 8px 24px #000a;text-align:left}.current-battle-float b{font-size:12px}.current-battle-float small{font-size:10px;color:#c8b89c;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
 
+.package-checkout-bg{z-index:44}.online-payment-bg{z-index:45}.package-checkout-summary{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin:12px 0 4px;padding:12px;border:1px solid #5a4a30;border-radius:10px;background:#1b1510}.package-checkout-summary b{display:block;color:#f4ede1;font-size:15px}.package-checkout-summary small{display:block;color:#b7a58d;font-size:10px;margin-top:5px}.package-checkout-summary strong{color:#f1cf78;font-size:18px;white-space:nowrap}.package-checkout-modal .c-primary{margin-top:10px}
 .online-payment-summary{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:12px 0 4px;color:#e8d6bb}.online-payment-summary span{color:#f1cf78;font-weight:700}.online-payment-state{margin:10px 0 4px;font-size:16px;font-weight:700;color:#f1cf78}.online-payment-success{color:#8fd09c;font-weight:700}.online-payment-modal .c-primary{margin-top:10px}
 </style>
 <style scoped>
