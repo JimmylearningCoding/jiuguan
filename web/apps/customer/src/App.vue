@@ -264,6 +264,38 @@ function clearSession() {
   token.value = ''; me.value = null
   resetPrivateData()
 }
+/** 扫码进入指定门店时，必须让登录态跟随扫码门店，不能沿用另一个租户的旧会话。 */
+async function reconcileScannedStoreSession(): Promise<'none'|'switched'|'logged_out'> {
+  if (!sourceStoreId || !token.value) return 'none'
+  let current: any
+  try {
+    current = await customerMe()
+  } catch {
+    try { await customerLogout() } catch { /* ignore */ }
+    clearSession()
+    storeId.value = sourceStoreId
+    localStorage.setItem('somtop.customer.storeId', String(sourceStoreId))
+    return 'logged_out'
+  }
+  if (Number(current?.storeId) === sourceStoreId) return 'none'
+  try {
+    await customerSwitchStore(sourceStoreId)
+    token.value = sessionStorage.getItem('somtop.accessToken') || ''
+    storeId.value = sourceStoreId
+    localStorage.setItem('somtop.customer.storeId', String(sourceStoreId))
+    resetPrivateData()
+    notice.value = '已切换到扫码门店，正在刷新数据'
+    return 'switched'
+  } catch {
+    // 跨租户扫码不能沿用旧租户身份；退出现有顾客会话，回到扫码门店的公开页/登录页。
+    try { await customerLogout() } catch { /* ignore */ }
+    clearSession()
+    storeId.value = sourceStoreId
+    localStorage.setItem('somtop.customer.storeId', String(sourceStoreId))
+    notice.value = '该门店与当前登录账号不属于同一租户，请重新登录'
+    return 'logged_out'
+  }
+}
 function fail(e: unknown, authRequest = false) {
   const status = (e as any)?.response?.status
   const code = (e as any)?.code
@@ -1277,7 +1309,8 @@ onMounted(async () => {
         token.value = sessionStorage.getItem('somtop.accessToken') || ''
       } catch { /* no valid refresh cookie: show the public page/login */ }
     }
-    await loadStores(); if (token.value) await boot(); else { await loadPublicHome(); await openScannedBooth() } if (isBattlesPath()) await openBattlesPage()
+    const scanSession = await reconcileScannedStoreSession()
+    await loadStores(); if (token.value) await boot(); else { await loadPublicHome(); await openScannedBooth(); if (scanSession === 'logged_out') openLogin() } if (isBattlesPath()) await openBattlesPage()
   } catch (e) { fail(e) }
 })
 onBeforeUnmount(() => {
