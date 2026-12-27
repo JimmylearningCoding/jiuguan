@@ -88,6 +88,16 @@ async function grantFeature() {
   if (res.code !== 0) { error.value = res.message; return }
   message.value = '功能授权已更新'; await loadAll()
 }
+async function editTenantBranding(t: any) {
+  const value = window.prompt('品牌展示文案（登录页/前端标题）', t.brandName || t.name)
+  if (value === null) return
+  const brandName = value.trim()
+  if (!brandName) { error.value = '品牌文案不能为空'; return }
+  error.value = ''
+  const res = await http.patch<ApiResult<any>>(`/platform/v1/tenants/${t.id}/branding`, { brandName })
+  if (res.code !== 0) { error.value = res.message; return }
+  message.value = '品牌文案已更新'; await loadAll()
+}
 async function payBill(b: any) {
   const res = await http.post<ApiResult<any>>(`/platform/v1/bills/${b.id}/pay`, { method: 'TRANSFER' })
   if (res.code !== 0) { error.value = res.message; return }
@@ -128,7 +138,7 @@ onMounted(loadAll)
 
     <template v-if="tab==='tenants'">
       <div class="panel"><h3>租户</h3><div class="tr th"><span>ID</span><span>租户码</span><span>名称</span><span>套餐</span><span>门店</span><span>状态</span><span>操作</span></div>
-        <div class="tr" v-for="t in tenants" :key="t.id"><span>{{ t.id }}</span><span class="mono">{{ t.code }}</span><span>{{ t.name }}</span><span>{{ t.planName || '—' }}</span><span>{{ t.storeCount }}</span><span>{{ t.status===1?'正常':'停用' }}</span><button class="mini" @click="toggleTenant(t)">{{ t.status===1?'停用':'启用' }}</button></div>
+        <div class="tr" v-for="t in tenants" :key="t.id"><span>{{ t.id }}</span><span class="mono">{{ t.code }}</span><span>{{ t.name }}<small v-if="t.brandName && t.brandName!==t.name" style="display:block;color:#999">品牌：{{ t.brandName }}</small></span><span>{{ t.planName || '—' }}</span><span>{{ t.storeCount }}</span><span>{{ t.status===1?'正常':'停用' }}</span><span style="display:flex;gap:4px"><button class="mini" @click="editTenantBranding(t)" title="修改品牌展示文案">品牌</button><button class="mini" @click="toggleTenant(t)">{{ t.status===1?'停用':'启用' }}</button></span></div>
       </div>
     </template>
 

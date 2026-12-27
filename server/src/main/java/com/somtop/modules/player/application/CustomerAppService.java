@@ -13,6 +13,7 @@ import com.somtop.modules.identity.domain.CustomerEntity;
 import com.somtop.modules.player.domain.PlayerEntity;
 import com.somtop.modules.identity.infrastructure.CustomerMapper;
 import com.somtop.modules.player.infrastructure.PlayerMapper;
+import com.somtop.modules.tenant.application.TenantBrandingService;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
@@ -27,14 +28,16 @@ public class CustomerAppService {
     private final CustomerMapper customerMapper;
     private final AssetService assetService;
     private final ObjectMapper objectMapper;
+    private final TenantBrandingService tenantBranding;
 
     public CustomerAppService(JdbcTemplate jdbc, PlayerMapper playerMapper, CustomerMapper customerMapper,
-                              AssetService assetService, ObjectMapper objectMapper) {
+                              AssetService assetService, ObjectMapper objectMapper, TenantBrandingService tenantBranding) {
         this.jdbc = jdbc;
         this.playerMapper = playerMapper;
         this.customerMapper = customerMapper;
         this.assetService = assetService;
         this.objectMapper = objectMapper;
+        this.tenantBranding = tenantBranding;
     }
 
     /** Public home for a signed-out customer. No assets, phone, SID or private ranking data is exposed. */
@@ -47,6 +50,7 @@ public class CustomerAppService {
         Map<String, Object> store = new LinkedHashMap<>(stores.get(0));
         Long tenantId = ((Number) store.remove("tenantId")).longValue();
         Long id = ((Number) store.get("id")).longValue();
+        String brandName = tenantBranding.brandName(tenantId);
         List<Map<String, Object>> notices = activityPosters(tenantId, id, true);
         List<Map<String, Object>> battles = jdbc.queryForList(
                 "SELECT b.id,b.name,b.status,b.room_name AS roomName,b.open_time AS openTime,b.start_time AS startTime," +
@@ -55,7 +59,7 @@ public class CustomerAppService {
                         "FROM bt_battle b WHERE b.tenant_id=? AND b.store_id=? AND b.status IN (0,1,2) AND b.deleted_at IS NULL " +
                         "AND JSON_EXTRACT(b.snapshot_json,'$.config.gameCard.itemId') IS NOT NULL ORDER BY b.id DESC",
                 tenantId, id);
-        return Map.of("store", store, "notices", notices, "battles", battles, "assets", Map.of(),
+        return Map.of("store", store, "brandName", brandName, "notices", notices, "battles", battles, "assets", Map.of(),
                 "topRanking", List.of(), "public", true);
     }
 
@@ -168,7 +172,8 @@ public class CustomerAppService {
         List<Map<String, Object>> notices = activityPosters(tenantId, storeId, false);
         List<Map<String, Object>> battles = battles();
         List<Map<String, Object>> top = rankings("rank", "all");
-        return Map.of("store", store, "assets", assets, "notices", notices, "battles", battles.subList(0, Math.min(3, battles.size())), "topRanking", top.subList(0, Math.min(3, top.size())));
+        return Map.of("store", store, "brandName", tenantBranding.brandName(tenantId), "assets", assets, "notices", notices,
+                "battles", battles.subList(0, Math.min(3, battles.size())), "topRanking", top.subList(0, Math.min(3, top.size())));
     }
 
     public List<Map<String, Object>> stores() {

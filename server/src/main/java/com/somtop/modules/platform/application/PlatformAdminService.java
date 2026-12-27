@@ -45,7 +45,7 @@ public class PlatformAdminService {
     }
 
     public List<Map<String, Object>> tenants() {
-        return jdbc.queryForList("SELECT t.id,t.code,t.name,t.contact_name AS contactName,t.contact_phone AS contactPhone," +
+        return jdbc.queryForList("SELECT t.id,t.code,t.name,t.brand_name AS brandName,t.contact_name AS contactName,t.contact_phone AS contactPhone," +
                 "t.status,t.expire_at AS expireAt,p.name AS planName," +
                 "(SELECT COUNT(1) FROM tn_store s WHERE s.tenant_id=t.id AND s.deleted_at IS NULL) AS storeCount " +
                 "FROM tn_tenant t LEFT JOIN pf_plan p ON p.id=t.plan_id WHERE t.deleted_at IS NULL ORDER BY t.id DESC");
@@ -56,10 +56,10 @@ public class PlatformAdminService {
         validateTenant(req.code(), req.name());
         Plan plan = requirePlan(req.planId());
         LocalDate expire = req.expireAt() == null ? LocalDate.now().plusYears(1) : req.expireAt();
-        long id = insert("INSERT INTO tn_tenant(name,code,contact_name,contact_phone,plan_id,status,expire_at) VALUES(?,?,?,?,?,?,?)",
-                req.name(), req.code(), req.contactName(), req.contactPhone(), plan.id, req.status() == null ? 1 : req.status(), expire);
+        long id = insert("INSERT INTO tn_tenant(name,brand_name,code,contact_name,contact_phone,plan_id,status,expire_at) VALUES(?,?,?,?,?,?,?,?)",
+                req.name(), req.name(), req.code(), req.contactName(), req.contactPhone(), plan.id, req.status() == null ? 1 : req.status(), expire);
         auditService.record(1L, "TENANT_CREATE", "TENANT", id, Map.of("code", req.code(), "name", req.name()));
-        return Map.of("id", id, "code", req.code(), "name", req.name(), "status", req.status() == null ? 1 : req.status(), "expireAt", expire.toString());
+        return Map.of("id", id, "code", req.code(), "name", req.name(), "brandName", req.name(), "status", req.status() == null ? 1 : req.status(), "expireAt", expire.toString());
     }
 
     public void updateTenantStatus(Long id, Integer status) {
@@ -67,6 +67,15 @@ public class PlatformAdminService {
         int n = jdbc.update("UPDATE tn_tenant SET status=?, updated_at=NOW(3) WHERE id=? AND deleted_at IS NULL", status, id);
         if (n == 0) throw new BusinessException(ErrorCode.NOT_FOUND, "租户不存在");
         auditService.record(1L, "TENANT_STATUS", "TENANT", id, Map.of("status", status));
+    }
+
+    public void updateTenantBranding(Long id, String brandName) {
+        if (brandName == null || brandName.isBlank()) throw new BusinessException(ErrorCode.BAD_REQUEST, "品牌文案不能为空");
+        String value = brandName.trim();
+        if (value.length() > 80) throw new BusinessException(ErrorCode.BAD_REQUEST, "品牌文案不能超过 80 个字符");
+        int n = jdbc.update("UPDATE tn_tenant SET brand_name=?, updated_at=NOW(3) WHERE id=? AND deleted_at IS NULL", value, id);
+        if (n == 0) throw new BusinessException(ErrorCode.NOT_FOUND, "租户不存在");
+        auditService.record(1L, "TENANT_BRANDING", "TENANT", id, Map.of("brandName", value));
     }
 
     public List<Map<String, Object>> stores(Long tenantId) {
@@ -213,8 +222,8 @@ public class PlatformAdminService {
         Plan plan = requirePlan(req.planId());
         LocalDate expire = req.expireAt() == null ? LocalDate.now().plusYears(1) : req.expireAt();
 
-        long tenantId = insert("INSERT INTO tn_tenant(name,code,contact_name,contact_phone,plan_id,status,expire_at) VALUES(?,?,?,?,?,1,?)",
-                req.tenantName(), req.tenantCode(), req.contactName(), req.contactPhone(), plan.id, expire);
+        long tenantId = insert("INSERT INTO tn_tenant(name,brand_name,code,contact_name,contact_phone,plan_id,status,expire_at) VALUES(?,?,?,?,?,?,1,?)",
+                req.tenantName(), req.tenantName(), req.tenantCode(), req.contactName(), req.contactPhone(), plan.id, expire);
         long storeId = insert("INSERT INTO tn_store(tenant_id,name,address,status) VALUES(?,?,?,2)",
                 tenantId, req.storeName(), req.storeAddress());
         OwnerCreation owner = cloneRolesAndCreateOwner(tenantId, storeId, req);

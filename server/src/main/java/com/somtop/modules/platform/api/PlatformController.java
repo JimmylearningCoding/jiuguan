@@ -47,6 +47,13 @@ public class PlatformController {
         return ApiResult.ok(null);
     }
 
+    @PatchMapping("/tenants/{id}/branding")
+    @PreAuthorize("@perm.has('platform:tenant:update')")
+    public ApiResult<Void> tenantBranding(@PathVariable Long id, @Valid @RequestBody TenantBrandingRequest request) {
+        admin.updateTenantBranding(id, request.brandName());
+        return ApiResult.ok(null);
+    }
+
     @GetMapping("/stores")
     @PreAuthorize("@perm.has('platform:store:view')")
     public ApiResult<List<Map<String, Object>>> stores(@RequestParam(required = false) Long tenantId) {

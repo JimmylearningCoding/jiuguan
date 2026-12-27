@@ -70,6 +70,7 @@ class AuthServiceTest {
 
         assertEquals("new-access", result.accessToken());
         assertEquals(12L, result.response().user().get("storeId"));
+        assertEquals("SOMTOP", result.response().tenant().get("brandName"));
         assertEquals(List.of("dealer:drink", "order:view"), result.response().permissions());
         verify(membershipMapper).listPermissions(1L, 12L, 7L);
         verify(jwtService).issue(eq("7"), eq(1L), eq(12L), eq("dealer"), argThat(p -> p.contains("dealer:drink") && !p.contains("dealer:battle")));

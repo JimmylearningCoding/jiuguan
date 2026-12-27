@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { http, login, logout, me, switchStore, type ApiResult } from '@somtop/api-client'
+import { http, login, logout, me, publicBranding, switchStore, type ApiResult } from '@somtop/api-client'
 import AdminDashboard from './AdminDashboard.vue'
 import AdminPlayers from './AdminPlayers.vue'
 import AdminOrders from './AdminOrders.vue'
@@ -22,6 +22,8 @@ import AdminRoles from './AdminRoles.vue'
 
 const token = ref(sessionStorage.getItem('somtop.accessToken') || '')
 const username = ref(''); const password = ref(''); const tenantCode = ref('starriver')
+const brandName = ref('STARRIVER')
+let brandingTimer: ReturnType<typeof setTimeout> | undefined
 const error = ref(''); const loading = ref(false); const user = ref<any>(null)
 const view = ref('dashboard')
 const assetSid = ref('')
@@ -92,6 +94,23 @@ function closeTab(key:string) {
 function switchTab(key:string) { if(validViews.has(key)) selectView(key) }
 watch(view, (next) => { ensureTab(next); persistTabs() })
 const store = computed(() => user.value?.stores?.[0])
+async function loadBranding(code: string) {
+  const value = String(code || 'starriver').trim() || 'starriver'
+  try {
+    const data = await publicBranding(value)
+    if (data?.brandName) brandName.value = data.brandName
+  } catch { /* invalid/transitional tenant code: keep the current brand until the code resolves */ }
+}
+function applyUserBrand() {
+  const value = String(user.value?.tenant?.brandName || '').trim()
+  if (value) brandName.value = value
+}
+watch(tenantCode, (code) => {
+  if (token.value) return
+  if (brandingTimer) clearTimeout(brandingTimer)
+  brandingTimer = setTimeout(() => { void loadBranding(code) }, 220)
+})
+watch(brandName, (value) => { document.title = `${value} 管理后台` }, { immediate: true })
 const isPlayers = computed(() => view.value === 'players' || view.value === 'assets')
 function openAssets(sid: string) { assetSid.value = sid; view.value = 'assets' }
 async function switchAdminStore(storeId:number) {
@@ -106,7 +125,7 @@ async function switchAdminStore(storeId:number) {
 }
 async function doLogin() {
   error.value=''; loading.value=true
-  try { await login(username.value,password.value,false,tenantCode.value); token.value=sessionStorage.getItem('somtop.accessToken')||''; user.value=await me(); view.value='dashboard'; resetTabs() }
+  try { await login(username.value,password.value,false,tenantCode.value); token.value=sessionStorage.getItem('somtop.accessToken')||''; user.value=await me(); applyUserBrand(); view.value='dashboard'; resetTabs() }
   catch(e){ error.value=e instanceof Error?e.message:'登录失败' } finally { loading.value=false }
 }
 async function doLogout(){ clearPageCache(); await logout(); token.value=''; user.value=null; tabOrder.value=[]; try{sessionStorage.removeItem(tabStorageKey);sessionStorage.removeItem(activeViewStorageKey)}catch{} }
@@ -224,16 +243,16 @@ function onOrderNotificationVisibility(){
     void pollOrderNotifications(orderNotificationGeneration)
   }
 }
-onMounted(async()=>{ document.addEventListener('visibilitychange', onOrderNotificationVisibility); window.addEventListener('somtop:open-battle-template', openTemplateEvent); window.addEventListener('somtop:open-rank-system', openRankEvent); if(token.value){ try{ user.value=await me(); loadTabs() }catch{ doLogout() } } else { resetTabs() } })
-onUnmounted(()=>{ resetOrderNotificationPolling(false); document.removeEventListener('visibilitychange', onOrderNotificationVisibility); window.removeEventListener('somtop:open-battle-template', openTemplateEvent); window.removeEventListener('somtop:open-rank-system', openRankEvent) })
+onMounted(async()=>{ document.addEventListener('visibilitychange', onOrderNotificationVisibility); window.addEventListener('somtop:open-battle-template', openTemplateEvent); window.addEventListener('somtop:open-rank-system', openRankEvent); if(token.value){ try{ user.value=await me(); applyUserBrand(); loadTabs() }catch{ doLogout() } } else { resetTabs(); await loadBranding(tenantCode.value) } })
+onUnmounted(()=>{ if(brandingTimer) clearTimeout(brandingTimer); resetOrderNotificationPolling(false); document.removeEventListener('visibilitychange', onOrderNotificationVisibility); window.removeEventListener('somtop:open-battle-template', openTemplateEvent); window.removeEventListener('somtop:open-rank-system', openRankEvent) })
 </script>
 
 <template>
   <div v-if="!token" class="login-wrap">
     <div class="login-panel">
-      <div class="login-brand"><img class="brand-logo" src="/sr-logo.png" alt="STARRIVER" /><small>MANAGER CONSOLE</small></div>
+      <div class="login-brand"><img class="brand-logo" src="/sr-logo.png" :alt="brandName" /><small>MANAGER CONSOLE</small></div>
       <form class="login-card" @submit.prevent="doLogin">
-        <div class="st-kicker">STARRIVER · MANAGER</div><h1>管理后台</h1><p class="st-muted">星河酒馆 · 单店经营与财务</p>
+        <div class="st-kicker">{{ brandName }} · MANAGER</div><h1>管理后台</h1><p class="st-muted">{{ brandName }} · 单店经营与财务</p>
         <label>租户码<input v-model="tenantCode" class="st-input" autocomplete="organization" /></label>
         <label>账号<input v-model="username" class="st-input" autocomplete="username" /></label>
         <label>密码<input v-model="password" class="st-input" type="password" autocomplete="current-password" /></label>
@@ -246,9 +265,9 @@ onUnmounted(()=>{ resetOrderNotificationPolling(false); document.removeEventList
 
   <div v-else class="st-shell">
     <aside class="st-sidebar">
-      <div class="st-brand"><img class="brand-logo" src="/sr-logo.png" alt="STARRIVER" /><small>MANAGER</small></div>
+      <div class="st-brand"><img class="brand-logo" src="/sr-logo.png" :alt="brandName" /><small>MANAGER</small></div>
       <div class="st-store-switch" role="button" tabindex="0" :aria-expanded="storeMenuOpen" @click="storeMenuOpen=!storeMenuOpen" @keydown.enter.prevent="storeMenuOpen=!storeMenuOpen">
-        <span>{{ store?.name || '星河酒馆' }}</span><b>⌄</b>
+        <span>{{ store?.name || brandName }}</span><b>⌄</b>
         <div v-if="storeMenuOpen" class="st-store-menu" @click.stop>
           <button v-for="s in (user?.stores || [])" :key="s.id" :class="{on:Number(s.id)===Number(store?.id)}" @click="switchAdminStore(s.id)">
             <span>{{ s.name }}</span><small>{{ s.address || '当前租户门店' }}</small>
@@ -266,7 +285,7 @@ onUnmounted(()=>{ resetOrderNotificationPolling(false); document.removeEventList
 
     <main class="st-main">
       <div class="st-topbar">
-        <div class="st-crumb"><span>门店</span><b>{{ store?.name || '星河酒馆' }}</b><span class="st-tiny">/ {{ titleMap[view] }}</span></div>
+        <div class="st-crumb"><span>门店</span><b>{{ store?.name || brandName }}</b><span class="st-tiny">/ {{ titleMap[view] }}</span></div>
         <div class="st-top-actions"><button class="st-btn ghost sm" @click="reload">刷新</button><div class="st-avatar">{{ (user?.user?.displayName || '曼').slice(0,1) }}</div><span class="st-tiny">{{ user?.user?.displayName || '曼城' }} · {{ roleLabel }}</span><button class="st-btn ghost sm" @click="switchAccount">切换账号</button><button class="st-btn ghost sm" @click="doLogout">退出</button></div>
       </div>
       <div class="st-page-tabs" role="tablist" aria-label="已打开页面">
@@ -276,7 +295,7 @@ onUnmounted(()=>{ resetOrderNotificationPolling(false); document.removeEventList
         </button>
       </div>
       <div class="st-content">
-        <div v-if="view!=='users' && view!=='roles'" class="st-page-head"><div><div class="st-kicker">STARRIVER · MANAGER</div><h1>{{ titleMap[view] }}</h1><p>{{ subtitle[view] }}</p></div>
+        <div v-if="view!=='users' && view!=='roles'" class="st-page-head"><div><div class="st-kicker">{{ brandName }} · MANAGER</div><h1>{{ titleMap[view] }}</h1><p>{{ subtitle[view] }}</p></div>
           <div class="actions" id="page-actions"></div>
         </div>
         <AdminDashboard v-if="view==='dashboard'" @navigate="openDashboardTarget" />

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import CardHistory from './CardHistory.vue'
 import ActivityPosters from './ActivityPosters.vue'
 import { customerAvatarUpload, customerLogin, customerLogout, customerMe, customerPasswordLogin, customerRefresh, customerRegister, customerSetPassword, customerSms, customerStores, customerSwitchStore, http, newUuid, type ApiResult } from '@somtop/api-client'
@@ -198,6 +198,8 @@ const selectedBattlePackage = computed(() => battlePackages.value.find((p:any) =
 const seatPackages = computed(() => packages.value.filter((p:any) => p.gameCardItemId === seatResult.value?.gameCardItemId))
 
 const currentStore = computed(() => home.value.store || {})
+const brandName = computed(() => String(home.value.brandName || currentStore.value.name || 'STARRIVER').trim() || 'STARRIVER')
+watch(brandName, (value) => { document.title = `${value} 顾客端` }, { immediate: true })
 const myAssets = computed(() => assets.value || home.value.assets || {})
 const cartTotalUnits = computed(() => cart.value.reduce((s, x) => s + x.units * x.quantity, 0))
 const drinkItems = computed(() => (catalog.value.items || []).filter((i: any) => i.itemType === 'PRODUCT' && i.sellStatus === 1))
@@ -1369,11 +1371,11 @@ onBeforeUnmount(() => {
     </div></div>
 
   <div v-if="!token && !battleOpen" class="c-login c-public">
-    <div class="c-hero"><img src="/sr-hero.jpg" alt="STARRIVER" /><button class="store-pill" @click="storeModal=true">{{ currentStore.name || '选择门店' }} ⇄</button></div>
+    <div class="c-hero"><img src="/sr-hero.jpg" :alt="brandName" /><button class="store-pill" @click="storeModal=true">{{ currentStore.name || '选择门店' }} ⇄</button></div>
     <p v-if="!online" class="c-offline" role="status">网络已断开：数据可能过期，登录与写操作已暂停。</p>
     <div class="c-card public-welcome">
-      <div class="st-kicker" style="color:#c98287">WELCOME TO STARRIVER</div>
-      <h2>{{ currentStore.name || '星河酒馆' }} · 会员俱乐部</h2>
+      <div class="st-kicker" style="color:#c98287">WELCOME TO {{ brandName }}</div>
+      <h2>{{ currentStore.name || brandName }} · 会员俱乐部</h2>
       <p class="muted">登录后查看会员资产、比赛桌况、专属活动与酒卡权益。</p>
       <button class="c-primary" @click="openLogin">手机号登录 / 注册</button>
     </div>
@@ -1384,7 +1386,7 @@ onBeforeUnmount(() => {
     <nav class="c-bottom"><button class="on" @click="loadPublicHome().catch(fail)"><i>⌂</i>首页</button><button @click="openLogin"><i>♛</i>荣誉榜</button><button @click="openLogin"><i>◈</i>段位</button><button @click="openLogin"><i>▤</i>服务</button><button @click="openLogin"><i>◉</i>我的</button></nav>
     <div v-if="storeModal" class="c-modal-bg" @click.self="storeModal=false"><div class="c-modal"><div class="c-row"><h3>选择门店</h3><button class="st-btn ghost sm" @click="storeModal=false">关闭</button></div><button class="store-option" :class="{current:s.id===storeId}" v-for="s in stores" :key="s.id" @click="changeStore(s.id)"><span><b>{{ s.name }}</b><small>{{ s.address || '暂无地址' }} · ID {{ s.id }}</small></span><strong>{{ s.id===storeId ? '当前门店' : '选择' }}</strong></button></div></div>
     <div v-if="registrationOpen" class="privacy-bg"><div class="register-card">
-      <div class="register-head"><div><div class="st-kicker">WELCOME TO STARRIVER</div><h2>完善会员资料</h2></div><button class="register-close" type="button" :disabled="regSubmitting" @click="backToLogin">×</button></div>
+      <div class="register-head"><div><div class="st-kicker">WELCOME TO {{ brandName }}</div><h2>完善会员资料</h2></div><button class="register-close" type="button" :disabled="regSubmitting" @click="backToLogin">×</button></div>
       <p class="register-desc">首次登录需要设置昵称和登录密码；头像可上传，不上传将使用默认头像。</p>
       <div class="register-avatar-row"><div class="register-avatar"><img v-if="regAvatarPreview" :src="regAvatarPreview" alt="头像预览" /><span v-else>+</span></div><div><label class="register-upload"><input type="file" accept="image/jpeg,image/png,image/webp" :disabled="regUploading || regSubmitting" @change="onRegistrationAvatar" />{{ regUploading ? '上传中…' : '上传头像（可选）' }}</label><p class="muted">JPG / PNG / WebP，最大 5MB；不选择则使用默认头像</p></div></div>
       <label class="c-field"><span>昵称</span><input v-model="regNickname" maxlength="20" placeholder="起个名字吧" :disabled="regSubmitting" /></label>
@@ -1436,7 +1438,7 @@ onBeforeUnmount(() => {
       <footer class="agreement-footer"><button type="button" class="c-primary" @click="agreementOpen=false; regAgreed=true">已阅读并同意</button></footer>
     </div>
     <div v-if="loginOpen" class="privacy-bg" @click.self="loginOpen=false"><div class="c-login-card login-modal-card">
-      <div class="st-kicker" style="color:#c98287">WELCOME TO STARRIVER</div><h1>登录 / 注册</h1><p>加入 STARRIVER 俱乐部，开启专属体验</p>
+      <div class="st-kicker" style="color:#c98287">WELCOME TO {{ brandName }}</div><h1>登录 / 注册</h1><p>加入 {{ brandName }} 俱乐部，开启专属体验</p>
       <div class="c-seg"><button :class="{on:loginMode==='sms'}" @click="switchLoginMode('sms')">验证码登录</button><button :class="{on:loginMode==='password'}" @click="switchLoginMode('password')">密码登录</button></div>
       <div class="c-field"><span>门店</span><select v-model.number="storeId"><option v-for="s in stores" :key="s.id" :value="s.id">{{ s.name }}</option></select></div>
       <div class="c-field"><span>手机号</span><input v-model="phone" inputmode="tel" autocomplete="tel" maxlength="11" placeholder="请输入手机号" /></div>
@@ -1455,7 +1457,7 @@ onBeforeUnmount(() => {
     <div v-if="privacyOpen" class="privacy-bg"><div class="privacy-modal"><h2>用户隐私保护提示</h2><p>手机号用于短信验证码或密码登录，头像文件和昵称仅在您主动选择或填写后用于展示会员身份、排行榜与比赛座位信息。请确认并同意后继续使用。</p><div><button class="c-primary ghost" @click="rejectPrivacy">拒绝</button><button class="c-primary" @click="acceptPrivacy">同意</button></div></div></div>
   </div>
   <div v-else-if="token && !battleOpen" class="c-app">
-    <div class="c-wm">STARRIVER · {{ me?.nickname || '顾客' }}</div>
+    <div class="c-wm">{{ brandName }} · {{ me?.nickname || '顾客' }}</div>
     <p v-if="!online" class="c-offline" role="status">网络已断开：当前数据可能过期；写操作已暂停且不会离线排队，恢复后自动刷新。</p>
     <div v-if="notice" class="c-toast" :class="{ 'service-toast': tab === 'order' }" role="status">{{ notice }}</div>
     <div v-if="error" class="c-error" :class="{ 'service-toast': tab === 'order' }" role="alert">{{ error }}</div>
@@ -1464,7 +1466,7 @@ onBeforeUnmount(() => {
     </button>
     <div v-show="!battleOpen">
     <template v-if="tab==='home'">
-      <div class="c-hero"><img src="/sr-hero.jpg" alt="STARRIVER" /><button class="store-pill" @click="storeModal=true">{{ currentStore.name || '当前门店' }} ⇄</button></div>
+      <div class="c-hero"><img src="/sr-hero.jpg" :alt="brandName" /><button class="store-pill" @click="storeModal=true">{{ currentStore.name || '当前门店' }} ⇄</button></div>
       <div class="c-card member">
         <div class="member-info"><div class="st-kicker" style="color:#c98287">MEMBER CLUB</div><h2>{{ me?.nickname || '会员' }} <span>{{ rankData.tier?.name || '未定级' }}</span></h2><p>{{ rankData.tier?.name || '会员' }} · {{ rankData.score || 0 }} 段位分</p></div>
         <div class="member-balance"><small>游戏卡</small><b>{{ myAssets.gameCardQty ?? 0 }} 张</b><span>酒卡 {{ ((myAssets.drinkCardUnits || 0) / 1000).toFixed(1) }} 张</span></div>

@@ -213,6 +213,8 @@ public class AuthService {
     }
 
     private Map<String, Object> tenantMap(TenantEntity tenant) {
-        return Map.of("id", tenant.id, "name", tenant.name, "expireAt", tenant.expireAt == null ? "" : tenant.expireAt.toString());
+        String brandName = tenant.brandName == null || tenant.brandName.isBlank() ? tenant.name : tenant.brandName;
+        return Map.of("id", tenant.id, "name", tenant.name, "brandName", brandName == null ? "" : brandName,
+                "expireAt", tenant.expireAt == null ? "" : tenant.expireAt.toString());
     }
 }

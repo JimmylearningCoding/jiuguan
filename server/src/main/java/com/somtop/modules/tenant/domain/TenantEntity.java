@@ -10,6 +10,7 @@ import java.time.LocalDate;
 public class TenantEntity {
     @TableId(type = IdType.AUTO) public Long id;
     public String name;
+    public String brandName;
     public String code;
     public String contactName;
     public String contactPhone;

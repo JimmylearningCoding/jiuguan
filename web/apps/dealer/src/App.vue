@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
-import { http, login, logout, me, newUuid, switchStore, type ApiResult } from '@somtop/api-client'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { http, login, logout, me, newUuid, publicBranding, switchStore, type ApiResult } from '@somtop/api-client'
 import DateTimePicker from '@somtop/ui/src/DateTimePicker.vue'
 const token = ref(sessionStorage.getItem('somtop.accessToken') || '')
 const account = ref({ tenantCode: 'starriver', username: localStorage.getItem('somtop.dealer.username') || '', password: '' })
+const brandName = ref('STARRIVER')
+let brandingTimer: ReturnType<typeof setTimeout> | undefined
 const rememberUsername = ref(localStorage.getItem('somtop.dealer.remember') === '1')
 const profile = ref<any>(null)
 const tab = ref<'matches' | 'orders' | 'players' | 'packages' | 'gifts' | 'overview'>('matches')
@@ -210,6 +212,23 @@ function toggleRoom(roomId: number) {
 const tabTitle = computed(() => ({ matches: selected.value ? '比赛详情' : '比赛管理', orders: '酒水订单', players: assets.value ? '玩家资产' : '玩家管理', packages: 'POS 套餐', gifts: '礼包核销', overview: '经营概况' }[tab.value]))
 const currentStore = computed(() => (profile.value?.stores || []).find((s: any) => s.id === profile.value?.user?.storeId))
 const storeName = computed(() => currentStore.value?.name || '当前门店')
+async function loadBranding(code: string) {
+  const value = String(code || 'starriver').trim() || 'starriver'
+  try {
+    const data = await publicBranding(value)
+    if (data?.brandName) brandName.value = data.brandName
+  } catch { /* invalid/transitional tenant code: keep the current brand until the code resolves */ }
+}
+function applyUserBrand() {
+  const value = String(profile.value?.tenant?.brandName || '').trim()
+  if (value) brandName.value = value
+}
+watch(() => account.value.tenantCode, (code) => {
+  if (token.value) return
+  if (brandingTimer) clearTimeout(brandingTimer)
+  brandingTimer = setTimeout(() => { void loadBranding(code) }, 220)
+})
+watch(brandName, (value) => { document.title = `${value} 荷官端` }, { immediate: true })
 const storeModal = ref(false)
 const switching = ref(false)
 const permissions = computed(() => new Set<string>(profile.value?.permissions || []))
@@ -317,6 +336,7 @@ async function boot() {
   loading.value = true; error.value = ''
   try {
     profile.value = await me()
+    applyUserBrand()
     if (profile.value?.user?.audience !== 'dealer') { clearSession(); throw new Error('当前会话不是荷官端会话，请重新登录') }
     if (!Object.values(visibleTabs.value).some(Boolean)) { clearSession(); throw new Error('当前门店没有可用的荷官端权限') }
     if (!visibleTabs.value[tab.value]) resetBusinessData()
@@ -1038,10 +1058,12 @@ onMounted(async () => {
   window.addEventListener('offline', handleOffline)
   window.addEventListener('online', handleOnline)
   if (token.value) await boot()
+  else await loadBranding(account.value.tenantCode)
   liveRefreshTimer = setInterval(pollLiveData, 5000)
   seatClockTimer = setInterval(() => { seatClock.value = Date.now() }, 100)
 })
 onBeforeUnmount(() => {
+  if (brandingTimer) clearTimeout(brandingTimer)
   if (seatClockTimer) clearInterval(seatClockTimer)
   window.removeEventListener('offline', handleOffline)
   window.removeEventListener('online', handleOnline)
@@ -1051,8 +1073,9 @@ onBeforeUnmount(() => {
 
 <template>
   <div v-if="!token" class="login">
-    <div class="login-brand"><div class="brand-mark">S</div><div><b>STARRIVER</b><small>DEALER CONSOLE</small></div></div>
-    <div class="st-kicker">STARRIVER · DEALER</div><h1>STARRIVER 管理端</h1><p>STARRIVER · 荷官现场工作台</p>
+    <div class="login-brand"><div class="brand-mark">{{ brandName.slice(0, 1) }}</div><div><b>{{ brandName }}</b><small>DEALER CONSOLE</small></div></div>
+    <div class="st-kicker">{{ brandName }} · DEALER</div><h1>{{ brandName }} 管理端</h1><p>{{ brandName }} · 荷官现场工作台</p>
+    <input v-model="account.tenantCode" autocomplete="organization" placeholder="租户码" />
     <input v-model="account.username" autocomplete="username" placeholder="请输入账号" @keyup.enter="doLogin" />
     <input v-model="account.password" autocomplete="current-password" type="password" placeholder="请输入密码" @keyup.enter="doLogin" />
     <p v-if="!online" class="offline-banner" role="status">网络已断开：登录与业务写操作已暂停，恢复后可重试。</p>

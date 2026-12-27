@@ -185,6 +185,14 @@ export async function customerStores(storeId?: number) {
   return res.data
 }
 
+export async function publicBranding(tenantCode?: string) {
+  const res = await http.get<ApiResult<{ tenantCode: string; brandName: string }>>('/v1/public/branding', {
+    params: tenantCode ? { tenantCode } : undefined,
+  })
+  if (res.code !== 0) throw new Error(res.message)
+  return res.data
+}
+
 export async function customerSwitchStore(storeId: number) {
   const res = await http.post<ApiResult<{ accessToken: string; expiresIn: number; customer: unknown }>>('/v1/customer/auth/switch-store', { storeId })
   if (res.code !== 0) throw new Error(res.message)

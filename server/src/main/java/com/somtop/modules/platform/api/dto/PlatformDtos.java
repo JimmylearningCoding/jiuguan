@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 
 import java.time.LocalDate;
 import java.util.List;
@@ -14,6 +15,7 @@ public final class PlatformDtos {
     public record TenantRequest(@NotBlank String code, @NotBlank String name, String contactName,
                                 String contactPhone, Long planId, LocalDate expireAt, Integer status) {}
     public record TenantStatusRequest(@NotNull Integer status) {}
+    public record TenantBrandingRequest(@NotBlank @Size(max = 80) String brandName) {}
     public record StoreRequest(@NotNull Long tenantId, @NotBlank String name, String address, Integer status) {}
     public record StoreStatusRequest(@NotNull Integer status) {}
 
