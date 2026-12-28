@@ -1346,7 +1346,7 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="battle-seat-stage" :class="{idle:activeRoom?.status!=='ACTIVE', ten:activeRoom?.seatCount===10}">
-          <div class="battle-table-bg"><span class="battle-table-logo">ST</span></div>
+          <div class="battle-table-bg"></div>
           <div class="battle-dealer">DEALER</div>
           <button v-for="n in (activeRoom?.seatCount || 9)" :key="n" class="battle-seat" :class="{busy:roomSeat(n)?.status==='OCCUPIED',pending:roomSeat(n)?.status==='PENDING',playing:roomSeat(n)?.status==='OCCUPIED' && activeRoom?.battleStatus!==3,me:isMySeat(n)}" :style="seatStyle(n)" @click="chooseRoomSeat(n)">
             <span class="battle-seat-no">{{ n }}</span>

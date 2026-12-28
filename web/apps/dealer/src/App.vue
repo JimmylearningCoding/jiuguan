@@ -1208,7 +1208,7 @@ onBeforeUnmount(() => {
           <div class="dealer-table-card" v-for="t in visibleBattleTables" :key="t.id">
             <div class="dealer-table-head"><b>{{ t.tableName }}</b><span>{{ t.closedAt ? '已关闭' : `${t.seatCount} 人桌` }}</span></div>
             <div class="dealer-table-stage" :class="{ten:Number(t.seatCount)===10,six:Number(t.seatCount)===6}">
-              <div class="dealer-oval"><span>ST</span></div>
+              <div class="dealer-oval"></div>
               <div class="dealer-pos">DEALER</div>
               <button type="button" v-for="n in t.seatCount" :key="n" class="dealer-table-seat" :class="{busy:seatOf(t.id,n),pending:seatOf(t.id,n)?.status===5,playing:seatOf(t.id,n)?.status===1}" :style="dealerSeatStyle(t,n)" :disabled="!seatOf(t.id,n) && selected.battle.status!==1" :title="seatOf(t.id,n) ? `${seatOf(t.id,n).name} · ${playerStatus(seatOf(t.id,n).status)}` : `${t.tableName} ${n}号座`" @click="dealerSeatClick(t,n)">
                 <span class="dealer-seat-no">{{ n }}</span>
