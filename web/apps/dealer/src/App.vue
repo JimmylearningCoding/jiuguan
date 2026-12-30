@@ -453,12 +453,15 @@ async function searchChoices(){
     choiceRows.value=rows.map(v=>({...v, selected:[]})); giftSearchDone.value=true
   } catch(e){fail(e)}
 }
-async function claimChoice(v:any){
+async function claimChoice(v:any, fromCode=false){
   if(claimBusy.value || v.selected.length!==v.choice.count || !window.confirm('确认已向'+v.playerName+'交付：'+v.selected.join('、')+'？'))return
   claimBusy.value=true
   try {
-    await apiPost('/v1/gifts/choices/'+encodeURIComponent(v.code)+'/redeem',{selected:v.selected})
-    ok('礼包已核销：'+v.selected.join('、')); await searchChoices()
+    const key=v.idempotencyKey||(v.idempotencyKey=idem('gift-choice'))
+    const result=await apiPost('/v1/gifts/choices/'+encodeURIComponent(v.code)+'/redeem',{selected:v.selected},key)
+    ok('礼包已核销：'+v.selected.join('、'))
+    if(fromCode){ redeemResult.value=result; redeemCode.value=''; voucherPreview.value=null; await loadGifts() }
+    else await searchChoices()
   }catch(e){fail(e)}finally{claimBusy.value=false}
 }
 async function loadGifts() { gifts.value = permitted('gift:view') ? await apiGet<any[]>('/v1/gifts') : [] }
@@ -466,11 +469,14 @@ function giftCodeInput() { const value=redeemCode.value.trim(); return /^\d{6}$/
 async function lookupGift() {
   voucherPreview.value = null; redeemResult.value = null
   if (!redeemCode.value.trim()) { error.value = '请输入礼包码'; return }
-  try { voucherPreview.value = await apiGet<any>(`/v1/gifts/vouchers/lookup?code=${encodeURIComponent(giftCodeInput())}`) }
+  try {
+    const voucher=await apiGet<any>(`/v1/gifts/vouchers/lookup?code=${encodeURIComponent(giftCodeInput())}`)
+    voucherPreview.value = {...voucher,selected:[]}
+  }
   catch (e) { fail(e) }
 }
 async function redeemGift() {
-  if (!voucherPreview.value?.redeemable || voucherPreview.value.code !== giftCodeInput() || redeeming.value) return
+  if (!voucherPreview.value?.redeemable || voucherPreview.value?.choice || voucherPreview.value.code !== giftCodeInput() || redeeming.value) return
   redeeming.value = true
   try { redeemResult.value = await apiPost('/v1/gifts/redeem', { code: giftCodeInput() }, idem('gift')); ok('礼包核销成功'); redeemCode.value = ''; voucherPreview.value = null; await loadGifts() }
   catch (e) { fail(e); voucherPreview.value = null } finally { redeeming.value = false }
@@ -1257,12 +1263,12 @@ onBeforeUnmount(() => {
       <div v-if="isManager" class="st-h5-card"><h3>自选礼包核销</h3>
         <div class="search"><input type="tel" v-model="giftPhone" placeholder="玩家完整手机号" @input="clearGiftSearch" @keyup.enter="searchChoices"><button @click="searchChoices">查询</button></div>
         <p v-if="giftSearchDone && !choiceRows.length" class="muted">该手机号在本店没有待领的自选礼包</p>
-        <div v-for="v in choiceRows" :key="v.code" class="st-h5-card"><b>{{ v.playerName }} · {{ v.choice.name }}</b>
-          <p>{{ v.choice.battleName }} · 请选择 {{ v.choice.count }} 件</p>
+        <div v-for="v in choiceRows" :key="v.code" class="st-h5-card"><b>{{ v.playerName }} · {{ v.choice.name || v.giftName }}</b>
+          <p>{{ v.choice.battleName || v.giftName }} · 请选择 {{ v.choice.count }} 件</p>
           <label v-for="o in v.choice.options" :key="o" class="room-choice"><input type="checkbox" v-model="v.selected" :value="o" :disabled="!v.selected.includes(o) && v.selected.length>=v.choice.count"> {{ o }}</label>
           <button class="h5-btn gold" :disabled="claimBusy || v.selected.length!==v.choice.count" @click="claimChoice(v)">确认交付并核销</button></div>
       </div>
-      <div class="st-h5-card"><h3>礼包核销</h3><p class="muted">输入或扫描顾客出示的礼包码，先核对持有人和状态，再确认核销。</p><div class="search"><input v-model="redeemCode" placeholder="输入后六位数字" @input="voucherPreview=null" @keyup.enter="lookupGift" /><button @click="lookupGift">查询</button></div><div v-if="voucherPreview" class="st-h5-card"><b>{{ voucherPreview.giftName }}</b><p>{{ voucherPreview.playerName }} · SID {{ voucherPreview.playerSid }}</p><p class="muted">{{ voucherPreview.status===1?'已核销':voucherPreview.expired||voucherPreview.status===2?'已过期/作废':!voucherPreview.stockAvailable?'实物库存不足':'待核销' }} · 有效期 {{ fmt(voucherPreview.expireAt) }}</p><button v-if="voucherPreview.redeemable && permitted('gift:redeem')" class="h5-btn gold" :disabled="redeeming" @click="redeemGift">{{ redeeming?'核销中…':'确认核销此礼包' }}</button></div><div v-if="redeemResult" class="ok">已核销 {{ redeemResult.giftName }} · {{ redeemResult.code }}</div></div>
+      <div class="st-h5-card"><h3>礼包核销</h3><p class="muted">输入礼包码后六位，支持粘贴完整 GIFT-XXXXXX；前导零请保留。先核对持有人、礼包和状态，再确认核销。</p><div class="search"><input v-model="redeemCode" inputmode="text" autocomplete="off" placeholder="输入礼包码后六位" @input="voucherPreview=null" @keyup.enter="lookupGift" /><button @click="lookupGift">查询</button></div><div v-if="voucherPreview" class="st-h5-card"><b>{{ voucherPreview.giftName }}</b><p>{{ voucherPreview.playerName }} · SID {{ voucherPreview.playerSid }}</p><p class="muted">{{ voucherPreview.status===1?'已核销':voucherPreview.expired||voucherPreview.status===2?'已过期/作废':!voucherPreview.stockAvailable?'实物库存不足':'待核销' }} · 有效期 {{ fmt(voucherPreview.expireAt) }}</p><template v-if="voucherPreview.choice"><p>自选礼包，请选择 {{ voucherPreview.choice.count }} 件不同礼品</p><label v-for="o in voucherPreview.choice.options" :key="o" class="room-choice"><input type="checkbox" v-model="voucherPreview.selected" :value="o" :disabled="!voucherPreview.selected.includes(o) && voucherPreview.selected.length>=voucherPreview.choice.count"> {{ o }}</label><button v-if="voucherPreview.redeemable && isManager" class="h5-btn gold" :disabled="claimBusy || voucherPreview.selected.length!==voucherPreview.choice.count" @click="claimChoice(voucherPreview,true)">{{ claimBusy?'核销中…':'确认交付并核销' }}</button><p v-else-if="voucherPreview.redeemable" class="muted">自选礼包仅本店店长可核销</p></template><button v-else-if="voucherPreview.redeemable && permitted('gift:redeem')" class="h5-btn gold" :disabled="redeeming" @click="redeemGift">{{ redeeming?'核销中…':'确认核销此礼包' }}</button></div><div v-if="redeemResult" class="ok">已核销 {{ redeemResult.giftName }} · {{ redeemResult.code }}</div></div>
       <template v-if="permitted('gift:view')"><h3 class="sub">门店礼包</h3><div class="batch" v-for="g in gifts" :key="g.id"><span>{{ g.name }}<small>{{ g.category }} · {{ g.description }}</small></span><b>{{ (g.contents||[]).length }} 项</b></div><div v-if="!gifts.length" class="empty">暂无礼包</div></template>
 
     </template>

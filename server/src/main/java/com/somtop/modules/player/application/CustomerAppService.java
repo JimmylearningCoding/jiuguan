@@ -16,6 +16,7 @@ import com.somtop.modules.player.infrastructure.PlayerMapper;
 import com.somtop.modules.tenant.application.TenantBrandingService;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.DayOfWeek;
 import java.time.LocalDate;
@@ -368,9 +369,18 @@ public class CustomerAppService {
         return result;
     }
 
+    @Transactional
     public void updateProfile(String nickname, String avatarUrl) {
         if (nickname == null || nickname.isBlank()) throw new BusinessException(ErrorCode.BAD_REQUEST, "昵称不能为空");
-        jdbc.update("UPDATE id_customer SET nickname=?,avatar_url=?,updated_at=NOW(3) WHERE id=? AND tenant_id=?", nickname, avatarUrl, TenantContext.userId(), TenantContext.tenantId());
+        String displayName = nickname.trim();
+        if (displayName.length() > 20) throw new BusinessException(ErrorCode.BAD_REQUEST, "昵称不能超过 20 个字符");
+        Long tenantId = TenantContext.tenantId(), storeId = TenantContext.storeId(), customerId = TenantContext.userId();
+        int updated = jdbc.update("UPDATE id_customer SET nickname=?,avatar_url=?,updated_at=NOW(3) WHERE id=? AND tenant_id=?",
+                displayName, avatarUrl, customerId, tenantId);
+        if (updated == 0) throw new BusinessException(ErrorCode.NOT_FOUND, "顾客不存在");
+        jdbc.update("UPDATE as_player SET name=?,avatar_url=?,updated_at=NOW(3) " +
+                        "WHERE tenant_id=? AND store_id=? AND customer_id=? AND deleted_at IS NULL",
+                displayName, avatarUrl, tenantId, storeId, customerId);
     }
 
     public Map<String, Object> logs(String type, int page, int pageSize) {

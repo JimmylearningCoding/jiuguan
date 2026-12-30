@@ -2,6 +2,7 @@ package com.somtop.modules.order.api;
 
 import com.somtop.common.api.ApiResult;
 import com.somtop.modules.order.api.dto.OrderDtos.*;
+import com.somtop.modules.order.application.BusinessRecordService;
 import com.somtop.modules.order.application.OrderExportService;
 import com.somtop.modules.order.application.OrderService;
 import jakarta.servlet.http.HttpServletResponse;
@@ -21,17 +22,24 @@ import java.util.List;
 public class OrderController {
     private final OrderService orderService;
     private final OrderExportService orderExportService;
-    public OrderController(OrderService orderService, OrderExportService orderExportService) {
+    private final BusinessRecordService businessRecordService;
+    public OrderController(OrderService orderService, OrderExportService orderExportService, BusinessRecordService businessRecordService) {
         this.orderService = orderService;
         this.orderExportService = orderExportService;
+        this.businessRecordService = businessRecordService;
     }
 
     @GetMapping("/orders")
     @PreAuthorize("@perm.has('order:view')")
-    public ApiResult<PageResponse> list(@RequestParam(required = false) Integer status,
-                                        @RequestParam(required = false) String keyword,
-                                        @RequestParam(defaultValue = "1") int page,
-                                        @RequestParam(defaultValue = "20") int pageSize) {
+    public ApiResult<?> list(@RequestParam(required = false) Integer status,
+                             @RequestParam(required = false) String keyword,
+                             @RequestParam(required = false) String recordType,
+                             @RequestParam(required = false) String from,
+                             @RequestParam(required = false) String to,
+                             @RequestParam(defaultValue = "1") int page,
+                             @RequestParam(defaultValue = "20") int pageSize) {
+        if (recordType != null && !recordType.isBlank())
+            return ApiResult.ok(businessRecordService.page(recordType, status, keyword, from, to, page, pageSize));
         return ApiResult.ok(orderService.page(status, keyword, page, pageSize));
     }
 

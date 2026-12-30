@@ -65,6 +65,7 @@ somtop:
     return-url: ${PAYMENT_RETURN_URL:}
     mock-customer-ids: ${PAYMENT_MOCK_CUSTOMER_IDS:}
   h5:
+    public-entry-store-ids: ${H5_PUBLIC_ENTRY_STORE_IDS:}
     base-url: ${H5_BASE_URL:http://localhost:5276}
   qr:
     env: ${QR_ENV:local}

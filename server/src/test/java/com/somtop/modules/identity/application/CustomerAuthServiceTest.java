@@ -8,6 +8,7 @@ import com.somtop.modules.identity.domain.CustomerEntity;
 import com.somtop.modules.identity.infrastructure.CustomerMapper;
 import com.somtop.modules.player.application.PlayerService;
 import com.somtop.modules.tenant.domain.StoreEntity;
+import com.somtop.modules.tenant.domain.TenantEntity;
 import com.somtop.modules.tenant.infrastructure.StoreMapper;
 import com.somtop.modules.tenant.infrastructure.TenantMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -19,6 +20,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
+import java.util.List;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -43,6 +45,22 @@ class CustomerAuthServiceTest {
     @BeforeEach
     void setUp() {
         service = new CustomerAuthService(storeMapper, tenantMapper, customerMapper, smsCodeService, jwtService, refreshTokenService, playerService, passwordEncoder, redis);
+    }
+
+    @Test
+    void directCustomerEntryListsStoresForTheCurrentStarRiverTenant() {
+        TenantEntity tenant = new TenantEntity();
+        tenant.id = 1L;
+        tenant.status = 1;
+        StoreEntity store = new StoreEntity();
+        store.id = 11L;
+        store.name = "星河酒馆";
+        store.status = 1;
+        when(tenantMapper.findByCode("starriver")).thenReturn(tenant);
+        when(storeMapper.listByTenant(1L)).thenReturn(List.of(store));
+
+        assertEquals(List.of(11L), service.stores(null, null).stream().map(s -> s.id()).toList());
+        verify(tenantMapper, never()).findByCode("somtop");
     }
 
     @Test

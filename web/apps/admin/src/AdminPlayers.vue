@@ -28,7 +28,16 @@ const expiryBatch = ref<any>(null); const expiryDate = ref(''); const expirySavi
 const catalogItems = ref<any[]>([])
 const rankInfo = ref<any>(null)
 const transactions = ref<any>(null)
-const tabs = ['资产概览','消费与收款','游戏卡批次','游戏卡流水','酒卡批次','酒卡流水','排位流水']
+const giftVouchers = ref<any[]>([]); const giftOptions = ref<any[]>([]); const giftLoadErr = ref('')
+const giftIssueOpen = ref(false); const giftSaving = ref(false); const giftIssueErr = ref(''); const giftIssueKey = ref('')
+const giftForm = ref<any>({ giftId:null,quantity:1,reason:'',expireDays:30 })
+const canIssueGift = computed(()=>{ const p=props.permissions||[]; return p.includes('gift:issue') || p.includes('*:*:*') })
+const tabs = [
+  {key:'overview',label:'资产概览'},{key:'transactions',label:'消费与收款'},
+  {key:'gameBatches',label:'游戏卡批次'},{key:'gameLogs',label:'游戏卡流水'},
+  {key:'drinkBatches',label:'酒卡批次'},{key:'drinkLogs',label:'酒卡流水'},
+  {key:'rankLogs',label:'排位流水'},{key:'gifts',label:'礼包'}
+]
 const isAssets = computed(() => props.mode === 'assets')
 const gameCardItemId = computed(() => catalogItems.value.find(i=>i.itemType==='GAME_CARD')?.id || 1201)
 const drinkCardItemId = computed(() => catalogItems.value.find(i=>i.itemType==='DRINK_CARD')?.id || 1003)
@@ -90,8 +99,59 @@ async function loadAssets(sid: string) {
     ])
     if(r.code!==0) throw new Error(r.message)
     assets.value=r.data; rankInfo.value=rank.code===0 ? rank.data : null; transactions.value=tx.code===0 ? tx.data : null
-    await loadLogs('item')
+    await Promise.all([loadLogs('item'),loadPlayerGifts(sid)])
   } catch(e){ err.value=e instanceof Error?e.message:'加载失败'; assets.value=null; rankInfo.value=null; transactions.value=null } finally { loading.value=false }
+}
+async function loadPlayerGifts(sid:string){
+  giftLoadErr.value=''
+  try {
+    const [v,g]=await Promise.all([
+      http.get<ApiResult<any[]>>(`/v1/gifts/vouchers?playerSid=${encodeURIComponent(sid)}`),
+      http.get<ApiResult<any[]>>('/v1/gifts')
+    ])
+    if(v.code!==0) throw new Error(v.message)
+    giftVouchers.value=v.data||[]
+    giftOptions.value=g.code===0?(g.data||[]).filter((x:any)=>Number(x.status)===1):[]
+  } catch(e){ giftVouchers.value=[]; giftLoadErr.value=e instanceof Error?e.message:'礼包加载失败' }
+}
+function giftContent(v:any){
+  if(v.selected?.length) return `已选：${v.selected.join('、')}`
+  if(v.choice) return `${(v.choice.options||[]).join(' / ')}（任选 ${v.choice.count} 件）`
+  return (v.contents||[]).map((c:any)=>{
+    const item=catalogItems.value.find(i=>Number(i.id)===Number(c.rewardItemId))
+    const name=item?.name||`${c.rewardType||'物品'} #${c.rewardItemId}`
+    return `${name} × ${c.quantity}${c.rewardType==='DRINK_CARD'?' Units':c.rewardType==='GAME_CARD'?' 张':''}`
+  }).join(' / ') || '历史内容未完整留存'
+}
+function giftStatus(v:any){
+  if(Number(v.status)===0 && v.expireAt && new Date(String(v.expireAt).replace(' ','T')).getTime()<Date.now()) return '已过期'
+  return ({0:'待领取',1:'已核销',2:'已过期',3:'已作废'} as any)[v.status] || '—'
+}
+function openGiftIssue(){
+  if(!assets.value || !canIssueGift.value) return
+  giftForm.value={giftId:giftOptions.value[0]?.id||null,quantity:1,reason:'',expireDays:30}
+  giftIssueErr.value=''; giftIssueKey.value=idem('admin-gift-issue'); giftIssueOpen.value=true
+}
+function closeGiftIssue(){ if(giftSaving.value)return; giftIssueOpen.value=false; giftIssueErr.value='' }
+async function submitGiftIssue(){
+  if(giftSaving.value || !assets.value) return
+  const quantity=Number(giftForm.value.quantity), expireDays=Number(giftForm.value.expireDays)
+  if(!giftForm.value.giftId){giftIssueErr.value='请选择启用中的礼包';return}
+  if(!Number.isInteger(quantity)||quantity<1||quantity>20){giftIssueErr.value='份数须为 1–20 的整数';return}
+  if(!Number.isInteger(expireDays)||expireDays<1||expireDays>3650){giftIssueErr.value='有效天数须为 1–3650 天';return}
+  if(!String(giftForm.value.reason||'').trim()){giftIssueErr.value='请填写发放原因';return}
+  giftSaving.value=true; giftIssueErr.value=''
+  try {
+    const body={playerSid:assets.value.player.sid,quantity,expireDays,remark:String(giftForm.value.reason).trim()}
+    const r=await http.post<ApiResult<any>>(`/v1/gifts/${giftForm.value.giftId}/issue`,body,{headers:{'Idempotency-Key':giftIssueKey.value}})
+    if(r.code!==0) throw new Error(r.message)
+    const codes=(r.data.vouchers||[r.data]).map((v:any)=>v.code).filter(Boolean)
+    msg.value=`已发放 ${r.data.quantity||quantity} 份礼包${codes.length?'：'+codes.join('、'):''}`
+    giftIssueOpen.value=false
+    await loadPlayerGifts(assets.value.player.sid)
+    tab.value='gifts'
+  } catch(e){ giftIssueErr.value=e instanceof Error?e.message:'发放失败' }
+  finally { giftSaving.value=false }
 }
 async function loadLogs(type: 'wallet'|'item') {
   logType.value=type
@@ -266,7 +326,7 @@ onMounted(()=>{ loadCatalog(); if(isAssets.value && props.sid) loadAssets(props.
             <div class="st-metric"><div class="k">当日游戏卡使用</div><div class="v">{{ assets?.todayGameCardUsedCount ?? 0 }} <small>张</small></div><div class="s">今日比赛报名 / Rebuy / Add-on 扣减 · 不含人工调整与退款</div></div>
             <div class="st-metric"><div class="k">排位</div><div class="v">{{ rankInfo?.tier?.name || '未定级' }} <small>{{ rankInfo?.score ?? 0 }} 分</small></div><div class="s">{{ rankInfo?.season?.name || '当前赛季' }} · {{ rankInfo?.position ? `第 ${rankInfo.position} / ${rankInfo.totalPlayers} 名` : '本赛季未上榜' }} · 特殊分 {{ assets?.player?.specialScore ?? 0 }}</div></div>
           </div>
-          <div class="st-tabs asset-tabs"><button v-for="t in tabs" :key="t" :class="{on:(t==='资产概览'&&tab==='overview')||(t==='游戏卡批次'&&tab==='gameBatches')||(t==='游戏卡流水'&&tab==='gameLogs')||(t==='酒卡批次'&&tab==='drinkBatches')||(t==='酒卡流水'&&tab==='drinkLogs')||(t==='排位流水'&&tab==='rankLogs')||(t==='消费与收款'&&tab==='transactions')}" @click="tab=t==='资产概览'?'overview':t==='消费与收款'?'transactions':t==='游戏卡批次'?'gameBatches':t==='游戏卡流水'?'gameLogs':t==='酒卡批次'?'drinkBatches':t==='酒卡流水'?'drinkLogs':'rankLogs'">{{ t }}</button></div>
+          <div class="st-tabs asset-tabs"><button v-for="t in tabs" :key="t.key" :class="{on:tab===t.key}" @click="tab=t.key">{{ t.label }}</button></div>
 
           <div v-if="tab==='overview'" class="asset-overview">
             <div class="st-grid-2">
@@ -289,10 +349,28 @@ onMounted(()=>{ loadCatalog(); if(isAssets.value && props.sid) loadAssets(props.
           <div v-if="tab==='gameLogs'"><div class="st-table-wrap"><table class="st-table"><thead><tr><th>ID</th><th>道具</th><th>变动</th><th>业务</th><th>时间</th></tr></thead><tbody><tr v-for="l in gameCardLogs" :key="l.id"><td>{{ l.id }}</td><td>{{ l.itemId }}</td><td>{{ l.changeQty }}</td><td>{{ l.bizType }}</td><td>{{ time(l.createdAt) }}</td></tr></tbody></table><div v-if="!gameCardLogs.length" class="st-empty">暂无游戏卡流水</div></div></div>
           <div v-if="tab==='drinkLogs'"><div class="st-table-wrap"><table class="st-table"><thead><tr><th>ID</th><th>道具</th><th>变动</th><th>业务</th><th>时间</th></tr></thead><tbody><tr v-for="l in drinkCardLogs" :key="l.id"><td>{{ l.id }}</td><td>{{ l.itemId }}</td><td>{{ (l.changeQty/1000).toFixed(3) }} 张</td><td>{{ l.bizType }}</td><td>{{ time(l.createdAt) }}</td></tr></tbody></table><div v-if="!drinkCardLogs.length" class="st-empty">暂无酒卡流水</div></div></div>
           <div v-if="tab==='rankLogs'"><div class="st-table-wrap"><table class="st-table"><thead><tr><th>赛季</th><th>来源</th><th>积分变动</th><th>时间</th></tr></thead><tbody><tr v-for="l in rankInfo?.logs || []" :key="l.createdAt + '-' + l.source"><td>{{ rankInfo?.season?.name || '—' }}</td><td>{{ l.source }}</td><td :class="{green:Number(l.score)>0}">{{ Number(l.score)>0?'+':'' }}{{ l.score }}</td><td>{{ time(l.createdAt) }}</td></tr></tbody></table><div v-if="!(rankInfo?.logs || []).length" class="st-empty">暂无排位流水</div></div></div>
+          <div v-if="tab==='gifts'">
+            <div class="st-panel-head"><div><h2>玩家礼包</h2><span class="st-tiny">查看手动发放与比赛奖励；已核销记录保留。核销请由店长在荷官端办理。</span></div><button v-if="canIssueGift" class="st-btn primary sm" :disabled="!giftOptions.length" @click="openGiftIssue">+ 发放礼包</button></div>
+            <p v-if="giftLoadErr" class="st-notice red">{{ giftLoadErr }}</p>
+            <div class="st-table-wrap"><table class="st-table"><thead><tr><th>礼包码</th><th>礼包名称</th><th>内容 / 领取规则</th><th>获取时间</th><th>来源 / 经手人</th><th>有效期</th><th>状态</th></tr></thead><tbody><tr v-for="v in giftVouchers" :key="v.id"><td class="st-mono">{{ v.code }}</td><td><b>{{ v.giftName }}</b></td><td class="gift-content">{{ giftContent(v) }}</td><td>{{ time(v.createdAt) }}</td><td>{{ v.sourceBizId || '—' }}<small class="st-tiny operator">{{ v.operatorName ? '经手人 '+v.operatorName : '历史未记录经手人' }}</small></td><td>{{ v.expireAt ? time(v.expireAt) : '长期有效' }}</td><td><span class="st-tag" :class="Number(v.status)===0?'gold':Number(v.status)===1?'green':'gray'">{{ giftStatus(v) }}</span></td></tr></tbody></table><div v-if="!giftVouchers.length" class="st-empty">暂无礼包资产</div></div>
+          </div>
 
         </template>
       </div>
     </template>
+
+    <div v-if="giftIssueOpen" class="st-modal-bg" @click.self="closeGiftIssue">
+      <div class="st-modal gift-issue-modal">
+        <div class="st-panel-head"><h2>发放礼包</h2><button class="st-btn ghost sm" :disabled="giftSaving" @click="closeGiftIssue">关闭</button></div>
+        <p class="st-tiny">玩家 {{ playerName }} · SID {{ playerSid }}</p>
+        <div class="form-row"><label>礼包</label><select v-model.number="giftForm.giftId" class="st-select" :disabled="giftSaving"><option v-for="g in giftOptions" :key="g.id" :value="g.id">{{ g.name }}（{{ g.choice?'自选 '+g.choice.count+' 件':'全部发放' }}）</option></select></div>
+        <div class="form-grid"><div class="form-row"><label>份数</label><input v-model.number="giftForm.quantity" class="st-input" type="number" min="1" max="20" step="1" :disabled="giftSaving"/></div><div class="form-row"><label>有效天数</label><input v-model.number="giftForm.expireDays" class="st-input" type="number" min="1" max="3650" step="1" :disabled="giftSaving"/></div></div>
+        <div class="form-row"><label>发放原因</label><textarea v-model="giftForm.reason" class="st-input reason-input" maxlength="64" placeholder="例如：现场活动奖励、客诉补偿" :disabled="giftSaving"></textarea></div>
+        <p class="st-tiny">每份生成一个独立的正式礼包码，顾客将立即在「我的礼包」看到。提交期间请勿重复点击。</p>
+        <p v-if="giftIssueErr" class="st-notice red" role="alert">{{ giftIssueErr }}</p>
+        <div class="player-edit-actions"><button class="st-btn ghost" :disabled="giftSaving" @click="closeGiftIssue">取消</button><button class="st-btn primary" :disabled="giftSaving" @click="submitGiftIssue">{{ giftSaving?'发放中…':'确认发放' }}</button></div>
+      </div>
+    </div>
 
     <div v-if="adjustConfirm" class="st-modal-bg" @click.self="!adjustSaving && (adjustConfirm=null)">
       <div class="st-modal">
@@ -355,6 +433,7 @@ onMounted(()=>{ loadCatalog(); if(isAssets.value && props.sid) loadAssets(props.
 </template>
 
 <style scoped>
+.gift-issue-modal{width:min(560px,100%)}.form-row{margin:12px 0}.form-row label{display:block;color:var(--st-muted);font-size:11px;margin-bottom:5px}.form-row .st-select,.form-row .st-input{width:100%}.form-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.reason-input{min-height:72px;padding:10px;resize:vertical}.gift-content{min-width:220px;white-space:normal;line-height:1.6}.operator{display:block;margin-top:4px}@media(max-width:600px){.form-grid{grid-template-columns:1fr}}
 .player-table{min-width:1180px}.player-table td{vertical-align:middle}.avatar{width:28px;height:28px;border-radius:50%;background:linear-gradient(135deg,#b52a32,#3a1518);display:grid;place-items:center;font-size:11px;color:#fff;overflow:hidden}.avatar img{width:100%;height:100%;object-fit:cover;border-radius:50%}.pager{min-width:24px;height:24px;display:grid;place-items:center;border:1px solid var(--st-border);border-radius:4px}.pager.on{background:var(--st-accent);border-color:var(--st-accent);color:#fff}.asset-metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:10px 0}.asset-tabs{overflow:auto;white-space:nowrap}.tx-summary{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:0 0 10px}.tx-summary div{background:#0b0b0b;border:1px solid #2b2b2f;border-radius:7px;padding:10px}.tx-summary small{display:block;color:#8f8880;font-size:10px}.tx-summary b{display:block;color:#e8c47a;font-size:16px;margin-top:4px}.rank-summary{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:10px 0}.rank-summary div{background:#0b0b0b;border:1px solid #2b2b2f;border-radius:7px;padding:10px}.rank-summary small{display:block;color:#8f8880;font-size:10px}.rank-summary b{display:block;color:#e8c47a;font-size:16px;margin-top:4px}.rank-summary span{display:block;color:#9a9288;font-size:9px;margin-top:3px}.rank-log{border-top:1px solid #2b2b2f;margin-top:8px;padding-top:6px}.rank-log .green,.st-table .green{color:#7fc79a}@media(max-width:900px){.rank-summary{grid-template-columns:repeat(2,1fr)}}.asset-tabs button{white-space:nowrap}.inner{padding:12px;background:#0b0b0b}.st-modal-bg{position:fixed;inset:0;background:#000000c9;backdrop-filter:blur(6px);z-index:50;display:flex;align-items:center;justify-content:center;padding:20px}.st-modal{width:min(480px,100%);background:#111;border:1px solid var(--st-border-2);border-radius:12px;padding:16px}@media(max-width:1100px){.asset-metrics{grid-template-columns:repeat(2,1fr)}}
 .player-edit-modal{width:min(620px,100%);padding:20px}.player-edit-head{display:flex;justify-content:space-between;gap:12px;margin-bottom:18px}.player-edit-head h2{margin:0;font-size:20px}.player-edit-head p{margin:5px 0 0;color:#9a9288}.player-edit-close{background:transparent;border:0;color:#aaa;font-size:24px;line-height:1;cursor:pointer}.player-edit-close:hover{color:#fff}.player-edit-field{margin-bottom:16px}.player-edit-field label,.player-edit-special label{display:block;color:#e8e2d8;font-size:13px;margin-bottom:7px}.player-edit-field label i{color:#e05a5a;font-style:normal;margin-right:4px}.player-edit-field label em{display:block;color:#e05a5a;font-size:11px;font-style:normal;line-height:1.6;margin-top:4px}.player-edit-field .st-input{width:100%;height:40px;box-sizing:border-box}.player-edit-special{margin:4px 0 22px}.special-stepper{display:inline-flex;height:36px;border:1px solid #3a3a3f;border-radius:5px;overflow:hidden;vertical-align:middle}.special-stepper button{width:42px;border:0;background:#18181b;color:#ddd;font-size:18px;cursor:pointer}.special-stepper button:hover{background:#252529}.special-stepper input{width:100px;border:0;border-left:1px solid #3a3a3f;border-right:1px solid #3a3a3f;background:#111;color:#f1cf78;text-align:center;font-size:15px;outline:none}.player-edit-special span{color:#9a9288;font-size:11px;margin-left:12px}.player-edit-actions{display:flex;justify-content:flex-end;gap:10px;border-top:1px solid #29292d;padding-top:16px}.player-edit-actions .st-btn{min-width:86px;height:36px}.player-edit-actions .st-btn.ghost{background:#111;border:1px solid #3a3a3f;color:#ddd}@media(max-width:600px){.player-edit-special span{display:block;margin:8px 0 0}}
 </style>

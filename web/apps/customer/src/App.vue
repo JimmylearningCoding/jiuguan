@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import CardHistory from './CardHistory.vue'
 import ActivityPosters from './ActivityPosters.vue'
-import { customerAvatarUpload, customerLogin, customerLogout, customerMe, customerPasswordLogin, customerRefresh, customerRegister, customerSetPassword, customerSms, customerStores, customerSwitchStore, http, newUuid, type ApiResult } from '@somtop/api-client'
+import { customerAvatarUpload, customerLogin, customerLogout, customerMe, customerPasswordLogin, customerProfileAvatarUpload, customerRefresh, customerRegister, customerSetPassword, customerSms, customerStores, customerSwitchStore, http, newUuid, type ApiResult } from '@somtop/api-client'
 
 const token = ref(sessionStorage.getItem('somtop.accessToken') || '')
 const phone = ref('')
@@ -54,7 +54,9 @@ const cropUploading = ref(false)
 const manualSeatOpen = ref(false)
 const manualRoom = ref(0); const manualSeatNo = ref(0); const manualSeatError = ref('')
 const manualRooms = ref<any[]>([]); const manualDetail = ref<any>(null); const manualLoading = ref(false)
-const profileOpen = ref(false); const profileName = ref(''); const profileError = ref('')
+const profileOpen = ref(false); const profileName = ref(''); const profileError = ref(''); const profileSaving = ref(false)
+const profileAvatarUrl = ref(''); const profileAvatarPreview = ref('/default-avatar.svg')
+const profileSection = ref<'logs' | 'orders' | 'gifts' | 'settings' | null>(null)
 const passwordOpen = ref(false); const newPassword = ref(''); const newPasswordConfirm = ref(''); const passwordError = ref(''); const passwordSaving = ref(false)
 const passwordWasSet = ref(false); const passwordSuccess = ref(false)
 const smsSeconds = ref(0)
@@ -458,6 +460,20 @@ function onRegistrationAvatar(e: Event) {
   cropOpen.value = true
 }
 
+function onProfileAvatar(e: Event) {
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) { profileError.value = '仅支持 JPG / PNG / WebP 图片'; return }
+  if (file.size > 5 * 1024 * 1024) { profileError.value = '头像不能超过 5MB'; return }
+  profileError.value = ''
+  if (cropSrc.value) URL.revokeObjectURL(cropSrc.value)
+  cropSrc.value = URL.createObjectURL(file)
+  cropZoom.value = 1; cropOffsetX.value = 0; cropOffsetY.value = 0
+  cropOpen.value = true
+}
+
 function onCropImageLoad() {
   const img = cropImage.value
   if (!img) return
@@ -507,17 +523,27 @@ async function confirmCrop() {
   const ctx = canvas.getContext('2d'); if (!ctx) return
   ctx.fillStyle = '#0b0b0b'; ctx.fillRect(0, 0, 512, 512)
   ctx.drawImage(img, sx, sy, side, side, 0, 0, 512, 512)
-  cropUploading.value = true; regError.value = ''
+  cropUploading.value = true; regError.value = ''; profileError.value = ''
   try {
     const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.9))
     if (!blob) throw new Error('头像处理失败')
     const file = new File([blob], 'avatar.jpg', { type: 'image/jpeg' })
-    const uploaded: any = await customerAvatarUpload(file, registrationToken.value)
-    regAvatarUrl.value = uploaded.url
-    if (regAvatarPreview.value.startsWith('blob:')) URL.revokeObjectURL(regAvatarPreview.value)
-    regAvatarPreview.value = URL.createObjectURL(file)
+    if (registrationOpen.value) {
+      const uploaded: any = await customerAvatarUpload(file, registrationToken.value)
+      regAvatarUrl.value = uploaded.url
+      if (regAvatarPreview.value.startsWith('blob:')) URL.revokeObjectURL(regAvatarPreview.value)
+      regAvatarPreview.value = URL.createObjectURL(file)
+    } else {
+      const uploaded: any = await customerProfileAvatarUpload(file)
+      profileAvatarUrl.value = uploaded.url
+      profileAvatarPreview.value = uploaded.url
+    }
     closeCrop()
-  } catch (e) { regError.value = (e as any)?.message || '头像上传失败' } finally { cropUploading.value = false }
+  } catch (e) {
+    const message = (e as any)?.response?.data?.message || (e as any)?.message || '头像上传失败'
+    if (registrationOpen.value) regError.value = message
+    else profileError.value = message
+  } finally { cropUploading.value = false }
 }
 
 function backToLogin() {
@@ -554,6 +580,7 @@ function resetPrivateData() {
   drinkCardShortageOpen.value = false; seatRemovalNotice.value = null
   onlinePayment.value = { enabled:false, provider:null, mock:false }; onlinePaymentSession.value = null; onlinePaymentTitle.value = ''
   onlinePaymentContext.value = 'service'; packageCheckout.value = null
+  profileSection.value = null; profileOpen.value = false; profileSaving.value = false
   onlinePaymentBusy.value = false; onlinePaymentRefreshing.value = false
   stopOnlinePaymentPolling()
   setCurrentSeat(null); boundBooth.value = null
@@ -565,7 +592,12 @@ async function loadStores() {
   if (!token.value && !stores.value.some(s => s.id === storeId.value)) storeId.value = stores.value[0]?.id || 0
 }
 async function changeStore(id: number) {
-  if (switching.value || id === storeId.value) { storeModal.value = false; return }
+  if (switching.value) return
+  if (id === storeId.value) {
+    localStorage.setItem('somtop.customer.storeId', String(id))
+    storeModal.value = false
+    return
+  }
   switching.value = true; error.value = ''
   try {
     ensureOnline()
@@ -1241,17 +1273,43 @@ async function submitOrder() {
 async function refreshOrderState() {
   try { await Promise.all([loadOrders(), loadAssets(), loadHome()]); ok('订单与酒卡余额已刷新') } catch (e) { fail(e) }
 }
-function openProfile() { profileName.value=me.value?.nickname || '顾客'; profileError.value=''; profileOpen.value=true }
+function openProfile() {
+  profileName.value = me.value?.nickname || '顾客'
+  profileAvatarUrl.value = me.value?.avatarUrl || ''
+  profileAvatarPreview.value = me.value?.avatarUrl || '/default-avatar.svg'
+  profileError.value = ''; profileOpen.value = true
+}
+function closeProfile() { if (!profileSaving.value && !cropUploading.value) profileOpen.value = false }
 async function submitProfile() {
   const nickname = profileName.value.trim()
-  if (!nickname) { profileError.value='请输入昵称'; return }
+  if (profileSaving.value) return
+  if (!nickname) { profileError.value = '请输入昵称'; return }
+  if (nickname.length > 20) { profileError.value = '昵称不能超过 20 个字符'; return }
+  profileSaving.value = true; profileError.value = ''
   try {
     ensureOnline()
-    const result = await http.patch<ApiResult<any>>('/v1/customer/profile', { nickname, avatarUrl: me.value?.avatarUrl || null })
+    const result = await http.patch<ApiResult<any>>('/v1/customer/profile', { nickname, avatarUrl: profileAvatarUrl.value || null })
     if (result.code !== 0) throw new Error(result.message)
-    profileOpen.value=false; await loadAssets(); ok('资料已更新')
-  } catch (e) { profileError.value=(e as any)?.message || '资料更新失败' }
+    profileOpen.value = false
+    await loadAssets()
+    ok('头像与昵称已更新')
+  } catch (e) {
+    profileError.value = (e as any)?.response?.data?.message || (e as any)?.message || '资料更新失败'
+  } finally { profileSaving.value = false }
 }
+async function toggleProfileSection(section: 'logs' | 'orders' | 'gifts' | 'settings') {
+  if (profileSection.value === section) { profileSection.value = null; return }
+  profileSection.value = section
+  try {
+    if (section === 'orders') await loadOrders()
+    else if (section === 'logs' || section === 'gifts') await loadAssets()
+  } catch (e) { fail(e) }
+}
+function openProfilePage() {
+  tab.value = 'profile'; profileSection.value = null
+  loadProfilePage()
+}
+function formatDateTime(value: unknown) { return value ? String(value).replace('T', ' ').slice(0, 16) : '—' }
 
 let reconnecting = false
 function handleOffline() {
@@ -1310,7 +1368,18 @@ onMounted(async () => {
       } catch { /* no valid refresh cookie: show the public page/login */ }
     }
     const scanSession = await reconcileScannedStoreSession()
-    await loadStores(); if (token.value) await boot(); else { await loadPublicHome(); await openScannedBooth(); if (scanSession === 'logged_out') openLogin() } if (isBattlesPath()) await openBattlesPage()
+    await loadStores()
+    if (token.value) {
+      await boot()
+    } else {
+      if (!sourceStoreId && !localStorage.getItem('somtop.customer.storeId') && stores.value.length > 1) {
+        storeModal.value = true
+      }
+      await loadPublicHome()
+      await openScannedBooth()
+      if (scanSession === 'logged_out') openLogin()
+    }
+    if (isBattlesPath()) await openBattlesPage()
   } catch (e) { fail(e) }
 })
 onBeforeUnmount(() => {
@@ -1417,7 +1486,6 @@ onBeforeUnmount(() => {
     <button type="button" class="c-card battle battle-link" v-for="b in home.battles || []" :key="b.id" @click="openBattle(b)"><div><b>{{ b.name }}</b><p class="muted">{{ b.tableCount > 1 ? `${b.tableCount} 桌` : b.roomName }} · {{ b.playerCount }} 人</p></div><span class="tag gold">{{ battleStatus(b.status) }}</span></button>
     <button v-if="!(home.battles || []).length" type="button" class="c-empty empty-battle-trigger" @click="openFirstBattle">当前暂无比赛 · 点击查看</button>
     <nav class="c-bottom"><button class="on" @click="loadPublicHome().catch(fail)"><i>⌂</i>首页</button><button @click="openLogin"><i>♛</i>荣誉榜</button><button @click="openLogin"><i>◈</i>段位</button><button @click="openLogin"><i>▤</i>服务</button><button @click="openLogin"><i>◉</i>我的</button></nav>
-    <div v-if="storeModal" class="c-modal-bg" @click.self="storeModal=false"><div class="c-modal"><div class="c-row"><h3>选择门店</h3><button class="st-btn ghost sm" @click="storeModal=false">关闭</button></div><button class="store-option" :class="{current:s.id===storeId}" v-for="s in stores" :key="s.id" @click="changeStore(s.id)"><span><b>{{ s.name }}</b><small>{{ s.address || '暂无地址' }} · ID {{ s.id }}</small></span><strong>{{ s.id===storeId ? '当前门店' : '选择' }}</strong></button></div></div>
     <div v-if="registrationOpen" class="privacy-bg"><div class="register-card">
       <div class="register-head"><div><div class="st-kicker">WELCOME TO {{ brandName }}</div><h2>完善会员资料</h2></div><button class="register-close" type="button" :disabled="regSubmitting" @click="backToLogin">×</button></div>
       <p class="register-desc">首次登录需要设置昵称和登录密码；头像可上传，不上传将使用默认头像。</p>
@@ -1431,18 +1499,6 @@ onBeforeUnmount(() => {
       <button class="c-primary" :disabled="regSubmitting || regUploading" @click="submitRegistration">{{ regSubmitting ? '注册中…' : '完成注册' }}</button>
       <button class="register-back" type="button" :disabled="regSubmitting" @click="backToLogin">返回登录</button>
     </div></div>
-    <div v-if="cropOpen" class="crop-bg">
-      <div class="crop-card">
-        <div class="crop-head"><div><div class="st-kicker">AVATAR</div><h3>裁剪头像</h3></div><button class="crop-close" type="button" :disabled="cropUploading" @click="closeCrop">×</button></div>
-        <div class="crop-stage" @pointerdown="startCropDrag" @pointermove="moveCropDrag" @pointerup="endCropDrag" @pointercancel="endCropDrag" @pointerleave="endCropDrag">
-          <img ref="cropImage" :src="cropSrc" alt="待裁剪头像" @load="onCropImageLoad" :style="{ width: `${cropNaturalW * cropBaseScale * cropZoom}px`, height: `${cropNaturalH * cropBaseScale * cropZoom}px`, left: `calc(50% + ${cropOffsetX}px)`, top: `calc(50% + ${cropOffsetY}px)` }" />
-          <div class="crop-mask"></div>
-        </div>
-        <div class="crop-controls"><span>缩放</span><input v-model.number="cropZoom" type="range" min="1" max="3" step="0.01" :disabled="cropUploading" @input="onCropZoom" /><span>{{ Math.round(cropZoom * 100) }}%</span></div>
-        <p class="crop-hint">拖动图片调整位置 · 使用滑块缩放 · 正方形区域将作为头像</p>
-        <div class="crop-actions"><button type="button" :disabled="cropUploading" @click="closeCrop">取消</button><button type="button" class="primary" :disabled="cropUploading || !cropNaturalW" @click="confirmCrop">{{ cropUploading ? '上传中…' : '使用这张头像' }}</button></div>
-      </div>
-    </div>
     <div v-if="agreementOpen" class="agreement-page">
       <header class="agreement-head"><button type="button" @click="agreementOpen=false">‹ 返回</button><b>用户协议</b><span></span></header>
       <main class="agreement-body">
@@ -1584,7 +1640,6 @@ onBeforeUnmount(() => {
             <div v-if="selectedServiceCategory?.name === '套餐' && visibleServicePackages.length" class="service-package-hint">套餐需向荷官报名称，由荷官 POS 收款后发放游戏卡和酒卡。</div>
           </section>
         </div>
-        <div class="c-section"><h3>我的订单</h3><button class="privacy-link" @click="refreshOrderState">刷新状态</button><span>{{ orders.length }} 单</span></div><div class="c-card"><div class="order-row" v-for="o in orders" :key="o.id"><div class="c-row"><span>#{{ o.id }} · {{ o.deliveryType==='DRINK_CARD' ? '饮品酒卡单' : '套餐 POS 单' }}</span><b>{{ o.deliveryType==='DRINK_CARD' ? cardUnits(o.drinkCardUnits) : money(o.totalCent) }}</b><span class="tag">{{ orderStatusText(o) }}</span></div><p class="muted">{{ o.itemCount }} 行商品 · {{ o.deliveryPosition || '位置未填写' }}<template v-if="o.remark"> · {{ o.remark }}</template></p></div><div v-if="!orders.length" class="c-empty">暂无订单</div></div>
       </div>
       <div class="service-cart-bar">
         <button type="button" class="service-cart-summary" :disabled="!cart.length" aria-label="查看购物车" @click="cartOpen = true">
@@ -1596,26 +1651,87 @@ onBeforeUnmount(() => {
     </template>
 
     <template v-if="tab==='profile'">
-      <div class="c-title">个人中心</div>
-      <div class="store-line">📍 当前门店 <b>{{ currentStore.name || '当前门店' }}</b><button class="privacy-link" @click="storeModal=true">切换门店</button></div>
-      <div class="c-card profile-card"><div class="profile-top"><div class="avatar"><img v-if="me?.avatarUrl" :src="me.avatarUrl" alt="头像" /><template v-else>{{ (me?.nickname || '顾').slice(0,1) }}</template></div><div><h3>{{ me?.nickname || '顾客' }}</h3><p class="muted">{{ me?.phone }} · SID {{ myAssets.sid || '—' }}</p></div><span class="tag gold">会员</span></div><div class="c-stats"><div><small>游戏卡</small><b>{{ myAssets.gameCardQty || 0 }} 张</b></div><div><small>酒卡</small><b>{{ ((myAssets.drinkCardUnits || 0) / 1000).toFixed(1) }} 张</b></div><div><small>段位</small><b>{{ rankData.tier?.name || '未定级' }}</b></div></div></div>
-      <div class="c-card"><div class="c-row"><h3>登录密码</h3><span class="tag" :class="{gold:me?.passwordSet}">{{ me?.passwordSet ? '已设置' : '未设置' }}</span></div><p class="muted">设置后可使用手机号+密码登录，也可以继续使用验证码登录。</p><button class="c-primary" @click="openSetPassword">{{ me?.passwordSet ? '修改登录密码' : '设置登录密码' }}</button></div>
-      <div class="c-section"><h3>我的资产流水</h3><button class="privacy-link" @click="loadAssets().catch(fail)">刷新</button></div>
-      <CardHistory v-for="kind in cardKinds" :key="storeId + ':' + (myAssets.sid || '') + ':' + kind"
-        :kind="kind" :refresh="cardHistoryRefresh" :fetch-logs="get" :format-drink="cardUnits" />
-      <div class="c-section"><h3>我的订单</h3><button class="privacy-link" @click="loadOrders().catch(fail)">刷新</button></div><div class="c-card"><div class="c-row" v-for="o in orders" :key="o.id"><span>#{{ o.id }} · {{ o.deliveryType==='DRINK_CARD'?'酒卡饮品':'POS 套餐' }}</span><b>{{ o.deliveryType==='DRINK_CARD'?cardUnits(o.drinkCardUnits):money(o.totalCent) }}</b></div><div v-if="!orders.length" class="c-empty">暂无订单</div></div>
-      <div class="c-section"><h3>我的礼包</h3><span>{{ gifts.length }} 个</span></div><div class="c-card"><template v-for="g in gifts" :key="g.id"><details v-if="g.choice"><summary>{{ g.giftName }} · {{ giftStatus(g.status) }}</summary>
-        <p>{{ g.choice.battleName }} · {{ g.choice.options.length }} 选 {{ g.choice.count }}</p><p>礼包码：<strong class="st-mono">{{ g.code }}</strong></p>
-        <ul><li v-for="o in g.choice.options" :key="o">{{ o }}</li></ul><p>{{ g.selected ? '已领取：'+g.selected.join('、') : '请联系店长领取' }}</p></details><div v-else class="c-row"><span>{{ g.giftName }}<small class="st-tiny">{{ g.code }}</small></span><b>{{ giftStatus(g.status) }}</b></div></template><div v-if="!gifts.length" class="c-empty">暂无礼包</div></div>
-      <div class="c-card"><button class="c-primary" @click="openProfile">编辑资料</button><button class="c-primary ghost" style="margin-top:8px" @click="doLogout">退出登录</button></div>
+      <div v-if="!profileSection" class="profile-home">
+        <div class="c-title">个人中心</div>
+        <div class="store-line">📍 当前门店 <b>{{ currentStore.name || '当前门店' }}</b><button class="privacy-link" @click="storeModal=true">切换门店</button></div>
+        <div class="c-card profile-card"><div class="profile-top"><div class="avatar"><img v-if="me?.avatarUrl" :src="me.avatarUrl" alt="头像" /><template v-else>{{ (me?.nickname || '顾').slice(0,1) }}</template></div><div><h3>{{ me?.nickname || '顾客' }}</h3><p class="muted">{{ me?.phone }} · SID {{ myAssets.sid || '—' }}</p></div><span class="tag gold">会员</span></div><div class="c-stats"><div><small>游戏卡</small><b>{{ myAssets.gameCardQty || 0 }} 张</b></div><div><small>酒卡</small><b>{{ ((myAssets.drinkCardUnits || 0) / 1000).toFixed(1) }} 张</b></div><div><small>段位</small><b>{{ rankData.tier?.name || '未定级' }}</b></div></div></div>
+        <div class="profile-entry-grid" aria-label="个人中心功能">
+          <button type="button" class="profile-entry" aria-controls="profile-logs" @click="toggleProfileSection('logs')"><span class="profile-entry-suit">♠</span><b>我的流水</b><small>游戏卡与酒卡</small></button>
+          <button type="button" class="profile-entry" aria-controls="profile-orders" @click="toggleProfileSection('orders')"><span class="profile-entry-suit red">♥</span><b>我的订单</b><small>{{ orders.length }} 单记录</small></button>
+          <button type="button" class="profile-entry" aria-controls="profile-gifts" @click="toggleProfileSection('gifts')"><span class="profile-entry-suit">♣</span><b>我的礼包</b><small>{{ gifts.length }} 份资产</small></button>
+          <button type="button" class="profile-entry" aria-controls="profile-settings" @click="toggleProfileSection('settings')"><span class="profile-entry-suit red">♦</span><b>个人设置</b><small>头像、昵称与密码</small></button>
+        </div>
+        <div class="c-card profile-logout"><button type="button" class="c-primary ghost" @click="doLogout">退出登录</button></div>
+      </div>
+
+      <section v-if="profileSection==='logs'" id="profile-logs" class="profile-panel profile-subpage" aria-label="我的流水">
+        <div class="profile-panel-head profile-subpage-head"><button type="button" class="profile-panel-back" @click="profileSection=null">‹ 返回</button><h3>我的流水</h3><button type="button" class="privacy-link" @click="loadAssets().catch(fail)">刷新</button></div>
+        <CardHistory v-for="kind in cardKinds" :key="storeId + ':' + (myAssets.sid || '') + ':' + kind"
+          :kind="kind" :refresh="cardHistoryRefresh" :fetch-logs="get" :format-drink="cardUnits" />
+      </section>
+
+      <section v-if="profileSection==='orders'" id="profile-orders" class="profile-panel profile-subpage" aria-label="我的订单">
+        <div class="profile-panel-head profile-subpage-head"><button type="button" class="profile-panel-back" @click="profileSection=null">‹ 返回</button><h3>我的订单</h3><button type="button" class="privacy-link" @click="refreshOrderState">刷新</button></div>
+        <div class="c-card">
+          <div class="order-row" v-for="o in orders" :key="o.id"><div class="c-row"><span>#{{ o.id }} · {{ o.deliveryType==='DRINK_CARD' ? '饮品酒卡单' : '套餐 POS 单' }}</span><b>{{ o.deliveryType==='DRINK_CARD' ? cardUnits(o.drinkCardUnits) : money(o.totalCent) }}</b><span class="tag">{{ orderStatusText(o) }}</span></div><p class="muted">{{ o.itemCount }} 行商品 · {{ o.deliveryPosition || '位置未填写' }}<template v-if="o.remark"> · {{ o.remark }}</template></p></div>
+          <div v-if="!orders.length" class="c-empty">暂无订单</div>
+        </div>
+      </section>
+
+      <section v-if="profileSection==='gifts'" id="profile-gifts" class="profile-panel profile-subpage" aria-label="我的礼包">
+        <div class="profile-panel-head profile-subpage-head"><button type="button" class="profile-panel-back" @click="profileSection=null">‹ 返回</button><h3>我的礼包</h3><span>{{ gifts.length }} 份</span></div>
+        <div class="c-card profile-gifts">
+          <details v-for="g in gifts" :key="g.id" class="profile-gift">
+            <summary><span><b>{{ g.giftName }}</b><small class="st-mono">{{ g.code }}</small></span><em class="tag" :class="{gold:g.status===0}">{{ giftStatus(g.status) }}</em></summary>
+            <div class="profile-gift-detail">
+              <p>完整礼包码：<strong class="st-mono">{{ g.code }}</strong></p>
+              <template v-if="g.choice">
+                <p>自选规则：{{ g.choice.options.length }} 选 {{ g.choice.count }}<template v-if="g.choice.battleName"> · {{ g.choice.battleName }}</template></p>
+                <ul><li v-for="option in g.choice.options" :key="option">{{ option }}</li></ul>
+                <p>{{ g.selected ? '已领取：' + g.selected.join('、') : '请联系店长选择并核销' }}</p>
+              </template>
+              <template v-else-if="g.contents?.length">
+                <p>礼包内容：</p><ul><li v-for="(content, index) in g.contents" :key="index">{{ content.rewardName || content.itemName || content.name || '奖励' }} × {{ content.quantity }}</li></ul>
+              </template>
+              <p v-else>历史礼包内容未留存，请向门店查询。</p>
+              <p>获取时间：{{ formatDateTime(g.createdAt) }} · 有效期至：{{ formatDateTime(g.expireAt) }}</p>
+              <p v-if="g.sourceBizId">来源：{{ g.sourceBizId }}</p>
+            </div>
+          </details>
+          <div v-if="!gifts.length" class="c-empty">暂无礼包</div>
+        </div>
+      </section>
+
+      <section v-if="profileSection==='settings'" id="profile-settings" class="profile-panel profile-subpage" aria-label="个人设置">
+        <div class="profile-panel-head profile-subpage-head"><button type="button" class="profile-panel-back" @click="profileSection=null">‹ 返回</button><h3>个人设置</h3><span></span></div>
+        <div class="c-card profile-settings-card">
+          <div class="profile-settings-person"><div class="avatar"><img :src="me?.avatarUrl || '/default-avatar.svg'" alt="当前头像" /></div><div><b>{{ me?.nickname || '顾客' }}</b><small>展示昵称 · SID {{ myAssets.sid || '—' }}</small></div></div>
+          <button type="button" class="c-primary" @click="openProfile">修改头像与昵称</button>
+        </div>
+        <div class="c-card"><div class="c-row"><h3>登录密码</h3><span class="tag" :class="{gold:me?.passwordSet}">{{ me?.passwordSet ? '已设置' : '未设置' }}</span></div><p class="muted">设置后可使用手机号+密码登录，也可以继续使用验证码登录。</p><button type="button" class="c-primary" @click="openSetPassword">{{ me?.passwordSet ? '修改登录密码' : '设置登录密码' }}</button></div>
+      </section>
+
     </template>
 
-    <nav class="c-bottom"><button :class="{on:tab==='home'}" @click="tab='home';loadHome().catch(fail)"><i>⌂</i>首页</button><button :class="{on:tab==='ranking'}" @click="tab='ranking';changePeriod(rankingPeriod)"><i>♛</i>荣誉榜</button><button :class="{on:tab==='rank'}" @click="tab='rank';loadRank().catch(fail)"><i>◈</i>段位</button><button :class="{on:tab==='order'}" @click="openService"><i>▤</i>服务</button><button :class="{on:tab==='profile'}" @click="tab='profile';loadProfilePage()"><i>◉</i>我的</button></nav>
+    <nav class="c-bottom"><button :class="{on:tab==='home'}" @click="tab='home';loadHome().catch(fail)"><i>⌂</i>首页</button><button :class="{on:tab==='ranking'}" @click="tab='ranking';changePeriod(rankingPeriod)"><i>♛</i>荣誉榜</button><button :class="{on:tab==='rank'}" @click="tab='rank';loadRank().catch(fail)"><i>◈</i>段位</button><button :class="{on:tab==='order'}" @click="openService"><i>▤</i>服务</button><button :class="{on:tab==='profile'}" @click="openProfilePage"><i>◉</i>我的</button></nav>
 
     </div>
 
 
   </div>
+
+    <div v-if="cropOpen" class="crop-bg">
+      <div class="crop-card">
+        <div class="crop-head"><div><div class="st-kicker">AVATAR</div><h3>裁剪头像</h3></div><button class="crop-close" type="button" :disabled="cropUploading" @click="closeCrop">×</button></div>
+        <div class="crop-stage" @pointerdown="startCropDrag" @pointermove="moveCropDrag" @pointerup="endCropDrag" @pointercancel="endCropDrag" @pointerleave="endCropDrag">
+          <img ref="cropImage" :src="cropSrc" alt="待裁剪头像" @load="onCropImageLoad" :style="{ width: `${cropNaturalW * cropBaseScale * cropZoom}px`, height: `${cropNaturalH * cropBaseScale * cropZoom}px`, left: `calc(50% + ${cropOffsetX}px)`, top: `calc(50% + ${cropOffsetY}px)` }" />
+          <div class="crop-mask"></div>
+        </div>
+        <div class="crop-controls"><span>缩放</span><input v-model.number="cropZoom" type="range" min="1" max="3" step="0.01" :disabled="cropUploading" @input="onCropZoom" /><span>{{ Math.round(cropZoom * 100) }}%</span></div>
+        <p class="crop-hint">拖动图片调整位置 · 使用滑块缩放 · 正方形区域将作为头像</p>
+        <div class="crop-actions"><button type="button" :disabled="cropUploading" @click="closeCrop">取消</button><button type="button" class="primary" :disabled="cropUploading || !cropNaturalW" @click="confirmCrop">{{ cropUploading ? '上传中…' : '使用这张头像' }}</button></div>
+      </div>
+    </div>
 
     <div v-if="cartOpen" class="c-modal-bg" @click.self="cartOpen=false"><div class="c-modal service-cart-modal" role="dialog" aria-modal="true" aria-labelledby="service-cart-title">
       <div class="c-row"><h3 id="service-cart-title">购物车</h3><span class="tag gold">{{ serviceUnitsText(cartTotalUnits) }}</span><button type="button" class="st-btn ghost sm" @click="cartOpen=false">关闭</button></div>
@@ -1693,7 +1809,13 @@ onBeforeUnmount(() => {
       <p v-if="manualSeatError" class="error">{{ manualSeatError }}</p>
       <button class="c-primary" :disabled="manualLoading || !manualSeatNo" @click="submitManualSeat">确认选择</button>
     </div></div>
-    <div v-if="profileOpen" class="c-modal-bg" @click.self="profileOpen=false"><div class="c-modal"><div class="c-row"><h3>编辑资料</h3><button class="st-btn ghost sm" @click="profileOpen=false">关闭</button></div><div class="c-field"><span>昵称</span><input v-model="profileName" maxlength="20" placeholder="请输入昵称" /></div><p v-if="profileError" class="error">{{ profileError }}</p><button class="c-primary" @click="submitProfile">保存</button></div></div>
+    <div v-if="profileOpen" class="c-modal-bg" @click.self="closeProfile"><div class="c-modal" role="dialog" aria-modal="true" aria-labelledby="profile-edit-title">
+      <div class="c-row"><h3 id="profile-edit-title">头像与昵称</h3><button type="button" class="st-btn ghost sm" :disabled="profileSaving || cropUploading" @click="closeProfile">关闭</button></div>
+      <div class="profile-edit-avatar"><div class="register-avatar"><img :src="profileAvatarPreview || '/default-avatar.svg'" alt="头像预览" /></div><div><label class="register-upload"><input type="file" accept="image/jpeg,image/png,image/webp" :disabled="profileSaving || cropUploading" @change="onProfileAvatar" />{{ cropUploading ? '上传中…' : '选择并裁剪头像' }}</label><p class="muted">JPG / PNG / WebP，最大 5MB；保存资料后生效。</p></div></div>
+      <div class="c-field"><span>展示昵称</span><input v-model.trim="profileName" maxlength="20" placeholder="请输入昵称" :disabled="profileSaving" /></div>
+      <p v-if="profileError" class="error" role="alert">{{ profileError }}</p>
+      <button type="button" class="c-primary" :disabled="profileSaving || cropUploading" @click="submitProfile">{{ profileSaving ? '保存中…' : '保存头像与昵称' }}</button>
+    </div></div>
     <div v-if="passwordOpen" class="c-modal-bg" @click.self="closePasswordModal"><div class="c-modal">
       <div class="c-row"><h3>{{ passwordSuccess ? '登录密码' : (passwordWasSet ? '修改登录密码' : '设置登录密码') }}</h3><button class="st-btn ghost sm" :disabled="passwordSaving" @click="closePasswordModal">关闭</button></div>
       <template v-if="passwordSuccess">
@@ -1712,7 +1834,7 @@ onBeforeUnmount(() => {
         <button class="c-primary" :disabled="passwordSaving" @click="submitSetPassword">{{ passwordSaving ? '保存中…' : '保存密码' }}</button>
       </template>
     </div></div>
-    <div v-if="storeModal" class="c-modal-bg" @click.self="!switching && (storeModal=false)"><div class="c-modal"><div class="c-row"><h3>选择门店</h3><button class="st-btn ghost sm" :disabled="switching" @click="storeModal=false">关闭</button></div><p class="muted">切换后将重新签发会话，并清空旧店比赛、购物车、资产和订单页面数据。</p><button class="store-option" :class="{current:s.id===storeId}" v-for="s in stores" :key="s.id" :disabled="switching" @click="changeStore(s.id)"><span><b>{{ s.name }}</b><small>{{ s.address || '暂无地址' }} · ID {{ s.id }}</small></span><strong>{{ s.id===storeId ? '当前门店' : '选择' }}</strong></button><div v-if="!stores.length" class="c-empty">暂无门店，请联系工作人员</div></div></div>
+    <div v-if="storeModal" class="c-modal-bg" @click.self="!switching && (storeModal=false)"><div class="c-modal"><div class="c-row"><h3>选择门店</h3><button class="st-btn ghost sm" :disabled="switching" @click="storeModal=false">关闭</button></div><p v-if="token" class="muted">切换后将重新签发会话，并清空旧店比赛、购物车、资产和订单页面数据。</p><button class="store-option" :class="{current:s.id===storeId}" v-for="s in stores" :key="s.id" :disabled="switching" @click="changeStore(s.id)"><span><b>{{ s.name }}</b><small>{{ s.address || '暂无地址' }} · ID {{ s.id }}</small></span><strong>{{ s.id===storeId ? '当前门店' : '选择' }}</strong></button><div v-if="!stores.length" class="c-empty">暂无门店，请联系工作人员</div></div></div>
     <div v-if="seatResult" class="c-modal-bg" @click.self="seatResult=null"><div class="c-modal">
       <div class="c-row"><h3>座位确认</h3><button class="st-btn ghost sm" @click="seatResult=null">关闭</button></div>
       <p v-if="error && seatResult.found" class="error" role="alert">{{ error }}</p>
@@ -1744,7 +1866,7 @@ onBeforeUnmount(() => {
 <style scoped>
 .c-login{min-height:100vh;background:#050505;position:relative;z-index:1;padding-bottom:30px}.c-public{max-width:430px;margin:0 auto;padding:0 14px calc(86px + env(safe-area-inset-bottom,0px));overflow:hidden}.c-public .c-hero{margin-left:-14px;margin-right:-14px}.c-public .c-section{margin-top:16px}.public-welcome{margin-top:16px;position:relative;z-index:2}.public-welcome h2{font-size:20px;margin:5px 0}.public-welcome .c-primary{margin-top:14px}.login-modal-card{margin:0;max-width:430px;width:100%;max-height:90dvh;overflow:auto;position:relative;z-index:2}.c-public .c-bottom{max-width:430px}.c-login-hero{height:280px;overflow:hidden;position:relative}.c-login-hero img{width:100%;height:100%;object-fit:cover}.c-login-hero:after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,transparent 50%,#050505 100%)}.c-login-card{margin:-70px 18px 0;position:relative;z-index:2;background:linear-gradient(160deg,#1c0d0f,#0b0b0b);border:1px solid #4a2024;border-radius:16px;padding:20px}.c-login-card h1{font-size:30px;margin:6px 0 3px}.c-login-card>p{font-size:11px;color:#b8aaa0;margin:0 0 12px}.c-field{margin-bottom:10px}.c-field>span{display:block;font-size:10px;color:#9a9288;margin-bottom:4px}.c-field input,.c-field select{width:100%;height:42px;border-radius:9px;border:1px solid #3a2a2b;background:#171514;color:#f4ede1;padding:0 11px;font-size:13px;outline:none}.c-field.code>div{display:flex;gap:7px}.c-field.code input{flex:1;min-width:0}.c-field.code button{border:1px solid #5a4a30;background:#1d1810;color:#d5ad74;border-radius:8px;padding:0 11px;font-size:11px;white-space:nowrap}.c-field.code button:disabled{opacity:.55}.c-primary{width:100%;min-height:44px;border:0;border-radius:9px;background:#ce4048;color:#fff;font-size:14px;font-weight:700;margin-top:8px}.c-primary.ghost{background:transparent;border:1px solid #5a4a30;color:#d5ad74}.debug{color:#d5ad74!important;font-size:11px}.error{color:#e0565f;font-size:11px}.privacy{font-size:9px;line-height:1.6;color:#6f6860;margin-top:9px}.privacy-link{border:0;background:transparent;color:#d5ad74;font-size:10px;padding:0 0 0 8px}.privacy-bg{position:fixed;inset:0;z-index:80;background:rgba(0,0,0,.88);display:grid;place-items:center;padding:24px}.privacy-modal{width:100%;max-width:360px;background:#151414;border:1px solid #4a2024;border-radius:14px;padding:20px}.privacy-modal h2{font-size:19px;text-align:center}.privacy-modal p{font-size:13px;line-height:1.8;color:#d8d0c4}.privacy-modal>div{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:16px}
 .c-app{max-width:430px;margin:0 auto;min-height:100vh;padding:0 14px 86px;position:relative;background:#080808;overflow:hidden}.c-toast{position:fixed;left:50%;bottom:88px;transform:translateX(-50%);z-index:60;background:#1d1810;border:1px solid #d5ad74;color:#f1cf78;border-radius:999px;padding:8px 14px;font-size:11px;max-width:90%;text-align:center}
-.password-success{display:flex;flex-direction:column;align-items:center;text-align:center;padding:12px 4px 4px;gap:8px}.password-success-icon{width:52px;height:52px;border-radius:50%;border:1px solid #3f7a56;background:#112118;color:#7fd6a0;display:grid;place-items:center;font-size:26px;font-weight:700;box-shadow:0 0 0 6px rgba(63,122,86,.12)}.password-success h3{margin:6px 0 0;font-size:19px;color:#f4ede1}.password-success p{margin:0;color:#b8aaa0;font-size:12px;line-height:1.7}.password-success .c-primary{margin-top:12px}.c-error{position:fixed;left:50%;bottom:calc(88px + env(safe-area-inset-bottom,0px));top:auto;transform:translateX(-50%);z-index:60;background:#2a1012;border:1px solid #6d262c;color:#f0a5a9;border-radius:8px;padding:7px 12px;font-size:11px;max-width:90%}.c-wm{position:fixed;inset:0;pointer-events:none;z-index:0;display:flex;align-items:center;justify-content:center;transform:rotate(-28deg);font-size:20px;color:rgba(206,64,72,.035);white-space:nowrap}.c-app>*:not(.c-wm):not(.c-bottom):not(.c-modal-bg){position:relative;z-index:1}
+.password-success{display:flex;flex-direction:column;align-items:center;text-align:center;padding:12px 4px 4px;gap:8px}.password-success-icon{width:52px;height:52px;border-radius:50%;border:1px solid #3f7a56;background:#112118;color:#7fd6a0;display:grid;place-items:center;font-size:26px;font-weight:700;box-shadow:0 0 0 6px rgba(63,122,86,.12)}.password-success h3{margin:6px 0 0;font-size:19px;color:#f4ede1}.password-success p{margin:0;color:#b8aaa0;font-size:12px;line-height:1.7}.password-success .c-primary{margin-top:12px}.c-error{position:fixed;left:50%;bottom:calc(88px + env(safe-area-inset-bottom,0px));top:auto;transform:translateX(-50%);z-index:60;background:#2a1012;border:1px solid #6d262c;color:#f0a5a9;border-radius:8px;padding:7px 12px;font-size:11px;max-width:90%}.c-wm{position:fixed;inset:0;pointer-events:none;z-index:0;display:flex;align-items:center;justify-content:center;transform:rotate(-28deg);font-size:20px;color:rgba(206,64,72,.035);white-space:nowrap}.c-app>*:not(.c-wm):not(.c-bottom):not(.c-modal-bg):not(.profile-subpage){position:relative;z-index:1}
 .c-hero{margin:0 -14px;height:280px;position:relative;overflow:hidden}.c-hero img{width:100%;height:100%;object-fit:cover}.c-hero:after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,transparent 50%,#080808 100%)}.store-pill{position:absolute;left:14px;bottom:16px;z-index:2;background:rgba(10,10,10,.7);border:1px solid #ce4048;color:#f1cf78;border-radius:999px;padding:5px 10px;font-size:10px}
 .c-card{background:#151414;border:1px solid #f5ebdb14;border-radius:12px;padding:14px;margin-bottom:10px}.member{display:flex;justify-content:space-between;gap:10px;margin-top:12px}.c-card.member{background:linear-gradient(90deg,rgba(5,5,5,.82) 0%,rgba(5,5,5,.56) 58%,rgba(5,5,5,.28) 100%),url('/sr-member.jpg') center/cover no-repeat;text-shadow:0 1px 4px rgba(0,0,0,.75);box-shadow:0 14px 34px rgba(0,0,0,.35)}.asset-not-opened{border-color:#5a4a30;background:#181410}.asset-not-opened b{font-size:13px;color:#e8c47a}.asset-not-opened p{font-size:10px;color:#9a9288;margin:5px 0 0;line-height:1.6}.member h2{font-size:18px;margin:3px 0;display:flex;align-items:center;gap:6px}.member h2 span{font-size:9px;color:#d5ad74;border:1px solid #5a4a30;border-radius:999px;padding:2px 6px}.member p{font-size:10px;color:#9a9288;margin:0}.member-balance{text-align:right}.member-balance small{display:block;font-size:9px;color:#9a9288}.member-balance b{display:block;font-size:20px;color:#f1cf78}.member-balance span{font-size:8px;color:#6f6860}.asset-summary{display:flex;justify-content:space-around;gap:12px;font-size:11px;color:#9a9288}.asset-summary b{color:#e8c47a;margin-left:4px}
 .c-quick{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px}.quick-card{min-height:96px;position:relative;text-align:left;background:linear-gradient(140deg,#1c0e10,#0d0b0b);border:1px solid #4a2024;border-radius:12px;padding:12px;overflow:hidden}.quick-card b{font-size:14px;color:#f4ede1}.quick-card p{font-size:9px;color:#9a9288;margin:4px 0 0}.suit{position:absolute;right:-4px;bottom:-18px;font-size:62px;color:#ce4048;opacity:.4}.suit.gold{color:#d5ad74}.c-section{display:flex;justify-content:space-between;align-items:center;margin:14px 0 7px}.c-section h3{font-size:14px;margin:0;color:#ce4048}.c-section span{font-size:10px;color:#9a9288}
@@ -1873,4 +1995,24 @@ button.service-card{appearance:none;cursor:pointer;font:inherit}
 .service-package-bags{display:flex;justify-content:space-between;gap:8px;margin:12px 0;padding:10px;border:1px solid #342521;border-radius:9px;background:#100e0d;color:#9a9288;font-size:10px}
 .service-package-bags b{display:block;color:#f1cf78;margin-top:4px;font-size:12px}
 @media(max-width:380px){.service-layout{grid-template-columns:68px minmax(0,1fr);gap:8px}.service-cat{min-height:62px;font-size:9px}.service-cat svg{width:21px;height:21px}.service-card-art{width:64px;height:64px;flex-basis:64px}.service-card-art svg{width:48px;height:48px}.service-card{padding:8px;gap:8px}.service-card-head h4{font-size:13px}.service-price{font-size:16px}.service-cart-confirm{min-width:96px}.service-cart-bar{padding:8px 10px}.service-cart-total b{font-size:13px}.service-cart-icon{width:36px;height:36px;flex-basis:36px}}
+</style>
+<style scoped>
+.profile-entry-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:12px 0 14px}
+.profile-entry{position:relative;min-width:0;min-height:82px;box-sizing:border-box;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:4px;padding:12px 12px 12px 46px;border:1px solid #3d2926;border-radius:12px;background:linear-gradient(145deg,#191313,#100e0e);color:#e8ddcf;text-align:left}
+.profile-entry.on{border-color:#d5ad74;background:linear-gradient(145deg,#2c1c15,#15100e);box-shadow:0 0 0 1px #d5ad7433 inset}
+.profile-entry-suit{position:absolute;left:14px;top:50%;transform:translateY(-50%);font-size:26px;line-height:1;color:#d5ad74}
+.profile-entry-suit.red{color:#ce4048}.profile-entry b{font-size:13px;color:#f4ede1}.profile-entry small{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:9px;color:#9a9288}
+.profile-subpage{position:fixed;top:0;bottom:0;left:50%;transform:translateX(-50%);z-index:20;width:100%;max-width:430px;box-sizing:border-box;margin:0;padding:0 14px calc(28px + env(safe-area-inset-bottom,0px));overflow-y:auto;overscroll-behavior:contain;background:#080808}
+.profile-panel-head{display:grid;grid-template-columns:72px minmax(0,1fr) 72px;align-items:center;min-height:52px;margin-bottom:6px;border-bottom:1px solid #ffffff0a}
+.profile-subpage-head{position:sticky;top:0;z-index:2;min-height:calc(60px + env(safe-area-inset-top,0px));padding-top:env(safe-area-inset-top,0px);box-sizing:border-box;margin-bottom:10px;background:#080808}
+.profile-panel-head h3{margin:0;text-align:center;font-size:15px;color:#f4ede1}.profile-panel-head>span{text-align:right;font-size:10px;color:#9a9288}.profile-panel-head .privacy-link{justify-self:end}
+.profile-panel-back{min-width:64px;min-height:48px;display:inline-flex;align-items:center;padding:0;border:0;background:transparent;color:#d5ad74;text-align:left;font-size:13px}
+.profile-gifts{padding:4px 14px}.profile-gift{border-bottom:1px solid #ffffff0c}.profile-gift:last-of-type{border-bottom:0}
+.profile-gift summary{min-height:62px;display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:pointer;list-style:none}.profile-gift summary::-webkit-details-marker{display:none}
+.profile-gift summary>span{display:flex;flex-direction:column;gap:5px;min-width:0}.profile-gift summary b{font-size:12px;color:#f4ede1}.profile-gift summary small{font-size:10px;color:#d5ad74;overflow-wrap:anywhere}.profile-gift summary em{font-style:normal;flex:none}
+.profile-gift-detail{padding:0 0 14px;color:#bdb1a3;font-size:11px;line-height:1.75}.profile-gift-detail p{margin:5px 0;overflow-wrap:anywhere}.profile-gift-detail ul{margin:5px 0;padding-left:20px}.profile-gift-detail strong{color:#f1cf78}
+.profile-settings-person{display:flex;align-items:center;gap:12px;margin-bottom:10px}.profile-settings-person>div:last-child{min-width:0}.profile-settings-person b{display:block;font-size:15px;color:#f4ede1;overflow-wrap:anywhere}.profile-settings-person small{display:block;margin-top:4px;font-size:10px;color:#9a9288}
+.profile-logout{margin-top:12px}.profile-logout .c-primary{margin-top:0}
+.profile-edit-avatar{display:flex;align-items:center;gap:14px;margin:14px 0 18px}.profile-edit-avatar>div:last-child{min-width:0}.profile-edit-avatar .register-upload{max-width:100%;text-align:center}.profile-edit-avatar .register-upload:has(input:disabled){opacity:.55;cursor:not-allowed}
+@media(max-width:380px){.profile-entry-grid{gap:8px}.profile-entry{padding-left:40px}.profile-entry-suit{left:11px}.profile-edit-avatar{gap:10px}.profile-edit-avatar .register-avatar{width:64px;height:64px;flex-basis:64px}.profile-edit-avatar .register-upload{padding:0 10px;font-size:11px}}
 </style>
