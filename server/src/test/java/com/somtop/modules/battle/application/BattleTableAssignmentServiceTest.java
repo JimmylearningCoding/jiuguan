@@ -50,7 +50,7 @@ class BattleTableAssignmentServiceTest {
         when(battles.lock(9L, 1L, 11L)).thenReturn(battle);
         when(battles.findOne(9L, 1L, 11L)).thenReturn(battle);
         when(tables.lockOne(10L, 1L, 11L, 9L)).thenReturn(table);
-        doReturn(List.of()).when(jdbc).queryForList(contains("table_id=? AND ended_at IS NULL FOR UPDATE"), any(Object[].class));
+        doReturn(List.of()).when(jdbc).queryForList(contains("active_table_key=? FOR UPDATE"), any(Object[].class));
     }
 
     @Test void dealerCanCreateOtherBattleButCannotClaimItUntilPreviousAssignmentEnds() {
