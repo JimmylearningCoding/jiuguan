@@ -20,6 +20,7 @@ import com.somtop.modules.rank.application.RankRewardService;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
@@ -405,21 +406,21 @@ public class BattleService {
         return detail(id);
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public BattleDetailVO join(Long id, JoinRequest req) {
         PlayerEntity player = appPlayerMapper.findEntityBySid(TenantContext.tenantId(), TenantContext.storeId(), req.sid());
         if (player == null) throw new BusinessException(ErrorCode.NOT_FOUND, "玩家不存在");
         return joinPlayer(id, player, false);
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void joinCustomer(Long id) {
         PlayerEntity player = appPlayerMapper.findByCustomer(TenantContext.tenantId(), TenantContext.storeId(), TenantContext.userId());
         if (player == null) throw new BusinessException(ErrorCode.NOT_FOUND, "玩家资产尚未开通");
         joinPlayer(id, player, true);
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void reserveCustomerSeat(Long id, SeatRequest req, Long roomId) {
         BattleEntity battle = lock(id);
         if (battle.status == 2) {
@@ -598,14 +599,14 @@ public class BattleService {
         return detail(id);
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public BattleDetailVO seat(Long id, String sid, SeatRequest req) {
         PlayerEntity player = appPlayerMapper.findEntityBySid(TenantContext.tenantId(), TenantContext.storeId(), sid);
         if (player == null) throw new BusinessException(ErrorCode.NOT_FOUND, "玩家不存在");
         return seatPlayer(id, player, req, false);
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void seatCustomer(Long id, SeatRequest req, Long roomId) {
         lock(id);
         PlayerEntity player = appPlayerMapper.findByCustomer(TenantContext.tenantId(), TenantContext.storeId(), TenantContext.userId());
