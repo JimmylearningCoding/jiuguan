@@ -270,8 +270,8 @@ public class CustomerAppService {
         List<Map<String, Object>> rows = jdbc.queryForList("SELECT b.id AS battleId,b.name AS battleName,b.status,t.id AS tableId,t.table_name AS tableName,bp.seat_no AS seatNo,bp.id AS occupancyId,p.name " +
                 "FROM bt_battle_table t JOIN bt_battle b ON b.id=t.battle_id LEFT JOIN bt_battle_player bp ON bp.table_id=t.id AND bp.seat_no=? AND bp.status IN (1,5) AND bp.deleted_at IS NULL " +
                 "LEFT JOIN as_player p ON p.id=bp.player_id WHERE t.room_id=? AND t.tenant_id=? AND t.store_id=? AND t.deleted_at IS NULL AND t.closed_at IS NULL AND t.seat_count>=? " +
-                "AND (b.status=1 OR (b.status=2 AND EXISTS (SELECT 1 FROM bt_mtt_move_plan mp WHERE mp.tenant_id=b.tenant_id " +
-                "AND mp.store_id=b.store_id AND mp.battle_id=b.id AND mp.player_id=? AND mp.to_table_id=t.id AND mp.status='PENDING'))) " +
+                "AND (b.status=1 OR (b.status=2 AND (JSON_EXTRACT(b.snapshot_json,'$.config.liveEventRules.allowLateSeat')=true OR EXISTS (SELECT 1 FROM bt_mtt_move_plan mp WHERE mp.tenant_id=b.tenant_id " +
+                "AND mp.store_id=b.store_id AND mp.battle_id=b.id AND mp.player_id=? AND mp.to_table_id=t.id AND mp.status='PENDING')))) " +
                 "AND b.deleted_at IS NULL ORDER BY b.status=2 DESC,b.id DESC LIMIT 1", seatNo, roomId, TenantContext.tenantId(), TenantContext.storeId(), seatNo, myPlayerId);
         if (rows.isEmpty()) return planned.isEmpty() ? Map.of("found", false)
                 : Map.of("found", false, "moveHint", "请扫描" + planned.get(0).get("tableName") + "的有效空座码");
@@ -279,7 +279,7 @@ public class CustomerAppService {
         row.remove("occupancyId");
         row.put("found", true);
         row.put("occupied", rows.get(0).get("occupancyId") != null);
-        row.put("moveAllowed", ((Number) row.get("status")).intValue() == 2);
+        row.put("moveAllowed", !planned.isEmpty() && ((Number) row.get("status")).intValue() == 2);
         return row;
     }
 

@@ -100,7 +100,22 @@ public class CustomerAppController {
     @GetMapping("/seat")
     @PreAuthorize("@perm.has('customer:self')")
     public ApiResult<Map<String, Object>> seat(@RequestParam Long roomId, @RequestParam Integer seatNo) {
-        return ApiResult.ok(service.seat(roomId, seatNo));
+        Map<String, Object> row = service.seat(roomId, seatNo);
+        if (Boolean.TRUE.equals(row.get("found")) && !Boolean.TRUE.equals(row.get("moveAllowed"))
+                && !Boolean.TRUE.equals(row.get("occupied")) && ((Number) row.get("status")).intValue() == 2) {
+            row.put("lateOffer", battleService.lateOffer(((Number) row.get("battleId")).longValue(),
+                    ((Number) row.get("tableId")).longValue(), seatNo));
+        }
+        return ApiResult.ok(row);
+    }
+
+    public record LateSeatRequest(Long roomId, Long tableId, Integer seatNo, BattleService.LateOffer offer) {}
+
+    @PostMapping("/battles/{id}/late-join")
+    @PreAuthorize("@perm.has('customer:self')")
+    public ApiResult<Map<String, Object>> lateJoin(@PathVariable Long id, @RequestBody LateSeatRequest request) {
+        battleService.lateJoin(id, request.roomId(), request.tableId(), request.seatNo(), request.offer());
+        return ApiResult.ok(service.battle(id));
     }
 
     @GetMapping("/rank")

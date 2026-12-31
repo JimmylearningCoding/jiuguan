@@ -89,7 +89,7 @@ function blankConfig(){
     modularEnabled:true,
     entryTicket:{displayItemId:first,displayCount:1,deductOrder:first?[{itemId:first,count:1}]:[]},
     gameCard:{itemId:defaultGameCardId.value,entryQty:1,rebuyQty:0,addOnQty:0},
-    liveEventRules:{rebuyLimit:0,addOnLimit:0,rebuyCutoffMinutes:0,addOnCutoffMinutes:0,rebuyCutoffLevel:0,addOnCutoffLevel:0,rebuyCutoffReminderEnabled:false},
+    liveEventRules:{allowLateSeat:false,rebuyLimit:0,addOnLimit:0,rebuyCutoffMinutes:0,addOnCutoffMinutes:0,rebuyCutoffLevel:0,addOnCutoffLevel:0,rebuyCutoffReminderEnabled:false},
     rebuyOptions:[],rewardsByRank:[],
     chipConfig:{name:'标准筹码',initial:20000,rebuyChips:20000,addOnChips:20000,rebuyTiers:[],rebuyTip:''},
     blind:[],
@@ -103,7 +103,7 @@ function normalize(t:any){
   c.entryTicket = c.entryTicket || { displayItemId:c.ticketItemId || first, displayCount:c.ticketQty || 1, deductOrder:c.ticketItemId ? [{itemId:c.ticketItemId,count:c.ticketQty || 1}] : [] }
   c.entryTicket.deductOrder = c.entryTicket.deductOrder || []
   c.gameCard = c.gameCard || {itemId:defaultGameCardId.value,entryQty:c.ticketQty || 1,rebuyQty:c.rebuyQty || 0,addOnQty:0}
-  c.liveEventRules = { rebuyLimit:c.rebuyLimit || 0, addOnLimit:0, rebuyCutoffMinutes:0, addOnCutoffMinutes:0, ...(c.liveEventRules || {}) }
+  c.liveEventRules = { allowLateSeat:false, rebuyLimit:c.rebuyLimit || 0, addOnLimit:0, rebuyCutoffMinutes:0, addOnCutoffMinutes:0, ...(c.liveEventRules || {}) }
   c.rebuyOptions = c.rebuyOptions || []
   c.rewardsByRank = (c.rewardsByRank || []).map((r:any)=>({...r,score:Number(r.score||0),items:r.items||[]}))
   if (!c.rewardsByRank.length && Array.isArray(c.rankRewards)) {
@@ -217,6 +217,7 @@ async function save(){
     }
   }
   if(!(tieredRebuy.value ? tierCutoff.value : c.liveEventRules.rebuyCutoffLevel)) c.liveEventRules.rebuyCutoffReminderEnabled=false
+  if (!c.gameCard?.rebuyQty) c.liveEventRules.allowLateSeat = false
   c.rewardRanks = rewardRanks.length ? Math.max(...rewardRanks) : 0
   c.battleType = typeOptions.find(x=>x.value===form.value.battleType)?.api || 3
   c.tableMode = form.value.tableMode === 'MULTI' ? 'multi' : 'single'
@@ -302,6 +303,10 @@ onMounted(async()=>{ const cached=readTemplatesCache(); if(cached){ openRequest(
             <p v-else class="st-tiny">起止级别均包含在该档内，相邻档必须连续，休息不占级别。</p>
           </div>
           <div class="section-title">现场事件次数与截止（按本场快照执行）</div>
+          <div class="form-row">
+            <label><input v-model="cfg.liveEventRules.allowLateSeat" type="checkbox" :disabled="!cfg.gameCard.rebuyQty" /> 允许中途补位</label>
+            <small class="st-tiny">开启 Rebuy 后可用。仅限新玩家补入荷官确认掉落的空座，按当时 Rebuy 扣卡和发码，不占用个人 Rebuy 次数。拼桌中或仅剩一人时暂停补位。</small>
+          </div>
           <div class="form-grid"><div class="form-row"><label>每人 Rebuy 次数（0 不限）</label><input v-model.number="cfg.liveEventRules.rebuyLimit" type="number" min="0" step="1" class="st-input" /></div><div class="form-row"><label>每人 Add-on 次数（0 不限）</label><input v-model.number="cfg.liveEventRules.addOnLimit" type="number" min="0" step="1" class="st-input" /></div></div>
           <div class="hint">卡数、发码、次数和截止均在建赛时冻结。游戏卡张数为 0 表示关闭对应事件；Rebuy 须先记录筹码归零，Add-on 不改变在场人数。两者均不单独收 POS 现金。</div>
         </template>

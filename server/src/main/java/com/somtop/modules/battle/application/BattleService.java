@@ -420,6 +420,92 @@ public class BattleService {
         joinPlayer(id, player, true);
     }
 
+    public record LateOffer(long dropId, long cards, long chips) {}
+
+    public LateOffer lateOffer(Long id, Long tableId, Integer seatNo) {
+        BattleEntity battle = battleMapper.findOne(id, TenantContext.tenantId(), TenantContext.storeId());
+        if (battle == null) throw new BusinessException(ErrorCode.NOT_FOUND, "比赛不存在");
+        return lateOffer(battle, tableId, seatNo);
+    }
+
+    private LateOffer lateOffer(BattleEntity battle, Long tableId, Integer seatNo) {
+        requireStatus(battle, 2, "比赛已变化，请刷新");
+        JsonNode config = parse(battle.snapshotJson).path("config");
+        JsonNode rules = config.path("liveEventRules");
+        JsonNode card = config.path("gameCard");
+        long qty = card.path("rebuyQty").asLong();
+        if (!rules.path("allowLateSeat").booleanValue() || qty <= 0 || card.path("itemId").asLong() <= 0)
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "本场未开放中途补位");
+        Long tenant = TenantContext.tenantId(), store = TenantContext.storeId();
+        if (playerMapper.countSeated(tenant, store, battle.id) < 2)
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "比赛已进入结算阶段");
+        if (jdbc.queryForObject("SELECT COUNT(*) FROM bt_mtt_move_plan WHERE tenant_id=? AND store_id=? AND battle_id=? AND status='PENDING'",
+                Integer.class, tenant, store, battle.id) > 0)
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "拼桌中，暂不可补位");
+        // A stale confirmation cannot claim a later vacancy at the same seat.
+        List<Long> drops = jdbc.queryForList("SELECT IF(action_type='DROP',id,0) FROM bt_battle_action " +
+                "WHERE tenant_id=? AND store_id=? AND battle_id=? AND deleted_at IS NULL AND action_type IN ('DROP','LATE_JOIN') " +
+                "AND JSON_EXTRACT(payload_json,'$.tableId')=? AND JSON_EXTRACT(payload_json,'$.seatNo')=? ORDER BY id DESC LIMIT 1",
+                Long.class, tenant, store, battle.id, tableId, seatNo);
+        if (drops.isEmpty() || drops.get(0) <= 0)
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "仅可补入荷官已确认掉落的空座");
+        long chips = rebuyChips(battle, config);
+        if (chips <= 0) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "当前未开放 Rebuy");
+        return new LateOffer(drops.get(0), qty, chips);
+    }
+
+    private long rebuyChips(BattleEntity battle, JsonNode config) {
+        if (RebuySchedule.tiered(config)) {
+            long chips = RebuySchedule.offer(config, clockService.state(battle.id)).chips();
+            if (chips <= 0) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "当前盲注阶段未开放 Rebuy");
+            return chips;
+        }
+        JsonNode rules = config.path("liveEventRules");
+        int level = rules.path("rebuyCutoffLevel").asInt();
+        if (level > 0) clockService.requireBeforeCutoff(battle.id, level);
+        else requireEventCutoff(battle, rules.path("rebuyCutoffMinutes").asInt());
+        return config.path("chipConfig").path("rebuyChips").asLong();
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void lateJoin(Long id, Long roomId, Long tableId, Integer seatNo, LateOffer expected) {
+        Long tenant = TenantContext.tenantId(), store = TenantContext.storeId();
+        BattleEntity battle = lock(id);
+        requireStatus(battle, 2, "只有进行中的比赛可以补位");
+        PlayerEntity player = appPlayerMapper.findByCustomer(tenant, store, TenantContext.userId());
+        if (player == null) throw new BusinessException(ErrorCode.NOT_FOUND, "玩家资产尚未开通");
+        jdbc.queryForList("SELECT id FROM as_player WHERE id=? AND tenant_id=? AND store_id=? FOR UPDATE",
+                player.id, tenant, store);
+        BattleTableEntity table = tableMapper.lockOne(tableId, tenant, store, id);
+        if (table == null || table.closedAt != null || roomId == null || !roomId.equals(table.roomId)
+                || seatNo == null || seatNo < 1 || seatNo > table.seatCount)
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "补位桌号或座位无效");
+        BattlePlayerEntity existing = playerMapper.lock(tenant, store, id, player.id);
+        if (existing != null) {
+            if (Objects.equals(existing.status, 1) && tableId.equals(existing.tableId) && seatNo.equals(existing.seatNo)) return;
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "本场已有参赛记录，不能再次补位");
+        }
+        if (!playerMapper.lockActiveSeatedByPlayer(tenant, store, player.id).isEmpty())
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "请先处理已占用的座位");
+        if (!playerMapper.lockOccupiedSeat(tenant, store, id, tableId, seatNo).isEmpty())
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "座位已占用");
+        LateOffer offer = lateOffer(battle, tableId, seatNo);
+        if (!offer.equals(expected)) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "座位或发码已变化，请重新选座确认");
+        long itemId = parse(battle.snapshotJson).path("config").path("gameCard").path("itemId").asLong();
+        assetService.consumeItemForBiz(tenant, store, player.id, itemId, offer.cards(), "BATTLE_JOIN", "BATTLE-" + id,
+                "battle:" + id + ":join:" + player.id, "中途补位扣游戏卡");
+        BattlePlayerEntity bp = new BattlePlayerEntity();
+        bp.tenantId = tenant; bp.storeId = store; bp.battleId = id; bp.playerId = player.id;
+        bp.tableId = tableId; bp.seatNo = seatNo; bp.status = 1; bp.ticketStatus = "PAID";
+        bp.chips = offer.chips(); bp.rebuyCount = 0; bp.addOnCount = 0; bp.score = 0; bp.version = 1;
+        bp.joinedAt = bp.seatedAt = LocalDateTime.now();
+        playerMapper.insert(bp);
+        Map<String, Object> payload = Map.of("playerId", player.id, "tableId", tableId, "seatNo", seatNo,
+                "dropId", offer.dropId(), "cards", offer.cards(), "chips", offer.chips());
+        action(id, player.id, "LATE_JOIN", payload, null);
+        auditService.record("BATTLE_LATE_JOIN", "BATTLE", id, 1, payload);
+    }
+
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void reserveCustomerSeat(Long id, SeatRequest req, Long roomId) {
         BattleEntity battle = lock(id);
@@ -716,13 +802,10 @@ public class BattleService {
         if (limit > 0 && count >= limit) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "该现场事件次数已达本场上限");
         String cutoffLevelField = "REBUY".equals(type) ? "rebuyCutoffLevel" : "addOnCutoffLevel";
         int cutoffLevel = config.path("liveEventRules").path(cutoffLevelField).asInt(0);
-        if (tieredRebuy) {
-            RebuyOffer offer = RebuySchedule.offer(config, clockService.state(id));
-            if (offer.chips() <= 0) throw new BusinessException(ErrorCode.BUSINESS_ERROR, "当前盲注阶段未开放 Rebuy");
-            if (!Objects.equals(expectedChips, offer.chips())) {
+        if ("REBUY".equals(type)) {
+            issuedChips = rebuyChips(battle, config);
+            if (tieredRebuy && !Objects.equals(expectedChips, issuedChips))
                 throw new BusinessException(ErrorCode.BUSINESS_ERROR, "Rebuy 发码已更新，请刷新并重新确认");
-            }
-            issuedChips = offer.chips();
         } else if (cutoffLevel > 0) {
             clockService.requireBeforeCutoff(id, cutoffLevel);
         } else {

@@ -1287,6 +1287,7 @@ onBeforeUnmount(() => {
       <div class="modal-head"><b>{{ playerAction.name }} · 玩家现场操作</b><button class="ghost" :disabled="eventSubmitting" @click="playerAction=null">关闭</button></div>
       <p class="confirm">SID {{ playerAction.sid }} · {{ playerTableName(playerAction) }} {{ playerAction.seatNo || '—' }} 号座 · {{ playerStatus(playerAction.status) }}</p>
       <p v-if="playerAction.status===5" class="muted">座位保留倒计时 {{ pendingCountdown(playerAction) }}；到期未报名会自动释放。</p>
+      <p v-if="selected?.battle?.status===2 && playerAction.status===1" class="confirm">系统记录筹码 {{ playerAction.chips ?? 0 }} · 请核对现场发码</p>
       <div class="event-stats"><div><small>Rebuy 次数</small><b>{{ playerAction.rebuyCount || 0 }} 次</b></div><div><small>Add-on 次数</small><b>{{ playerAction.addOnCount || 0 }} 次</b></div></div>
       <p class="muted">可用游戏卡 {{ playerAction.gameCardBalance ?? 0 }} 张。操作由服务端复核原座、次数、截止和余额。</p>
       <p v-if="error" class="error" role="alert">{{ error }}</p>
