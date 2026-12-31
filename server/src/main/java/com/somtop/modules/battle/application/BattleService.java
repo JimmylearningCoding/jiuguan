@@ -320,7 +320,7 @@ public class BattleService {
             rooms.add(room);
         }
         ObjectNode snapshot = objectMapper.createObjectNode();
-        snapshot.set("config", parse(template.configJson));
+        snapshot.set("config", BattleTemplateService.withSeatDefault(parse(template.configJson)));
         ObjectNode giftPrizes = snapshot.putObject("giftPrizes");
         for (JsonNode row : snapshot.path("config").path("rewardsByRank")) {
             if (!row.hasNonNull("giftId")) continue;

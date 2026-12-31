@@ -64,6 +64,14 @@ class LateSeatTest {
         verifyNoInteractions(assets);
         verify(entrants,never()).insert(any(BattlePlayerEntity.class));
     }
+    @Test void defaultAppliesOnlyToUnsetTemplateRules() throws Exception {
+        var config = new ObjectMapper().readTree(battle.snapshotJson).path("config");
+        var rules = (com.fasterxml.jackson.databind.node.ObjectNode) config.path("liveEventRules");
+        rules.remove("allowLateSeat");
+        assertEquals(true, BattleTemplateService.withSeatDefault(config).at("/liveEventRules/allowLateSeat").booleanValue());
+        rules.put("allowLateSeat", false);
+        assertEquals(false, BattleTemplateService.withSeatDefault(config).at("/liveEventRules/allowLateSeat").booleanValue());
+    }
     @Test void noFlagOrNoRebuy() {
         String original = battle.snapshotJson;
         battle.snapshotJson = original.replace("allowLateSeat","other");

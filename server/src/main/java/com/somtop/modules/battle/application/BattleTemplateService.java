@@ -193,7 +193,7 @@ public class BattleTemplateService {
 
     private TemplateVO toVO(BattleTemplateEntity t) {
         return new TemplateVO(t.id, t.modelId, t.name, t.code, t.battleType, t.tableMode, t.status,
-                t.templateVersion, parse(t.configJson));
+                t.templateVersion, withSeatDefault(parse(t.configJson)));
     }
 
     private int nextModelId() {
@@ -263,7 +263,17 @@ public class BattleTemplateService {
         if (!cfg.has("blind")) cfg.set("blind", objectMapper.createArrayNode());
         if (!cfg.has("liveEventRules")) cfg.set("liveEventRules", objectMapper.createObjectNode()
                 .put("rebuyCutoffLevel", 0).put("addOnCutoffLevel", 0).put("rebuyCutoffReminderEnabled", false));
-        return cfg;
+        return withSeatDefault(cfg);
+    }
+
+    // Apply only to templates and newly created battles. Never reinterpret existing snapshots.
+    static JsonNode withSeatDefault(JsonNode config) {
+        if (config instanceof ObjectNode obj && config.path("gameCard").isObject()) {
+            if (!obj.hasNonNull("liveEventRules")) obj.putObject("liveEventRules");
+            if (obj.path("liveEventRules") instanceof ObjectNode rules && !rules.hasNonNull("allowLateSeat"))
+                rules.put("allowLateSeat", true);
+        }
+        return config;
     }
 
     private void validateBlindAndRewards(ObjectNode cfg) {
