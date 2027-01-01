@@ -36,8 +36,19 @@ public final class AuthDtos {
                              String result, String ip, String createdAt) {}
     public record ImpersonateRequest(@NotBlank String reason) {}
     public record ImpersonateResponse(String accessToken, long expiresIn, StoreVO store) {}
-    public record CustomerSmsRequest(@NotNull Long storeId,
+    public record CustomerCaptchaRequest(@NotNull Long storeId,
                                      @NotBlank @Pattern(regexp = "^1\\d{10}$", message = "手机号格式不正确") String phone) {}
+    public record CustomerSmsRequest(@NotNull Long storeId,
+                                     @NotBlank @Pattern(regexp = "^1\\d{10}$", message = "手机号格式不正确") String phone,
+                                     @NotBlank @Pattern(regexp = "[0-9a-f-]{36}") String captchaId,
+                                     @NotBlank @Pattern(regexp = "[0-9]{4}", message = "请输入 4 位图形验证码") String captchaCode) {}
+    public record CustomerPasswordRegisterRequest(@NotNull Long storeId,
+                                     @NotBlank @Pattern(regexp = "^1\\d{10}$", message = "手机号格式不正确") String phone,
+                                     @NotBlank @Pattern(regexp = "[0-9a-f-]{36}") String captchaId,
+                                     @NotBlank @Pattern(regexp = "[0-9]{4}", message = "请输入 4 位图形验证码") String captchaCode,
+                                     @NotBlank String password, @NotNull Boolean agreedToTerms) {}
+    public record PhoneConfirmationRequest(@NotBlank String password,
+                                            @NotBlank @Pattern(regexp = "[0-9]{6}") String code) {}
     public record CustomerLoginRequest(@NotNull Long storeId,
                                        @NotBlank @Pattern(regexp = "^1\\d{10}$", message = "手机号格式不正确") String phone,
                                        @NotBlank @Pattern(regexp = "^\\d{6}$", message = "验证码须为 6 位数字") String code) {}

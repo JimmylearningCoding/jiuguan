@@ -208,4 +208,59 @@ class CustomerAuthServiceTest {
         assertThrows(BusinessException.class, () -> service.register("reg-token", "顾客", "", true, "123456"));
         verifyNoInteractions(customerMapper, jwtService);
     }
+
+    @Test
+    void directRegistrationCreatesFreshPlayerWithoutSms() {
+        StoreEntity store = new StoreEntity(); store.id = 11L; store.tenantId = 1L; store.status = 1;
+        when(storeMapper.findByIdIgnoreTenant(11L)).thenReturn(store);
+        when(passwordEncoder.encode("Example123")).thenReturn("hash");
+        when(customerMapper.insertPasswordCustomer(any())).thenAnswer(call -> {
+            CustomerEntity c = call.getArgument(0);
+            assertEquals("hash", c.passwordHash);
+            assertEquals(1, c.passwordOnly);
+            c.id = 9L;
+            return 1;
+        });
+        var session = service.passwordRegister(11L, "19900001234", "Example123", true);
+        assertEquals(9L, session.customer().id());
+        verify(playerService).ensureCustomerPlayer(1L, 11L, 9L, "19900001234", "顾客1234", "/default-avatar.svg");
+        verifyNoInteractions(smsCodeService);
+    }
+
+    @Test
+    void directRegistrationRejectsReservedPhonesWeakPasswordsAndMissingConsent() {
+        StoreEntity store = new StoreEntity(); store.id = 11L; store.tenantId = 1L; store.status = 1;
+        when(storeMapper.findByIdIgnoreTenant(11L)).thenReturn(store);
+        when(customerMapper.phoneReserved(1L, "19900001234")).thenReturn(true);
+        assertThrows(BusinessException.class, () -> service.passwordRegister(11L, "19900001234", "Example123", false));
+        assertThrows(BusinessException.class, () -> service.passwordRegister(11L, "19900001234", "weak", true));
+        assertThrows(BusinessException.class, () -> service.passwordRegister(11L, "19900001234", "Example123", true));
+        verify(customerMapper, never()).insertPasswordCustomer(any());
+        verifyNoInteractions(playerService, passwordEncoder, smsCodeService);
+    }
+
+    @Test
+    void confirmationUsesOnlySessionPhoneAndNeedsBothFactors() {
+        JwtUser user = new JwtUser("9", 1L, 11L, "customer", Set.of("customer:self"), null, "jti");
+        CustomerEntity c = new CustomerEntity();
+        c.id = 9L; c.tenantId = 1L; c.status = 1; c.passwordOnly = 1;
+        c.phone = "19900001234"; c.passwordHash = "hash";
+        when(customerMapper.selectById(9L)).thenReturn(c);
+        assertThrows(BusinessException.class, () -> service.sendConfirmation(user, 11L, "19900001235"));
+        assertThrows(BusinessException.class, () -> service.sendConfirmation(user, 12L, c.phone));
+        verifyNoInteractions(smsCodeService);
+        when(smsCodeService.verifyConfirmation(1L, 9L, c.phone, "000000")).thenReturn(false);
+        when(passwordEncoder.matches("wrong", "hash")).thenReturn(false);
+        when(smsCodeService.verifyConfirmation(1L, 9L, c.phone, "123456")).thenReturn(true);
+        when(passwordEncoder.matches("correct", "hash")).thenReturn(true);
+        assertThrows(BusinessException.class, () -> service.confirmPhone(user, "correct", "000000"));
+        assertThrows(BusinessException.class, () -> service.confirmPhone(user, "wrong", "123456"));
+        verify(customerMapper, never()).confirmPhone(any());
+        when(customerMapper.confirmPhone(c)).thenReturn(1);
+        service.confirmPhone(user, "correct", "123456");
+        verify(customerMapper).confirmPhone(c);
+        c.passwordOnly = 0;
+        assertThrows(BusinessException.class, () -> service.confirmPhone(user, "correct", "123456"));
+        verifyNoInteractions(playerService);
+    }
 }

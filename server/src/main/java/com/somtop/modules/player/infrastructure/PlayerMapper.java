@@ -40,7 +40,8 @@ public interface PlayerMapper extends BaseMapper<PlayerEntity> {
     @Select("SELECT * FROM as_player WHERE tenant_id=#{tenantId} AND store_id=#{storeId} AND phone=#{phone} AND customer_id IS NULL AND deleted_at IS NULL ORDER BY id DESC LIMIT 1")
     PlayerEntity findUnboundByPhone(@Param("tenantId") Long tenantId, @Param("storeId") Long storeId, @Param("phone") String phone);
 
-    @Update("UPDATE as_player SET customer_id=#{customerId},updated_at=NOW(3) WHERE id=#{playerId} AND tenant_id=#{tenantId} AND store_id=#{storeId} AND customer_id IS NULL AND deleted_at IS NULL")
+    @Update("UPDATE as_player SET customer_id=#{customerId},updated_at=NOW(3) WHERE id=#{playerId} AND tenant_id=#{tenantId} AND store_id=#{storeId} AND customer_id IS NULL AND deleted_at IS NULL " +
+            "AND EXISTS(SELECT 1 FROM id_customer c WHERE c.id=#{customerId} AND c.tenant_id=#{tenantId} AND c.password_only=0 AND c.deleted_at IS NULL)")
     int bindCustomer(@Param("tenantId") Long tenantId, @Param("storeId") Long storeId,
                      @Param("playerId") Long playerId, @Param("customerId") Long customerId);
 
