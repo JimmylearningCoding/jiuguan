@@ -131,6 +131,12 @@ public class CustomerAuthController {
         return ApiResult.ok(files.store(file));
     }
 
+    @PostMapping("/profile/avatar")
+    @org.springframework.security.access.prepost.PreAuthorize("@perm.has('customer:self')")
+    public ApiResult<Map<String, Object>> profileAvatar(@RequestPart("file") MultipartFile file) {
+        return ApiResult.ok(files.store(file));
+    }
+
     @GetMapping("/stores")
     public ApiResult<List<StoreVO>> stores(@AuthenticationPrincipal JwtUser principal,
                                            @RequestParam(required = false) Long storeId) {

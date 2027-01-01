@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import CardHistory from './CardHistory.vue'
 import ActivityPosters from './ActivityPosters.vue'
-import { customerAvatarUpload, customerLogin, customerLogout, customerMe, customerPasswordLogin, customerPasswordRegister, customerRefresh, customerRegister, customerSetPassword, customerCaptcha, customerSms, customerStores, customerSwitchStore, http, newUuid, type ApiResult } from '@somtop/api-client'
+import { customerAvatarUpload, customerLogin, customerLogout, customerMe, customerPasswordLogin, customerPasswordRegister, customerProfileAvatarUpload, customerRefresh, customerRegister, customerSetPassword, customerCaptcha, customerSms, customerStores, customerSwitchStore, http, newUuid, type ApiResult } from '@somtop/api-client'
 
 const token = ref(sessionStorage.getItem('somtop.accessToken') || '')
 const phone = ref('')
@@ -28,6 +28,7 @@ const privacyAccepted = ref(localStorage.getItem('somtop.customer.privacy') === 
 const loginOpen = ref(false)
 const publicLoading = ref(false)
 const registrationOpen = ref(false)
+const passwordProfile = ref(false)
 const registrationToken = ref('')
 const regNickname = ref('')
 const regPassword = ref('')
@@ -455,7 +456,13 @@ async function sendCode(refresh = false) {
       resetPicture()
       regPassword.value = ''; regPasswordConfirm.value = ''; regAgreed.value = false
       loginMode.value = 'password'
-      await finishPasswordLogin()
+      // The password account already has an authenticated session. Collect its
+      // profile before booting the home page or following a scanned table link.
+      passwordProfile.value = true
+      registrationToken.value = ''
+      regNickname.value = ''; regError.value = ''
+      regAvatarUrl.value = ''; regAvatarPreview.value = '/default-avatar.svg'
+      loginOpen.value = false; registrationOpen.value = true
       return
     }
     const r = await customerSms(storeId.value, challengePhone.value, challenge.id, pictureCode.value, confirming)
@@ -592,7 +599,7 @@ async function confirmCrop() {
     const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.9))
     if (!blob) throw new Error('头像处理失败')
     const file = new File([blob], 'avatar.jpg', { type: 'image/jpeg' })
-    const uploaded: any = await customerAvatarUpload(file, registrationToken.value)
+    const uploaded = passwordProfile.value ? await customerProfileAvatarUpload(file) : await customerAvatarUpload(file, registrationToken.value)
     regAvatarUrl.value = uploaded.url
     if (regAvatarPreview.value.startsWith('blob:')) URL.revokeObjectURL(regAvatarPreview.value)
     regAvatarPreview.value = URL.createObjectURL(file)
@@ -600,8 +607,20 @@ async function confirmCrop() {
   } catch (e) { regError.value = (e as any)?.message || '头像上传失败' } finally { cropUploading.value = false }
 }
 
-function backToLogin() {
+function closeRegistration() {
+  if (regAvatarPreview.value.startsWith('blob:')) URL.revokeObjectURL(regAvatarPreview.value)
+  regAvatarPreview.value = ''; regAvatarUrl.value = ''
+  passwordProfile.value = false
   registrationOpen.value = false; registrationToken.value = ''
+}
+
+async function backToLogin() {
+  if (passwordProfile.value) {
+    closeRegistration()
+    await finishPasswordLogin()
+    return
+  }
+  closeRegistration()
   loginOpen.value = true
 }
 
@@ -609,6 +628,22 @@ async function submitRegistration() {
   if (regSubmitting.value) return
   regError.value = ''
   if (!regNickname.value.trim()) { regError.value = '请设置昵称'; return }
+  if (passwordProfile.value) {
+    regSubmitting.value = true
+    try {
+      ensureOnline()
+      const result = await http.patch<ApiResult<unknown>>('/v1/customer/profile', {
+        nickname: regNickname.value.trim(), avatarUrl: regAvatarUrl.value || '/default-avatar.svg'
+      })
+      if (result.code !== 0) throw new Error(result.message)
+      closeRegistration()
+      await finishPasswordLogin()
+      ok('会员资料已保存')
+    } catch (e) {
+      regError.value = (e as any)?.message || '资料保存失败，请重试'
+    } finally { regSubmitting.value = false }
+    return
+  }
   if (!validPassword(regPassword.value)) { regError.value = PASSWORD_RULE; return }
   if (regPassword.value !== regPasswordConfirm.value) { regError.value = '两次输入的密码不一致'; return }
   if (!regAgreed.value) { regError.value = '请先阅读并同意用户协议'; return }
@@ -618,7 +653,7 @@ async function submitRegistration() {
     await customerRegister(registrationToken.value, regNickname.value.trim(), regAvatarUrl.value || '/default-avatar.svg', true, regPassword.value)
     token.value = sessionStorage.getItem('somtop.accessToken') || ''
     localStorage.setItem('somtop.customer.storeId', String(storeId.value))
-    registrationOpen.value = false; registrationToken.value = ''
+    closeRegistration()
     regPassword.value = ''; regPasswordConfirm.value = ''
     code.value = ''; debugCode.value = ''
     await boot(); ok('注册成功，欢迎加入')
@@ -1394,6 +1429,7 @@ onMounted(async () => {
   } catch (e) { fail(e) }
 })
 onBeforeUnmount(() => {
+  if (regAvatarPreview.value.startsWith('blob:')) URL.revokeObjectURL(regAvatarPreview.value)
   stopOnlinePaymentPolling()
   if (seatClockTimer) clearInterval(seatClockTimer)
   if (currentSeatTimer) clearInterval(currentSeatTimer)
@@ -1515,16 +1551,19 @@ onBeforeUnmount(() => {
     <div v-if="storeModal" class="c-modal-bg" @click.self="storeModal=false"><div class="c-modal"><div class="c-row"><h3>选择门店</h3><button class="st-btn ghost sm" @click="storeModal=false">关闭</button></div><button class="store-option" :class="{current:s.id===storeId}" v-for="s in stores" :key="s.id" @click="changeStore(s.id)"><span><b>{{ s.name }}</b><small>{{ s.address || '暂无地址' }} · ID {{ s.id }}</small></span><strong>{{ s.id===storeId ? '当前门店' : '选择' }}</strong></button></div></div>
     <div v-if="registrationOpen" class="privacy-bg"><div class="register-card">
       <div class="register-head"><div><div class="st-kicker">WELCOME TO {{ brandName }}</div><h2>完善会员资料</h2></div><button class="register-close" type="button" :disabled="regSubmitting" @click="backToLogin">×</button></div>
-      <p class="register-desc">首次登录需要设置昵称和登录密码；头像可上传，不上传将使用默认头像。</p>
+      <p v-if="passwordProfile" class="register-desc">注册成功。设置昵称和头像，方便同桌玩家认出你。</p>
+      <p v-else class="register-desc">首次登录需要设置昵称和登录密码；头像可上传，不上传将使用默认头像。</p>
       <div class="register-avatar-row"><div class="register-avatar"><img v-if="regAvatarPreview" :src="regAvatarPreview" alt="头像预览" /><span v-else>+</span></div><div><label class="register-upload"><input type="file" accept="image/jpeg,image/png,image/webp" :disabled="regUploading || regSubmitting" @change="onRegistrationAvatar" />{{ regUploading ? '上传中…' : '上传头像（可选）' }}</label><p class="muted">JPG / PNG / WebP，最大 5MB；不选择则使用默认头像</p></div></div>
       <label class="c-field"><span>昵称</span><input v-model="regNickname" maxlength="20" placeholder="起个名字吧" :disabled="regSubmitting" /></label>
-      <label class="c-field"><span>登录密码</span><input v-model="regPassword" type="password" autocomplete="new-password" maxlength="32" placeholder="8-32位，含大小写字母和数字" :disabled="regSubmitting" /></label>
-      <label class="c-field"><span>确认登录密码</span><input v-model="regPasswordConfirm" type="password" autocomplete="new-password" maxlength="32" placeholder="再次输入登录密码" :disabled="regSubmitting" /></label>
-      <p class="muted" style="font-size:10px;margin:-2px 0 8px">密码须为 8-32 位，同时包含大写字母、小写字母和数字，不能包含空格；之后可以用手机号+密码登录，也可以继续使用验证码登录。</p>
-      <label class="register-agree"><input v-model="regAgreed" type="checkbox" :disabled="regSubmitting" /> 阅读并同意<button class="agreement-link" type="button" :disabled="regSubmitting" @click.prevent="agreementOpen=true">《用户协议》</button>与隐私提示</label>
+      <template v-if="!passwordProfile">
+        <label class="c-field"><span>登录密码</span><input v-model="regPassword" type="password" autocomplete="new-password" maxlength="32" placeholder="8-32位，含大小写字母和数字" :disabled="regSubmitting" /></label>
+        <label class="c-field"><span>确认登录密码</span><input v-model="regPasswordConfirm" type="password" autocomplete="new-password" maxlength="32" placeholder="再次输入登录密码" :disabled="regSubmitting" /></label>
+        <p class="muted" style="font-size:10px;margin:-2px 0 8px">密码须为 8-32 位，同时包含大写字母、小写字母和数字，不能包含空格；之后可以用手机号+密码登录，也可以继续使用验证码登录。</p>
+        <label class="register-agree"><input v-model="regAgreed" type="checkbox" :disabled="regSubmitting" /> 阅读并同意<button class="agreement-link" type="button" :disabled="regSubmitting" @click.prevent="agreementOpen=true">《用户协议》</button>与隐私提示</label>
+      </template>
       <p v-if="regError" class="error">{{ regError }}</p>
-      <button class="c-primary" :disabled="regSubmitting || regUploading" @click="submitRegistration">{{ regSubmitting ? '注册中…' : '完成注册' }}</button>
-      <button class="register-back" type="button" :disabled="regSubmitting" @click="backToLogin">返回登录</button>
+      <button class="c-primary" :disabled="regSubmitting || regUploading" @click="submitRegistration">{{ passwordProfile ? (regSubmitting ? '保存中…' : '保存并进入') : (regSubmitting ? '注册中…' : '完成注册') }}</button>
+      <button class="register-back" type="button" :disabled="regSubmitting" @click="backToLogin">{{ passwordProfile ? '使用默认资料进入' : '返回登录' }}</button>
     </div></div>
     <div v-if="cropOpen" class="crop-bg">
       <div class="crop-card">

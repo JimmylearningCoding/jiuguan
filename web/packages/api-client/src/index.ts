@@ -191,6 +191,13 @@ export async function customerAvatarUpload(file: File, registrationToken: string
   return res.data
 }
 
+export async function customerProfileAvatarUpload(file: File) {
+  const form = new FormData(); form.append('file', file)
+  const res = await http.post<ApiResult<{ url: string; filename: string }>>('/v1/customer/profile/avatar', form)
+  if (res.code !== 0) throw new Error(res.message)
+  return res.data
+}
+
 export async function customerStores(storeId?: number) {
   const query = storeId ? `?storeId=${encodeURIComponent(storeId)}` : ''
   const res = await http.get<ApiResult<Array<{ id: number; name: string; address?: string; status: number }>>>(`/v1/customer/stores${query}`)
