@@ -32,6 +32,7 @@ import com.somtop.modules.player.infrastructure.PlayerMapper;
 import com.somtop.modules.qr.application.QrCodeService;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
@@ -258,7 +259,7 @@ public class OrderService {
         auditService.record("ORDER_ONLINE_FULFILL", "ORDER", order.id, 1, Map.of("onlinePaymentId", onlinePaymentId));
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public OrderDetailVO confirmPackage(ConfirmPackageRequest req, String idemKey) {
         requireIdem(idemKey);
         if (idemKey.length() > 64 || !Boolean.TRUE.equals(req.posReceived())
@@ -267,6 +268,8 @@ public class OrderService {
         }
         PlayerEntity player = requirePlayer(req.playerSid());
         String key = "pkg:" + idemKey;
+        // Serialize confirmations for this package before reading the committed order for this key.
+        ItemEntity lockedPackage = catalogItemMapper.lockOne(req.packageId(), TenantContext.tenantId(), TenantContext.storeId());
         OrderEntity previous = orderMapper.findByIdem(key);
         if (previous != null) {
             OrderDetailVO old = detail(previous.id);
@@ -279,7 +282,6 @@ public class OrderService {
             }
             return old;
         }
-        ItemEntity lockedPackage = catalogItemMapper.lockOne(req.packageId(), TenantContext.tenantId(), TenantContext.storeId());
         if (lockedPackage == null || !"PACKAGE".equals(lockedPackage.itemType) || lockedPackage.sellStatus == null || lockedPackage.sellStatus != 1)
             throw new BusinessException(ErrorCode.BUSINESS_ERROR, "套餐未启用或不存在");
         Map<String, Object> pkg = availablePackages().stream().filter(p -> p.get("id").equals(req.packageId())).findFirst()

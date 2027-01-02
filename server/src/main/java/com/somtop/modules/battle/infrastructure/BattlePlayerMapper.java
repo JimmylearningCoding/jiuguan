@@ -21,11 +21,13 @@ public interface BattlePlayerMapper extends BaseMapper<BattlePlayerEntity> {
                             @Param("battleId") Long battleId, @Param("playerId") Long playerId);
 
     @InterceptorIgnore(tenantLine = "true")
-    @Select("SELECT p.* FROM bt_battle_player p JOIN bt_battle b ON b.id=p.battle_id " +
+    // Lock this player's seating rows only. The joined battle is used as a status filter.
+    @Select("SELECT p.* FROM bt_battle_player p FORCE INDEX (idx_battle_player_seated) " +
+            "STRAIGHT_JOIN bt_battle b ON b.id=p.battle_id " +
             "AND b.tenant_id=p.tenant_id AND b.store_id=p.store_id " +
             "WHERE p.tenant_id=#{tenantId} AND p.store_id=#{storeId} AND p.player_id=#{playerId} " +
             "AND p.table_id IS NOT NULL AND p.status IN (1,5) AND p.deleted_at IS NULL " +
-            "AND b.status IN (0,1,2) AND b.deleted_at IS NULL FOR UPDATE")
+            "AND b.status IN (0,1,2) AND b.deleted_at IS NULL FOR UPDATE OF p")
     List<BattlePlayerEntity> lockActiveSeatedByPlayer(@Param("tenantId") Long tenantId,
             @Param("storeId") Long storeId, @Param("playerId") Long playerId);
 

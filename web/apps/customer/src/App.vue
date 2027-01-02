@@ -1115,6 +1115,27 @@ const seatResultIsCurrent = computed(() => !!seatResult.value && !!currentSeat.v
   && currentSeat.value.battleId === seatResult.value.battleId
   && currentSeat.value.tableId === seatResult.value.tableId
   && currentSeat.value.seatNo === seatResult.value.seatNo)
+async function confirmLateSeat() {
+  const intent = seatIntent.value
+  const offer = seatResult.value?.lateOffer
+  if (!intent || !offer || seating.value || intent.storeId !== storeId.value) return
+  seating.value = true
+  error.value = ''
+  try {
+    await post('/v1/customer/battles/' + intent.battleId + '/late-join',
+      { roomId:intent.roomId, tableId:intent.tableId, seatNo:intent.seatNo, offer })
+    seatResult.value = null
+    await loadBattleRooms(intent.battleId, intent.tableId)
+    await loadCurrentSeat()
+    history.pushState({ battlePage:true }, '', location.pathname + '?storeId=' + storeId.value + '#/battle/' + intent.battleId + '/table/' + intent.tableId)
+    ok(intent.seatNo + ' 号座补位成功，请联系荷官领取 ' + offer.chips + ' 筹码')
+  } catch (e) {
+    fail(e)
+    const message = error.value
+    await querySeat(intent.roomId, intent.seatNo)
+    error.value = message
+  } finally { seating.value = false }
+}
 async function openSeatBattle() {
   const intent = seatIntent.value
   if (!intent || seating.value) return
@@ -1845,6 +1866,14 @@ onBeforeUnmount(() => {
         <template v-else-if="currentSeat?.status===1 && !seatResultIsCurrent && seatResult.moveAllowed && currentSeat.battleId===seatResult.battleId"><p class="muted">店长安排你迁到 {{ seatResult.tableName }}。确认后原座位会自动释放，游戏卡不会再次扣除。</p><button class="c-primary" :disabled="seating" @click="openSeatBattle">{{ seating ? '迁座中…' : '确认迁座' }}</button></template>
         <template v-else-if="currentSeat?.status===1 && !seatResultIsCurrent"><p class="muted">你正在 {{ currentSeat.tableName }} {{ currentSeat.seatNo }} 号座游戏中，不能更换座位。</p><button class="c-primary ghost" @click="seatResult=null;returnToCurrentBattle()">返回当前比赛</button></template>
         <template v-else-if="seatResultIsCurrent"><p class="muted">{{ currentSeat?.status===5 ? '这是你的待付座位，重复选择不会再次占座。' : '这是你已确认的座位。' }}</p><button class="c-primary ghost" @click="openSeatBattle">查看我的座位</button></template>
+        <template v-else-if="seatResult.lateOffer">
+          <p v-if="seatResult.myPlayer" class="muted">本场已有参赛记录，不能再次补位。</p>
+          <p v-else-if="currentSeat?.status===5" class="muted">请先处理原来的待付座位。</p>
+          <template v-else>
+            <p class="muted">按当前 Rebuy 标准领取 {{ seatResult.lateOffer.chips }} 筹码。补位算首次报名，不占用 Rebuy 次数。</p>
+            <button class="c-primary" :disabled="seating" @click="confirmLateSeat">{{ seating ? '补位中…' : '确认补位 · 扣 ' + seatResult.lateOffer.cards + ' 张游戏卡' }}</button>
+          </template>
+        </template>
         <template v-else-if="currentSeat?.status===5"><p class="muted">换到这里后，原待付座位会自动释放，新座位重新开始五分钟待付倒计时。</p><button class="c-primary ghost" :disabled="seating" @click="openSeatBattle">{{ seating ? '换座中…' : '换到此座位' }}</button></template>
         <template v-else-if="seatResult.myPlayer?.status===0"><p class="muted">请核对桌号、座号后确认。提交时会重新检查座位。</p><button class="c-primary" :disabled="seating" @click="confirmSeat">{{ seating ? '确认中…' : '确认落座' }}</button></template>
         <template v-else><p class="muted">先保留这个座位，进入比赛后显示待付游戏卡；此步不会扣卡。</p><button class="c-primary ghost" :disabled="seating" @click="openSeatBattle">{{ seating ? '占座中…' : '查看比赛并报名' }}</button></template>

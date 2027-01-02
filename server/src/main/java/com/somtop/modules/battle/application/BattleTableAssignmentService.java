@@ -15,6 +15,7 @@ import com.somtop.modules.identity.infrastructure.MembershipMapper;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -79,7 +80,7 @@ public class BattleTableAssignmentService {
         return new TableAssignmentBoardVO(assignments, operations, audits);
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public TableAssignmentBoardVO claim(Long battleId, Long tableId) {
         requireDealer();
         BattleEntity battle = lockBattle(battleId);
@@ -98,7 +99,7 @@ public class BattleTableAssignmentService {
         return board(battleId);
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public TableAssignmentBoardVO transfer(Long battleId, Long tableId, Long dealerId, String reason) {
         requireManager();
         if (dealerId == null) throw new BusinessException(ErrorCode.BAD_REQUEST, "请选择接任荷官");
@@ -125,7 +126,7 @@ public class BattleTableAssignmentService {
         return board(battleId);
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public TableAssignmentBoardVO revoke(Long battleId, Long tableId, String reason) {
         requireManager();
         lockBattle(battleId);
@@ -184,9 +185,11 @@ public class BattleTableAssignmentService {
         }
     }
 
+    // Use the unique active-table key. The assignment writers already hold the battle
+    // and table rows, so READ_COMMITTED need not lock a missing assignment's index gap.
     private Map<String, Object> activeForUpdate(Long tableId) {
-        List<Map<String, Object>> rows = jdbc.queryForList("SELECT * FROM bt_dealer_table_assignment " +
-                "WHERE tenant_id=? AND store_id=? AND table_id=? AND ended_at IS NULL FOR UPDATE",
+        List<Map<String, Object>> rows = jdbc.queryForList("SELECT id,battle_id,dealer_id FROM bt_dealer_table_assignment " +
+                "WHERE tenant_id=? AND store_id=? AND active_table_key=? FOR UPDATE",
                 TenantContext.tenantId(), TenantContext.storeId(), tableId);
         return rows.isEmpty() ? null : rows.get(0);
     }
