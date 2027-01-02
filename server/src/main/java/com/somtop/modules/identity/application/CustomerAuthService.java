@@ -17,6 +17,7 @@ import com.somtop.modules.tenant.domain.TenantEntity;
 import com.somtop.modules.tenant.infrastructure.StoreMapper;
 import com.somtop.modules.tenant.infrastructure.TenantMapper;
 import com.somtop.modules.player.application.PlayerService;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -43,6 +44,9 @@ public class CustomerAuthService {
     private final PasswordEncoder passwordEncoder;
     private final StringRedisTemplate redis;
     private static final int PASSWORD_FAILURE_LIMIT = 5;
+
+    @Value("${somtop.h5.public-entry-store-ids:}")
+    private List<Long> publicEntryStoreIds = List.of();
 
     public CustomerAuthService(StoreMapper storeMapper, TenantMapper tenantMapper, CustomerMapper customerMapper,
                                SmsCodeService smsCodeService, JwtService jwtService,
@@ -219,14 +223,24 @@ public class CustomerAuthService {
             tenantId = principal.tenantId();
         } else if (sourceStoreId != null) {
             tenantId = requireStore(sourceStoreId).tenantId;
+        } else if (!publicEntryStoreIds.isEmpty()) {
+            return toStoreOptions(publicEntryStoreIds.stream().distinct()
+                    .map(storeMapper::findByIdIgnoreTenant)
+                    .filter(java.util.Objects::nonNull)
+                    .toList());
         } else {
-            TenantEntity tenant = tenantMapper.findByCode("somtop");
+            TenantEntity tenant = tenantMapper.findByCode("starriver");
+            if (tenant == null) tenant = tenantMapper.findByCode("somtop");
             if (tenant == null || tenant.status == null || tenant.status != 1) {
                 throw new BusinessException(ErrorCode.NOT_FOUND, "暂无可用门店");
             }
             tenantId = tenant.id;
         }
-        return storeMapper.listByTenant(tenantId).stream()
+        return toStoreOptions(storeMapper.listByTenant(tenantId));
+    }
+
+    private List<StoreVO> toStoreOptions(List<StoreEntity> stores) {
+        return stores.stream()
                 .filter(s -> s.status != null && s.status != 0)
                 .map(s -> new StoreVO(s.id, s.name, s.address, s.status)).toList();
     }

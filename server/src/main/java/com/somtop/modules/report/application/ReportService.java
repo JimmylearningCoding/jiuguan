@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.somtop.common.api.ErrorCode;
 import com.somtop.common.context.TenantContext;
 import com.somtop.common.exception.BusinessException;
+import com.somtop.modules.order.application.BusinessRecordExportService;
 import org.apache.poi.ss.usermodel.*;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -21,7 +22,10 @@ import java.util.*;
 public class ReportService {
     private final JdbcTemplate jdbc;
     private final ObjectMapper objectMapper;
-    public ReportService(JdbcTemplate jdbc, ObjectMapper objectMapper) { this.jdbc = jdbc; this.objectMapper = objectMapper; }
+    private final BusinessRecordExportService businessRecordExports;
+    public ReportService(JdbcTemplate jdbc, ObjectMapper objectMapper, BusinessRecordExportService businessRecordExports) {
+        this.jdbc = jdbc; this.objectMapper = objectMapper; this.businessRecordExports = businessRecordExports;
+    }
 
     public Map<String, Object> catalog() {
         List<Map<String, Object>> products = jdbc.queryForList("SELECT id,name,unit,stock,allow_redeem AS allowRedeem,status FROM mk_reward_product WHERE tenant_id=? AND store_id=? AND deleted_at IS NULL ORDER BY id", tid(), sid());
@@ -33,10 +37,11 @@ public class ReportService {
             t.put("packagePriceCent", pkgs.isEmpty() ? null : pkgs.get(0).get("priceCent"));
             t.put("ticketQuantity", pkgs.isEmpty() ? null : pkgs.get(0).get("qty"));
         }
-        return Map.of("products", products, "tickets", tickets, "reports", definitions());
+        return Map.of("products", products, "tickets", tickets, "reports", businessDefinitions());
     }
 
     public byte[] export(String key, String start, String end, List<Long> ticketIds, List<Long> productIds) {
+        if (businessRecordExports.supports(key)) return businessRecordExports.export(key, parse(start), parse(end));
         ReportDef def = definitions().stream().filter(d -> d.key.equals(key)).findFirst().orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "报表不存在"));
         LocalDate s = parse(start), e = parse(end);
         if (s == null) s = LocalDate.now().withDayOfMonth(1);
@@ -141,6 +146,19 @@ public class ReportService {
             Map<String,Object> filters = new LinkedHashMap<>(); filters.put("start", s.toString()); filters.put("end", e.toString()); filters.put("ticketIds", ticketIds); filters.put("productIds", productIds);
             jdbc.update("INSERT INTO fn_report_export(tenant_id,store_id,report_key,filters_json,row_count,operator_id) VALUES(?,?,?,?,?,?)", tid(), sid(), key, objectMapper.writeValueAsString(filters), rows, TenantContext.userId());
         } catch (Exception ignored) { }
+    }
+
+    private List<ReportDef> businessDefinitions() {
+        return List.of(
+                new ReportDef("payment-records", "付款记录", "逐笔导出货币订单收款、退款与待支付记录。", "收款与退款按实际发生时间分别记录；待支付订单实际入账为 0，金额合计不把待支付计入实收。", "none", true,
+                        cols("业务编号:支付、退款或订单业务编号", "记录方向:收款、退款或待支付订单", "订单号:关联普通订单", "玩家SID:系统玩家编号", "玩家昵称:当前展示昵称", "商品/内容:订单商品快照", "支付方式:实际支付方式", "状态:支付或退款状态", "订单金额(元):订单应收金额", "本次入账(元):实际入账，退款为负", "本次退款(元):实际退款金额", "经手人:支付或退款操作人", "发生时间:实际入账、退款或订单创建时间", "备注:原始业务备注")),
+                new ReportDef("drink-card-consumption", "酒卡消耗记录", "导出酒卡实际扣减明细及折合张数。", "只读取酒卡资产实际负向扣减，不含充值、发放、人工加卡和过期；1000 Units 折合 1 张。", "none", true,
+                        cols("业务编号:资产流水关联业务编号", "订单号:可关联的酒水订单", "玩家SID:系统玩家编号", "玩家昵称:当前展示昵称", "酒卡名称:被扣减的酒卡", "消耗数量(Units):实际扣减 Units", "折合酒卡(张):Units÷1000", "状态:扣减记录状态", "经手人:原始流水操作人", "消耗时间:实际扣减时间", "业务备注:原始业务说明")),
+                new ReportDef("game-card-consumption", "游戏卡消耗记录", "导出报名、Rebuy、Add-on 等实际游戏卡扣减。", "只读取游戏卡资产实际负向扣减，不含发卡、充值、人工加卡和过期。", "none", true,
+                        cols("业务编号:资产流水关联业务编号", "订单号:可关联的普通订单", "玩家SID:系统玩家编号", "玩家昵称:当前展示昵称", "游戏卡名称:被扣减的游戏卡", "消耗数量(张):实际扣减张数", "状态:扣减记录状态", "经手人:原始流水操作人", "消耗时间:实际扣减时间", "业务备注:原始业务说明")),
+                new ReportDef("gift-redemptions", "兑换记录", "每次成功礼包核销一行，包含普通与比赛自选礼包。", "按礼包凭证去重；普通礼包读取内容快照，自选礼包读取实际选择。发放、查询和失败核销不计入，历史内容缺失会明确标注。", "none", true,
+                        cols("业务编号:礼包凭证业务编号", "玩家SID:系统玩家编号", "玩家昵称:当前展示昵称", "礼包名称:被核销礼包", "实际兑换内容:内容快照或实际自选结果", "核销份数:每次核销一份", "状态:成功兑换状态", "经手人:核销操作人", "兑换时间:实际核销时间", "历史数据说明:历史内容缺失时的覆盖说明"))
+        );
     }
 
     private List<ReportDef> definitions() {

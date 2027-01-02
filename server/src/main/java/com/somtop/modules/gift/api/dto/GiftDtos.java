@@ -17,7 +17,7 @@ public final class GiftDtos {
     public record RewardProductRequest(@NotBlank String name, String unit, Integer stock,
                                        Integer allowRedeem, Integer status) {}
     public record IssueRequest(@NotBlank String playerSid, Long giftId,
-                               Integer expireDays, String remark) {}
+                               Integer expireDays, String remark, Integer quantity) {}
     public record RedeemRequest(@NotBlank String code) {}
     public record VoucherVO(Long id, String code, Long giftId, String giftName, Integer status,
                             LocalDateTime expireAt, String sourceBizId, String createdAt) {}

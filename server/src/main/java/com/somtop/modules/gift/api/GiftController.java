@@ -22,9 +22,9 @@ public class GiftController {
     }
     @PostMapping("/choices/{code}/redeem")
     @PreAuthorize("@perm.has('battle:create')")
-    public ApiResult<Void> redeemChoice(@PathVariable String code,@RequestBody ChoiceRedemption req) {
-        service.redeemChoice(code,req);
-        return ApiResult.ok(null);
+    public ApiResult<Map<String, Object>> redeemChoice(@PathVariable String code, @RequestBody ChoiceRedemption req,
+                                                       @RequestHeader(value = "Idempotency-Key", required = false) String idemKey) {
+        return ApiResult.ok(service.redeemChoice(idemKey, code, req));
     }
 
     @GetMapping
@@ -49,11 +49,18 @@ public class GiftController {
         return ApiResult.ok(null);
     }
 
+    @DeleteMapping("/{id}")
+    @PreAuthorize("@perm.has('gift:create')")
+    public ApiResult<Void> delete(@PathVariable Long id) {
+        service.deleteGift(id);
+        return ApiResult.ok(null);
+    }
+
     @PostMapping("/{id}/issue")
     @PreAuthorize("@perm.has('gift:issue')")
     public ApiResult<Map<String, Object>> issue(@PathVariable Long id, @Valid @RequestBody IssueRequest req,
                                                 @RequestHeader(value = "Idempotency-Key", required = false) String idemKey) {
-        IssueRequest fixed = new IssueRequest(req.playerSid(), id, req.expireDays(), req.remark());
+        IssueRequest fixed = new IssueRequest(req.playerSid(), id, req.expireDays(), req.remark(), req.quantity());
         return ApiResult.ok(service.issue(idemKey, fixed));
     }
 
