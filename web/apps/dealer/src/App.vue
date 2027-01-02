@@ -998,15 +998,28 @@ async function adjustWallet() {
   })
 }
 async function adjustItem() {
-  openActionDialog('玩家券卡调整', [
-    { key:'itemId', label:'券/卡道具 ID', type:'number', value:1001 },
-    { key:'quantity', label:'数量 / Units', type:'number', value:1 },
-    { key:'direction', label:'方向', type:'select', value:'CREDIT', options:[{value:'CREDIT',label:'增加'},{value:'DEBIT',label:'扣减'}] },
-    { key:'reason', label:'原因', type:'textarea', value:'现场调整' }
-  ], async (v) => {
-    const itemId = Number(v.itemId), quantity = Number(v.quantity); if (!itemId || !Number.isFinite(quantity) || quantity <= 0) throw new Error('请输入正确的道具和数量')
-    assets.value = await apiPost(`/v1/players/${assets.value.player.sid}/item-adjustments`, { itemId, quantity, direction:v.direction, reason:String(v.reason||'').trim() || '现场调整', expireDays:30 }, idem('item')); ok('券卡已调整')
-  })
+  const sid = assets.value?.player?.sid
+  if (!sid) return
+  try {
+    const catalog = await apiGet<{items: {id:number; itemType:string; isCore:number}[]}>('/v1/catalog/public')
+    if (assets.value?.player?.sid !== sid) return
+    const options: {value:number; label:string}[] = []
+    for (const [type, label] of [['GAME_CARD', '游戏卡'], ['DRINK_CARD', '酒卡']]) {
+      const cards = catalog.items.filter(i => i.itemType === type && (type !== 'DRINK_CARD' || i.isCore === 1))
+      if (cards.length > 1) throw new Error('本店有多个启用的' + label + '，请先核对卡种配置')
+      if (cards.length) options.push({ value:cards[0].id, label })
+    }
+    if (!options.length) throw new Error('本店暂无可调整的游戏卡或酒卡')
+    openActionDialog('玩家券卡调整', [
+      { key:'itemId', label:'卡种', type:'select', value:options[0].value, options },
+      { key:'quantity', label:'数量（游戏卡按张，酒卡 1000 Units 为 1 张）', type:'number', value:1 },
+      { key:'direction', label:'方向', type:'select', value:'CREDIT', options:[{value:'CREDIT',label:'增加'},{value:'DEBIT',label:'扣减'}] },
+      { key:'reason', label:'原因', type:'textarea', value:'现场调整' }
+    ], async (v) => {
+      const itemId = Number(v.itemId), quantity = Number(v.quantity); if (!options.some(o => o.value === itemId) || !Number.isSafeInteger(quantity) || quantity <= 0) throw new Error('请输入正确的道具和数量')
+      assets.value = await apiPost(`/v1/players/${sid}/item-adjustments`, { itemId, quantity, direction:v.direction, reason:String(v.reason||'').trim() || '现场调整', expireDays:30 }, idem('item')); ok('券卡已调整')
+    })
+  } catch (e) { fail(e) }
 }
 async function clearDebt(d: any) {
   openActionDialog('清欠', [{ key:'amount', label:'清欠金额（元）', type:'number', value:Number(((d.amountCent-d.paidCent)/100).toFixed(2)) }], async (v) => {
