@@ -81,6 +81,9 @@ public class CatalogService {
     @Transactional
     public ItemVO createItem(ItemRequest req) {
         validateType(req.itemType());
+        if (isStoreCard(req.itemType())) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "请使用本店已有的酒卡或游戏卡");
+        }
         validatePackage(req);
         validateDrink(req);
         ItemEntity item = new ItemEntity();
@@ -102,8 +105,8 @@ public class CatalogService {
         ItemEntity item = itemMapper.findOne(id, TenantContext.tenantId(), TenantContext.storeId());
         if (item == null) throw new BusinessException(ErrorCode.NOT_FOUND, "商品不存在");
         validateType(req.itemType());
-        if ("GAME_CARD".equals(item.itemType) && !"GAME_CARD".equals(req.itemType())) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "游戏卡是比赛入场凭证，不能修改类型");
+        if (!item.itemType.equals(req.itemType()) && (isStoreCard(item.itemType) || isStoreCard(req.itemType()))) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "酒卡和游戏卡不能与其他商品类型互相转换");
         }
         if ("GAME_CARD".equals(item.itemType) && req.sellStatus() != null && req.sellStatus() != 1) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "游戏卡是比赛入场凭证，不能停用");
@@ -197,6 +200,10 @@ public class CatalogService {
             e.expireDays = c.expireDays();
             componentMapper.insert(e);
         }
+    }
+
+    private boolean isStoreCard(String type) {
+        return "GAME_CARD".equals(type) || "DRINK_CARD".equals(type);
     }
 
     private void validateType(String type) {

@@ -40,8 +40,11 @@ function friendlySpec(raw:any) {
 const visibleCategories = computed(() => categories.value.filter(c => c.status === 1))
 const productItems = computed(() => items.value.filter(i => i.itemType !== 'DRINK_CARD' && i.itemType !== 'TICKET'))
 const filtered = computed(() => productItems.value.filter(i => activeCat.value === null || Number(i.categoryId) === activeCat.value).sort((a,b)=>(a.sort||0)-(b.sort||0)||a.id-b.id))
-const drinkCard = computed(() => items.value.find(i => i.itemType === 'DRINK_CARD'))
-const drinkCards = computed(() => items.value.filter(i => i.itemType === 'DRINK_CARD' && i.sellStatus === 1))
+const drinkCard = computed(() => items.value.find(i => i.itemType === 'DRINK_CARD' && i.isCore === 1))
+const settlementCard = computed(() => {
+  const cards = items.value.filter(i => i.itemType === 'DRINK_CARD' && i.isCore === 1 && i.sellStatus === 1)
+  return cards.length === 1 ? cards[0] : null
+})
 const currencyItems = computed(() => items.value.filter(i => ['GAME_CARD','DRINK_CARD','PRODUCT','PACKAGE'].includes(i.itemType)))
 const itemName = (id:number) => items.value.find(i=>i.id===id)?.name || String(id)
 function money(c:any){ return c === null || c === undefined || c === '' ? '—' : '¥' + (Number(c)/100).toFixed(2) }
@@ -60,25 +63,26 @@ function openItem(i?: any) {
   const sku = i?.skus?.[0]
   productSkus.value = i?.itemType === 'PRODUCT' && i?.skus?.length
     ? i.skus.map((s:any) => ({ skuCode:s.skuCode || '', specText:friendlySpec(s.specsJson), cardPrice:formatCardPrice(s.unitsPrice), drinkCardItemId:s.drinkCardItemId ?? null }))
-    : [{ skuCode:'', specText:'', cardPrice:'', drinkCardItemId:drinkCards.value[0]?.id ?? null }]
-  itemForm.value = i ? { categoryId:i.categoryId ?? null, itemType:i.itemType, name:i.name, description:i.description || '', iconUrl:i.iconUrl || '', skuCode:sku?.skuCode || '', specsJson:sku?.specsJson || '', cashYuan: sku?.cashPriceCent != null ? (sku.cashPriceCent/100).toFixed(2) : '', unitsPrice: sku?.unitsPrice ?? '', drinkCardItemId:sku?.drinkCardItemId ?? drinkCards.value[0]?.id ?? null, sellStatus:i.sellStatus ?? 1, sort:i.sort ?? 0, components:(i.components||[]).map((c:any)=>({...c})), optionGroups:(i.optionGroups||[]).map((g:any)=>({...g, values:(g.values||[]).join('\n')})) } : { categoryId:activeCat.value, itemType:'PRODUCT', name:'', description:'', iconUrl:'', skuCode:'', specsJson:'', cashYuan:'', unitsPrice:'', drinkCardItemId:drinkCards.value[0]?.id ?? null, sellStatus:1, sort:(items.value.length+1)*10, components:[], optionGroups:[] }
+    : [{ skuCode:'', specText:'', cardPrice:'', drinkCardItemId:settlementCard.value?.id ?? null }]
+  itemForm.value = i ? { categoryId:i.categoryId ?? null, itemType:i.itemType, name:i.name, description:i.description || '', iconUrl:i.iconUrl || '', skuCode:sku?.skuCode || '', specsJson:sku?.specsJson || '', cashYuan: sku?.cashPriceCent != null ? (sku.cashPriceCent/100).toFixed(2) : '', unitsPrice: sku?.unitsPrice ?? '', drinkCardItemId:sku?.drinkCardItemId ?? settlementCard.value?.id ?? null, sellStatus:i.sellStatus ?? 1, sort:i.sort ?? 0, components:(i.components||[]).map((c:any)=>({...c})), optionGroups:(i.optionGroups||[]).map((g:any)=>({...g, values:(g.values||[]).join('\n')})) } : { categoryId:activeCat.value, itemType:'PRODUCT', name:'', description:'', iconUrl:'', skuCode:'', specsJson:'', cashYuan:'', unitsPrice:'', drinkCardItemId:settlementCard.value?.id ?? null, sellStatus:1, sort:(items.value.length+1)*10, components:[], optionGroups:[] }
   itemModal.value = true
 }
 async function saveItem() {
   if (!itemForm.value.name.trim()) { err.value='请输入商品名称'; return }
   try {
     if (itemForm.value.itemType === 'PRODUCT') {
+      if (!settlementCard.value) { err.value='请先核对本店的核心酒卡配置'; return }
       const invalidCardPrice = productSkus.value.some(s => {
         const price = Number(s.cardPrice)
-        return !Number.isFinite(price) || price <= 0 || Math.abs(price * 2 - Math.round(price * 2)) > 1e-9 || !s.drinkCardItemId
+        return !Number.isFinite(price) || price <= 0 || Math.abs(price * 2 - Math.round(price * 2)) > 1e-9
       })
       if (!productSkus.value.length || invalidCardPrice) {
-        err.value='饮品每个规格都须填写 0.5 张为单位的酒卡价，并选择结算酒卡'; return
+        err.value='饮品每个规格都须填写 0.5 张为单位的酒卡价'; return
       }
     }
     const hasSku = itemForm.value.itemType === 'PACKAGE' || itemForm.value.cashYuan !== '' || itemForm.value.unitsPrice !== ''
     const skus = itemForm.value.itemType === 'PRODUCT'
-      ? productSkus.value.map((s,idx) => ({ skuCode:s.skuCode.trim() || `SKU-${editingItem.value?.id || 'NEW'}-${idx+1}`, specsJson:s.specText?.trim() ? JSON.stringify(s.specText.trim()) : null, cashPriceCent:null, unitsPrice:Math.round(Number(s.cardPrice) * 1000), drinkCardItemId:Number(s.drinkCardItemId) }))
+      ? productSkus.value.map((s,idx) => ({ skuCode:s.skuCode.trim() || `SKU-${editingItem.value?.id || 'NEW'}-${idx+1}`, specsJson:s.specText?.trim() ? JSON.stringify(s.specText.trim()) : null, cashPriceCent:null, unitsPrice:Math.round(Number(s.cardPrice) * 1000), drinkCardItemId:settlementCard.value.id }))
       : hasSku ? [{ skuCode:itemForm.value.skuCode || 'SKU-'+(editingItem.value?.id || 'NEW'), specsJson:itemForm.value.specsJson || null, cashPriceCent: itemForm.value.cashYuan === '' ? null : Math.round(Number(itemForm.value.cashYuan)*100), unitsPrice: itemForm.value.unitsPrice === '' ? null : Number(itemForm.value.unitsPrice), drinkCardItemId:null }] : []
     const body:any = { categoryId:itemForm.value.categoryId || null, itemType:itemForm.value.itemType, name:itemForm.value.name, description:itemForm.value.description, iconUrl:itemForm.value.iconUrl, sellStatus:Number(itemForm.value.sellStatus), sort:Number(itemForm.value.sort)||0, skus, components:itemForm.value.itemType==='PACKAGE' ? itemForm.value.components : [] }
     body.optionGroups = (itemForm.value.optionGroups||[]).map((g:any)=>({name:g.name,selectionType:Number(g.selectionType)||1,sort:Number(g.sort)||0,values:String(g.values||'').split('\n').map((v:string)=>v.trim()).filter(Boolean)}))
@@ -94,7 +98,7 @@ async function move(i:any, delta:number) {
 }
 function addSpec(){ itemForm.value.optionGroups.push({name:'',selectionType:1,values:'',sort:(itemForm.value.optionGroups.length+1)*10}) }
 function removeSpec(i:number){ itemForm.value.optionGroups.splice(i,1) }
-function addProductSku(){ productSkus.value.push({skuCode:'',specText:'',cardPrice:'',drinkCardItemId:drinkCards.value[0]?.id ?? null}) }
+function addProductSku(){ productSkus.value.push({skuCode:'',specText:'',cardPrice:'',drinkCardItemId:settlementCard.value?.id ?? null}) }
 function removeProductSku(i:number){ productSkus.value.splice(i,1) }
 function addComponent() { itemForm.value.components.push({ compItemId:currencyItems.value[0]?.id || null, compType:currencyItems.value[0]?.itemType === 'GAME_CARD' ? 'GAME_CARD' : (currencyItems.value[0]?.itemType || 'DRINK_CARD'), quantity:1, expireDays:30 }) }
 function removeComponent(i:number){ itemForm.value.components.splice(i,1) }
@@ -147,11 +151,11 @@ onMounted(async()=>{ const cached=readCatalogCache(); if(cached) load(); else aw
 
     <div v-if="itemModal" class="st-modal-bg" @click.self="itemModal=false"><div class="st-modal wide"><div class="st-panel-head"><h2>{{ editingItem?'编辑商品':'新增商品' }}</h2><button class="st-btn ghost sm" @click="itemModal=false">关闭</button></div>
       <p v-if="err" class="st-notice red" style="margin-bottom:10px">{{ err }}</p><p v-if="msg" class="st-notice green" style="margin-bottom:10px">{{ msg }}</p>
-      <div class="form-grid"><div class="form-row"><label>所属品类</label><select v-model.number="itemForm.categoryId" class="st-select"><option :value="null">未分类</option><option v-for="c in visibleCategories" :key="c.id" :value="c.id">{{ c.name }}</option></select></div><div class="form-row"><label>商品类型</label><select v-model="itemForm.itemType" class="st-select" :disabled="editingItem?.itemType==='GAME_CARD'"><option value="PRODUCT">普通商品</option><option value="GAME_CARD">游戏卡</option><option value="DRINK_CARD">酒卡</option><option value="PACKAGE">套餐</option></select></div></div>
+      <div class="form-grid"><div class="form-row"><label>所属品类</label><select v-model.number="itemForm.categoryId" class="st-select"><option :value="null">未分类</option><option v-for="c in visibleCategories" :key="c.id" :value="c.id">{{ c.name }}</option></select></div><div class="form-row"><label>商品类型</label><select v-model="itemForm.itemType" class="st-select" :disabled="['GAME_CARD','DRINK_CARD'].includes(editingItem?.itemType)"><option value="PRODUCT">普通商品</option><option v-if="editingItem?.itemType==='GAME_CARD'" value="GAME_CARD">游戏卡</option><option v-if="editingItem?.itemType==='DRINK_CARD'" value="DRINK_CARD">酒卡</option><option value="PACKAGE">套餐</option></select></div></div>
       <div class="form-row"><label>商品名称</label><input v-model="itemForm.name" class="st-input" maxlength="40" placeholder="商品名称"/></div>
       <div class="form-row"><label>商品简介</label><textarea v-model="itemForm.description" class="st-input" maxlength="120" placeholder="商品简介" style="height:60px;width:100%;padding:8px"/></div>
       <div v-if="editingItem?.itemType==='GAME_CARD'" class="st-tiny" style="margin-bottom:8px">游戏卡是比赛入场凭证，不能修改类型或停用。</div>
-      <div v-if="itemForm.itemType==='PRODUCT'" class="st-panel inner"><div class="st-panel-head"><b>饮品规格与酒卡价</b><button class="st-btn ghost sm" @click="addProductSku">+ 新增规格</button></div><div class="st-tiny">按张填写酒卡价（0.5 张一档）；每个规格单独设价，编辑时会保留全部规格。</div><div v-for="(s,idx) in productSkus" :key="idx" class="product-sku"><div class="st-panel-head"><b>规格 {{ idx+1 }}</b><button class="st-btn link danger-text" @click="removeProductSku(idx)">删除规格</button></div><div class="form-grid"><div class="form-row"><label>规格编码（选填）</label><input v-model="s.skuCode" class="st-input" maxlength="40" placeholder="可留空"/><div class="st-tiny" style="margin-top:4px">内部识别用，例如 WATER-500ML；留空会自动生成，不展示给顾客。</div></div><div class="form-row"><label>规格说明（选填）</label><input v-model="s.specText" class="st-input" maxlength="60" placeholder="如：大杯"/><div class="st-tiny" style="margin-top:4px">如大杯 / 500ml / 整瓶；顾客点单时显示这段文字，留空显示“标准规格”。</div></div><div class="form-row"><label>每件酒卡价（张）</label><input v-model="s.cardPrice" class="st-input" type="number" min="0.5" step="0.5" placeholder="例如 1 或 1.5"/><div class="st-tiny" style="margin-top:4px">按张填写，每次加 0.5 张；顾客点单时按此扣减。</div></div><div class="form-row"><label>结算酒卡</label><select v-model.number="s.drinkCardItemId" class="st-select"><option :value="null">请选择酒卡</option><option v-for="card in drinkCards" :key="card.id" :value="card.id">{{ card.name }} · ID {{ card.id }}</option></select></div></div></div></div>
+      <div v-if="itemForm.itemType==='PRODUCT'" class="st-panel inner"><div class="st-panel-head"><b>饮品规格与酒卡价</b><button class="st-btn ghost sm" @click="addProductSku">+ 新增规格</button></div><div class="st-tiny">按张填写酒卡价（0.5 张一档）；每个规格单独设价，编辑时会保留全部规格。</div><div v-for="(s,idx) in productSkus" :key="idx" class="product-sku"><div class="st-panel-head"><b>规格 {{ idx+1 }}</b><button class="st-btn link danger-text" @click="removeProductSku(idx)">删除规格</button></div><div class="form-grid"><div class="form-row"><label>规格编码（选填）</label><input v-model="s.skuCode" class="st-input" maxlength="40" placeholder="可留空"/><div class="st-tiny" style="margin-top:4px">内部识别用，例如 WATER-500ML；留空会自动生成，不展示给顾客。</div></div><div class="form-row"><label>规格说明（选填）</label><input v-model="s.specText" class="st-input" maxlength="60" placeholder="如：大杯"/><div class="st-tiny" style="margin-top:4px">如大杯 / 500ml / 整瓶；顾客点单时显示这段文字，留空显示“标准规格”。</div></div><div class="form-row"><label>每件酒卡价（张）</label><input v-model="s.cardPrice" class="st-input" type="number" min="0.5" step="0.5" placeholder="例如 1 或 1.5"/><div class="st-tiny" style="margin-top:4px">按张填写，每次加 0.5 张；顾客点单时按此扣减。</div></div><div class="form-row"><label>结算酒卡</label><span>{{ settlementCard ? '酒卡' : '请核对本店的核心酒卡配置' }}</span></div></div></div></div>
       <div v-if="itemForm.itemType!=='PRODUCT'" class="form-grid"><div class="form-row"><label>现金售价（元）</label><input v-model="itemForm.cashYuan" class="st-input" type="number" placeholder="套餐使用；饮品禁止现金价"/></div><div class="form-row"><label>每件酒卡价（Units）</label><input v-model="itemForm.unitsPrice" class="st-input" type="number" min="1" step="1" placeholder="1000=1 张"/></div></div>
       <div class="form-grid"><div class="form-row"><label>商品图片</label><div class="st-inline"><input v-model="itemForm.iconUrl" class="st-input" placeholder="图片 URL 或上传"/><button class="st-btn ghost sm" :disabled="uploadBusy" @click="chooseUpload('item')">{{ uploadBusy ? '上传中…' : '上传' }}</button><img v-if="itemForm.iconUrl" class="item-image-preview" :src="itemForm.iconUrl" alt="商品图片预览"/></div><div class="st-tiny" style="margin-top:4px">支持 PNG / JPEG / WebP，最大 5MB；上传后会在这里显示缩略图。</div></div><div class="form-row"><label>排序</label><input v-model.number="itemForm.sort" class="st-input" type="number"/></div></div>
       <div class="st-inline" style="margin:8px 0"><label class="st-tiny"><input v-model="itemForm.sellStatus" type="checkbox" :true-value="1" :false-value="0" :disabled="editingItem?.itemType==='GAME_CARD'"/> {{ editingItem?.itemType==='GAME_CARD' ? '入场凭证始终启用' : '是否售卖' }}</label></div>
