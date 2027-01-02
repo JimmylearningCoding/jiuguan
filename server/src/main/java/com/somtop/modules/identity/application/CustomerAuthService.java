@@ -88,6 +88,9 @@ public class CustomerAuthService {
         if (customer.status == null || customer.status != 1) {
             throw new BusinessException(ErrorCode.FORBIDDEN, "账号已停用");
         }
+        if (Integer.valueOf(1).equals(customer.passwordOnly)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "该账号使用免短信注册，请使用密码登录或联系店员");
+        }
         customerMapper.touchLogin(customer.id);
         bindPlayerWithContext(store, customer);
         playerService.touchCustomerStoreLogin(store.tenantId, store.id, customer.id);
@@ -96,6 +99,33 @@ public class CustomerAuthService {
         }
         return new LoginResult(issueSession(store, customer), null,
                 new CustomerVO(customer.id, customer.phone, customer.nickname, customer.avatarUrl, hasPassword(customer)));
+    }
+
+    @Transactional
+    public SessionResult passwordRegister(Long storeId, String phone, String password, boolean agreed) {
+        if (!agreed) throw new BusinessException(ErrorCode.BAD_REQUEST, "请先阅读并同意用户协议");
+        PasswordPolicy.requireValid(password);
+        StoreEntity store = requireStore(storeId);
+        String reserved = "该手机号无法重复注册，请登录或联系店员";
+        if (customerMapper.phoneReserved(store.tenantId, phone))
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, reserved);
+        CustomerEntity customer = new CustomerEntity();
+        customer.tenantId = store.tenantId;
+        customer.phone = phone;
+        customer.nickname = "顾客" + phone.substring(phone.length() - 4);
+        customer.avatarUrl = "/default-avatar.svg";
+        customer.passwordHash = passwordEncoder.encode(password);
+        customer.registrationCompleted = 1;
+        customer.passwordOnly = 1;
+        customer.status = 1;
+        try {
+            customerMapper.insertPasswordCustomer(customer);
+        } catch (org.springframework.dao.DuplicateKeyException conflict) {
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, reserved);
+        }
+        bindPlayerWithContext(store, customer);
+        playerService.touchCustomerStoreLogin(store.tenantId, store.id, customer.id);
+        return issueSession(store, customer);
     }
 
     public LoginResult passwordLogin(Long storeId, String phone, String password) {
@@ -307,8 +337,36 @@ public class CustomerAuthService {
         playerService.ensureCustomerPlayer(principal.tenantId(), principal.storeId(), customer.id, customer.phone, customer.nickname, customer.avatarUrl);
         return Map.of("id", customer.id, "phone", customer.phone, "nickname", customer.nickname,
                 "avatarUrl", customer.avatarUrl == null ? "" : customer.avatarUrl,
+                "phoneVerificationRequired", Integer.valueOf(1).equals(customer.passwordOnly),
                 "passwordSet", hasPassword(customer),
                 "audience", "customer", "tenantId", customer.tenantId, "storeId", principal.storeId());
+    }
+
+    private CustomerEntity pendingCustomer(JwtUser user) {
+        if (user == null || !"customer".equals(user.audience()))
+            throw new BusinessException(ErrorCode.UNAUTHORIZED, "请先登录");
+        CustomerEntity c = customerMapper.selectById(Long.parseLong(user.userId()));
+        if (c == null || !user.tenantId().equals(c.tenantId) || !Integer.valueOf(1).equals(c.status)
+                || !Integer.valueOf(1).equals(c.passwordOnly))
+            throw new BusinessException(ErrorCode.FORBIDDEN, "当前账号无需验证或不可用");
+        return c;
+    }
+
+    public String sendConfirmation(JwtUser user, Long storeId, String phone) {
+        CustomerEntity c = pendingCustomer(user);
+        if (!user.storeId().equals(storeId) || !c.phone.equals(phone))
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "门店或手机号已变化，请刷新");
+        return smsCodeService.sendConfirmation(c.tenantId, c.id, c.phone);
+    }
+
+    public void confirmPhone(JwtUser user, String password, String code) {
+        CustomerEntity c = pendingCustomer(user);
+        if (!smsCodeService.verifyConfirmation(c.tenantId, c.id, c.phone, code))
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "短信验证码错误或已过期");
+        if (!passwordEncoder.matches(password, c.passwordHash))
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "登录密码错误，请重新获取验证码");
+        if (customerMapper.confirmPhone(c) != 1)
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "账号已变化，请刷新后重试");
     }
 
     private StoreEntity requireStore(Long storeId) {

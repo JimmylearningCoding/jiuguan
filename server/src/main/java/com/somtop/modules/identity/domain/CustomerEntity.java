@@ -15,6 +15,7 @@ public class CustomerEntity {
     public String avatarUrl;
     public String passwordHash;
     public Integer registrationCompleted;
+    public Integer passwordOnly;
     public Integer status;
     public LocalDateTime lastLoginAt;
 }

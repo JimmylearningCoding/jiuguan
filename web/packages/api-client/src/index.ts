@@ -135,14 +135,27 @@ export async function customerPasswordLogin(storeId: number, phone: string, pass
   return res.data
 }
 
+export async function customerPasswordRegister(storeId: number, phone: string, password: string, captchaId: string, captchaCode: string, agreedToTerms: boolean) {
+  const res = await http.post<ApiResult<{ accessToken: string; expiresIn: number; customer: unknown }>>('/v1/customer/auth/password-register', { storeId, phone, password, captchaId, captchaCode, agreedToTerms })
+  if (res.code !== 0) throw new Error(res.message)
+  sessionStorage.setItem('somtop.accessToken', res.data.accessToken)
+  return res.data
+}
+
 export async function customerSetPassword(password: string) {
   const res = await http.post<ApiResult<{ passwordSet: boolean }>>('/v1/customer/auth/password', { password })
   if (res.code !== 0) throw new Error(res.message)
   return res.data
 }
 
-export async function customerSms(storeId: number, phone: string) {
-  const res = await http.post<ApiResult<{ sent: boolean; debugCode?: string }>>('/v1/customer/auth/sms', { storeId, phone })
+export async function customerCaptcha(storeId: number, phone: string) {
+  const res = await http.post<ApiResult<{ id: string; image: string }>>('/v1/customer/auth/sms/captcha', { storeId, phone })
+  if (res.code !== 0 || !res.data) throw new Error(res.message || '图形验证码加载失败')
+  return res.data
+}
+
+export async function customerSms(storeId: number, phone: string, captchaId: string, captchaCode: string, confirmation = false) {
+  const res = await http.post<ApiResult<{ sent: boolean; debugCode?: string }>>(confirmation ? '/v1/customer/me/phone/sms' : '/v1/customer/auth/sms', { storeId, phone, captchaId, captchaCode })
   if (res.code !== 0) throw new Error(res.message)
   return res.data
 }

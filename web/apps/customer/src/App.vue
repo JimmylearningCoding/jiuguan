@@ -2,12 +2,12 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import CardHistory from './CardHistory.vue'
 import ActivityPosters from './ActivityPosters.vue'
-import { customerAvatarUpload, customerLogin, customerLogout, customerMe, customerPasswordLogin, customerProfileAvatarUpload, customerRefresh, customerRegister, customerSetPassword, customerSms, customerStores, customerSwitchStore, http, newUuid, type ApiResult } from '@somtop/api-client'
+import { customerAvatarUpload, customerLogin, customerLogout, customerMe, customerPasswordLogin, customerPasswordRegister, customerProfileAvatarUpload, customerRefresh, customerRegister, customerSetPassword, customerCaptcha, customerSms, customerStores, customerSwitchStore, http, newUuid, type ApiResult } from '@somtop/api-client'
 
 const token = ref(sessionStorage.getItem('somtop.accessToken') || '')
 const phone = ref('')
 const code = ref('')
-const loginMode = ref<'sms' | 'password'>('sms')
+const loginMode = ref<'sms' | 'password' | 'register'>('sms')
 const password = ref('')
 const PASSWORD_RULE = '密码须为 8-32 位，同时包含大写字母、小写字母和数字，不能包含空格'
 function validPassword(value: string) { return /^(?=.*[A-Z])(?=.*[a-z])(?=.*[0-9])\S{8,32}$/.test(value || '') }
@@ -28,6 +28,7 @@ const privacyAccepted = ref(localStorage.getItem('somtop.customer.privacy') === 
 const loginOpen = ref(false)
 const publicLoading = ref(false)
 const registrationOpen = ref(false)
+const passwordProfile = ref(false)
 const registrationToken = ref('')
 const regNickname = ref('')
 const regPassword = ref('')
@@ -378,27 +379,107 @@ function rejectPrivacy() {
   privacyAccepted.value = false; privacyOpen.value = false
   error.value = '同意隐私提示后才能使用手机号登录'
 }
-function startSmsCountdown() {
-  smsSeconds.value = 60
+const captcha = ref<{id:string; image:string} | null>(null)
+const pictureCode = ref('')
+const smsBusy = ref(false)
+const confirmingPhone = ref(false)
+const confirmPassword = ref('')
+const confirmCode = ref('')
+const confirmBusy = ref(false)
+watch([tab, token, storeId, battleOpen], () => { confirmingPhone.value = false })
+watch(confirmingPhone, () => {
+  confirmPassword.value = ''; confirmCode.value = ''; debugCode.value = ''; resetPicture()
+})
+async function verifyMyPhone() {
+  if (confirmBusy.value) return
+  if (!confirmPassword.value || !/^\d{6}$/.test(confirmCode.value)) {
+    error.value = '请输入当前登录密码和 6 位短信验证码'; return
+  }
+  confirmBusy.value = true
+  error.value = ''
+  try {
+    const result = await http.post<ApiResult<{verified:boolean}>>('/v1/customer/me/phone/confirm',
+      { password: confirmPassword.value, code: confirmCode.value })
+    if (result.code !== 0 || !result.data.verified) throw new Error(result.message)
+    me.value.phoneVerificationRequired = false
+    confirmingPhone.value = false
+    ok('手机号已验证，可以使用短信登录了')
+  } catch (e) { fail(e) } finally { confirmBusy.value = false }
+}
+const challengePhone = computed(() => confirmingPhone.value ? me.value?.phone : phone.value)
+function resetPicture() {
+  captcha.value = null
+  pictureCode.value = ''
+}
+const pictureInput = ref<HTMLInputElement | null>(null)
+watch(captcha, value => { if (value) pictureInput.value?.focus() }, { flush: 'post' })
+function cancelCaptcha() {
+  if (smsBusy.value) return
+  resetPicture()
+  error.value = ''
+}
+watch([phone, storeId, loginMode, loginOpen], () => { resetPicture(); code.value = ''; debugCode.value = '' })
+function startSmsCountdown(seconds = 60) {
+  const until = Date.now() + seconds * 1000
+  smsSeconds.value = seconds
   if (smsTimer) clearInterval(smsTimer)
   smsTimer = setInterval(() => {
-    smsSeconds.value--
-    if (smsSeconds.value <= 0 && smsTimer) { clearInterval(smsTimer); smsTimer = undefined }
+    smsSeconds.value = Math.max(0, Math.ceil((until - Date.now()) / 1000))
+    if (!smsSeconds.value && smsTimer) { clearInterval(smsTimer); smsTimer = undefined }
   }, 1000)
 }
-async function sendCode() {
+async function loadPicture() {
+  pictureCode.value = ''
+  const store = storeId.value, mobile = challengePhone.value, mode = loginMode.value, confirming = confirmingPhone.value
+  const result = await customerCaptcha(store, mobile)
+  if ((loginOpen.value || confirming) && confirming === confirmingPhone.value && store === storeId.value && mobile === challengePhone.value && loginMode.value === mode) captcha.value = result
+}
+async function sendCode(refresh = false) {
+  const confirming = confirmingPhone.value
+  const registering = !confirming && loginMode.value === 'register'
+  if ((!registering && smsSeconds.value > 0) || smsBusy.value) return
   error.value = ''
-  if (!privacyAccepted.value) { privacyOpen.value = true; return }
+  if (!confirming && !privacyAccepted.value) { privacyOpen.value = true; return }
   if (!storeId.value) { error.value = '请选择门店'; return }
-  if (!/^1\d{10}$/.test(phone.value)) { error.value = '请输入正确的 11 位手机号'; return }
-  if (smsSeconds.value > 0) return
+  if (!/^1\d{10}$/.test(challengePhone.value)) { error.value = '请输入正确的 11 位手机号'; return }
+  if (registering) {
+    if (!validPassword(regPassword.value)) { error.value = PASSWORD_RULE; return }
+    if (regPassword.value !== regPasswordConfirm.value) { error.value = '两次输入的密码不一致'; return }
+    if (!regAgreed.value) { error.value = '请先阅读并同意用户协议'; return }
+  }
+  smsBusy.value = true
+  const challenge = refresh ? null : captcha.value
   try {
     ensureOnline()
-    const r: any = await customerSms(storeId.value, phone.value)
-    debugCode.value = r.debugCode || ''
+    if (!challenge) { await loadPicture(); return }
+    if (!/^\d{4}$/.test(pictureCode.value)) { error.value = '请先输入图片中的 4 位数字'; return }
+    if (registering) {
+      await customerPasswordRegister(storeId.value, phone.value, regPassword.value, challenge.id, pictureCode.value, regAgreed.value)
+      resetPicture()
+      regPassword.value = ''; regPasswordConfirm.value = ''; regAgreed.value = false
+      loginMode.value = 'password'
+      // The password account already has an authenticated session. Collect its
+      // profile before booting the home page or following a scanned table link.
+      passwordProfile.value = true
+      registrationToken.value = ''
+      regNickname.value = ''; regError.value = ''
+      regAvatarUrl.value = ''; regAvatarPreview.value = '/default-avatar.svg'
+      loginOpen.value = false; registrationOpen.value = true
+      return
+    }
+    const r = await customerSms(storeId.value, challengePhone.value, challenge.id, pictureCode.value, confirming)
+    resetPicture()
+    debugCode.value = r?.debugCode || ''
     startSmsCountdown()
-    ok('验证码已发送，5 分钟内有效')
-  } catch (e) { fail(e, true) }
+    ok('短信验证码已发送，5 分钟内有效')
+  } catch (e) {
+    fail(e, true)
+    const wait = error.value.match(/请 (\d+) 秒后重发短信验证码/)
+    if (wait) { resetPicture(); startSmsCountdown(Number(wait[1])) }
+    else if (challenge && (e as any)?.response?.status === 400) {
+      try { await loadPicture() } catch (err) { resetPicture(); fail(err, true) }
+    } else resetPicture()
+  } finally { smsBusy.value = false }
 }
 async function doLogin() {
   error.value = ''
@@ -432,15 +513,21 @@ async function doPasswordLogin() {
   try {
     ensureOnline()
     await customerPasswordLogin(storeId.value, phone.value, password.value)
+    await finishPasswordLogin()
+  } catch (e) { fail(e, true) } finally { loading.value = false }
+}
+
+async function finishPasswordLogin() {
     token.value = sessionStorage.getItem('somtop.accessToken') || ''
     localStorage.setItem('somtop.customer.storeId', String(storeId.value))
     password.value = ''; code.value = ''; debugCode.value = ''
     await boot()
     loginOpen.value = false
-  } catch (e) { fail(e, true) } finally { loading.value = false }
 }
 
-function switchLoginMode(next: 'sms' | 'password') {
+function switchLoginMode(next: 'sms' | 'password' | 'register') {
+  if (smsBusy.value || loading.value || next === loginMode.value) return
+  password.value = ''; regPassword.value = ''; regPasswordConfirm.value = ''; regAgreed.value = false
   loginMode.value = next
   error.value = ''
   debugCode.value = ''
@@ -528,7 +615,12 @@ async function confirmCrop() {
     const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.9))
     if (!blob) throw new Error('头像处理失败')
     const file = new File([blob], 'avatar.jpg', { type: 'image/jpeg' })
-    if (registrationOpen.value) {
+    if (passwordProfile.value) {
+      const uploaded: any = await customerProfileAvatarUpload(file)
+      regAvatarUrl.value = uploaded.url
+      if (regAvatarPreview.value.startsWith('blob:')) URL.revokeObjectURL(regAvatarPreview.value)
+      regAvatarPreview.value = URL.createObjectURL(file)
+    } else if (registrationOpen.value) {
       const uploaded: any = await customerAvatarUpload(file, registrationToken.value)
       regAvatarUrl.value = uploaded.url
       if (regAvatarPreview.value.startsWith('blob:')) URL.revokeObjectURL(regAvatarPreview.value)
@@ -546,8 +638,20 @@ async function confirmCrop() {
   } finally { cropUploading.value = false }
 }
 
-function backToLogin() {
+function closeRegistration() {
+  if (regAvatarPreview.value.startsWith('blob:')) URL.revokeObjectURL(regAvatarPreview.value)
+  regAvatarPreview.value = ''; regAvatarUrl.value = ''
+  passwordProfile.value = false
   registrationOpen.value = false; registrationToken.value = ''
+}
+
+async function backToLogin() {
+  if (passwordProfile.value) {
+    closeRegistration()
+    await finishPasswordLogin()
+    return
+  }
+  closeRegistration()
   loginOpen.value = true
 }
 
@@ -555,6 +659,22 @@ async function submitRegistration() {
   if (regSubmitting.value) return
   regError.value = ''
   if (!regNickname.value.trim()) { regError.value = '请设置昵称'; return }
+  if (passwordProfile.value) {
+    regSubmitting.value = true
+    try {
+      ensureOnline()
+      const result = await http.patch<ApiResult<unknown>>('/v1/customer/profile', {
+        nickname: regNickname.value.trim(), avatarUrl: regAvatarUrl.value || '/default-avatar.svg'
+      })
+      if (result.code !== 0) throw new Error(result.message)
+      closeRegistration()
+      await finishPasswordLogin()
+      ok('会员资料已保存')
+    } catch (e) {
+      regError.value = (e as any)?.message || '资料保存失败，请重试'
+    } finally { regSubmitting.value = false }
+    return
+  }
   if (!validPassword(regPassword.value)) { regError.value = PASSWORD_RULE; return }
   if (regPassword.value !== regPasswordConfirm.value) { regError.value = '两次输入的密码不一致'; return }
   if (!regAgreed.value) { regError.value = '请先阅读并同意用户协议'; return }
@@ -564,7 +684,7 @@ async function submitRegistration() {
     await customerRegister(registrationToken.value, regNickname.value.trim(), regAvatarUrl.value || '/default-avatar.svg', true, regPassword.value)
     token.value = sessionStorage.getItem('somtop.accessToken') || ''
     localStorage.setItem('somtop.customer.storeId', String(storeId.value))
-    registrationOpen.value = false; registrationToken.value = ''
+    closeRegistration()
     regPassword.value = ''; regPasswordConfirm.value = ''
     code.value = ''; debugCode.value = ''
     await boot(); ok('注册成功，欢迎加入')
@@ -1404,6 +1524,7 @@ onMounted(async () => {
   } catch (e) { fail(e) }
 })
 onBeforeUnmount(() => {
+  if (regAvatarPreview.value.startsWith('blob:')) URL.revokeObjectURL(regAvatarPreview.value)
   stopOnlinePaymentPolling()
   if (seatClockTimer) clearInterval(seatClockTimer)
   if (currentSeatTimer) clearInterval(currentSeatTimer)
@@ -1493,6 +1614,21 @@ onBeforeUnmount(() => {
       <p v-if="!menuPackages.length" class="c-empty">本场暂无可购买的套餐，请联系荷官。</p>
     </div></div>
 
+    <div v-if="(loginOpen || confirmingPhone) && captcha" class="privacy-bg captcha-layer" @click.self="cancelCaptcha" @keydown.esc="cancelCaptcha">
+      <form class="captcha-card" role="dialog" aria-modal="true" aria-labelledby="captcha-heading" @submit.prevent="sendCode()">
+        <h2 id="captcha-heading">图形验证</h2>
+        <p>请输入图中 4 位数字，{{ !confirmingPhone && loginMode==='register' ? '验证后注册并登录' : '验证后发送短信' }}</p>
+        <button type="button" class="picture-code" aria-label="换一张图形验证码" :disabled="smsBusy" @click="sendCode(true)">
+          <img :src="captcha.image" alt="图形验证码" /><span>换一张</span>
+        </button>
+        <input ref="pictureInput" v-model="pictureCode" inputmode="numeric" autocomplete="off" maxlength="4" aria-label="图形验证码" placeholder="输入 4 位数字" />
+        <p v-if="error" class="captcha-error" role="alert">{{ error }}</p>
+        <div class="captcha-actions">
+          <button type="button" class="c-primary ghost" :disabled="smsBusy" @click="cancelCaptcha">取消</button>
+          <button type="submit" class="c-primary" :disabled="smsBusy || pictureCode.length!==4">{{ smsBusy ? '请稍候…' : !confirmingPhone && loginMode==='register' ? '验证并注册' : '验证并发送' }}</button>
+        </div>
+      </form>
+    </div>
   <div v-if="!token && !battleOpen" class="c-login c-public">
     <div class="c-hero"><img src="/sr-hero.jpg" :alt="brandName" /><button class="store-pill" @click="storeModal=true">{{ currentStore.name || '选择门店' }} ⇄</button></div>
     <p v-if="!online" class="c-offline" role="status">网络已断开：数据可能过期，登录与写操作已暂停。</p>
@@ -1509,16 +1645,19 @@ onBeforeUnmount(() => {
     <nav class="c-bottom"><button class="on" @click="loadPublicHome().catch(fail)"><i>⌂</i>首页</button><button @click="openLogin"><i>♛</i>荣誉榜</button><button @click="openLogin"><i>◈</i>段位</button><button @click="openLogin"><i>▤</i>服务</button><button @click="openLogin"><i>◉</i>我的</button></nav>
     <div v-if="registrationOpen" class="privacy-bg"><div class="register-card">
       <div class="register-head"><div><div class="st-kicker">WELCOME TO {{ brandName }}</div><h2>完善会员资料</h2></div><button class="register-close" type="button" :disabled="regSubmitting" @click="backToLogin">×</button></div>
-      <p class="register-desc">首次登录需要设置昵称和登录密码；头像可上传，不上传将使用默认头像。</p>
+      <p v-if="passwordProfile" class="register-desc">注册成功。设置昵称和头像，方便同桌玩家认出你。</p>
+      <p v-else class="register-desc">首次登录需要设置昵称和登录密码；头像可上传，不上传将使用默认头像。</p>
       <div class="register-avatar-row"><div class="register-avatar"><img v-if="regAvatarPreview" :src="regAvatarPreview" alt="头像预览" /><span v-else>+</span></div><div><label class="register-upload"><input type="file" accept="image/jpeg,image/png,image/webp" :disabled="regUploading || regSubmitting" @change="onRegistrationAvatar" />{{ regUploading ? '上传中…' : '上传头像（可选）' }}</label><p class="muted">JPG / PNG / WebP，最大 5MB；不选择则使用默认头像</p></div></div>
       <label class="c-field"><span>昵称</span><input v-model="regNickname" maxlength="20" placeholder="起个名字吧" :disabled="regSubmitting" /></label>
-      <label class="c-field"><span>登录密码</span><input v-model="regPassword" type="password" autocomplete="new-password" maxlength="32" placeholder="8-32位，含大小写字母和数字" :disabled="regSubmitting" /></label>
-      <label class="c-field"><span>确认登录密码</span><input v-model="regPasswordConfirm" type="password" autocomplete="new-password" maxlength="32" placeholder="再次输入登录密码" :disabled="regSubmitting" /></label>
-      <p class="muted" style="font-size:10px;margin:-2px 0 8px">密码须为 8-32 位，同时包含大写字母、小写字母和数字，不能包含空格；之后可以用手机号+密码登录，也可以继续使用验证码登录。</p>
-      <label class="register-agree"><input v-model="regAgreed" type="checkbox" :disabled="regSubmitting" /> 阅读并同意<button class="agreement-link" type="button" :disabled="regSubmitting" @click.prevent="agreementOpen=true">《用户协议》</button>与隐私提示</label>
+      <template v-if="!passwordProfile">
+        <label class="c-field"><span>登录密码</span><input v-model="regPassword" type="password" autocomplete="new-password" maxlength="32" placeholder="8-32位，含大小写字母和数字" :disabled="regSubmitting" /></label>
+        <label class="c-field"><span>确认登录密码</span><input v-model="regPasswordConfirm" type="password" autocomplete="new-password" maxlength="32" placeholder="再次输入登录密码" :disabled="regSubmitting" /></label>
+        <p class="muted" style="font-size:10px;margin:-2px 0 8px">密码须为 8-32 位，同时包含大写字母、小写字母和数字，不能包含空格；之后可以用手机号+密码登录，也可以继续使用验证码登录。</p>
+        <label class="register-agree"><input v-model="regAgreed" type="checkbox" :disabled="regSubmitting" /> 阅读并同意<button class="agreement-link" type="button" :disabled="regSubmitting" @click.prevent="agreementOpen=true">《用户协议》</button>与隐私提示</label>
+      </template>
       <p v-if="regError" class="error">{{ regError }}</p>
-      <button class="c-primary" :disabled="regSubmitting || regUploading" @click="submitRegistration">{{ regSubmitting ? '注册中…' : '完成注册' }}</button>
-      <button class="register-back" type="button" :disabled="regSubmitting" @click="backToLogin">返回登录</button>
+      <button class="c-primary" :disabled="regSubmitting || regUploading" @click="submitRegistration">{{ passwordProfile ? (regSubmitting ? '保存中…' : '保存并进入') : (regSubmitting ? '注册中…' : '完成注册') }}</button>
+      <button class="register-back" type="button" :disabled="regSubmitting" @click="backToLogin">{{ passwordProfile ? '使用默认资料进入' : '返回登录' }}</button>
     </div></div>
     <div v-if="agreementOpen" class="agreement-page">
       <header class="agreement-head"><button type="button" @click="agreementOpen=false">‹ 返回</button><b>用户协议</b><span></span></header>
@@ -1547,22 +1686,29 @@ onBeforeUnmount(() => {
       </main>
       <footer class="agreement-footer"><button type="button" class="c-primary" @click="agreementOpen=false; regAgreed=true">已阅读并同意</button></footer>
     </div>
-    <div v-if="loginOpen" class="privacy-bg" @click.self="loginOpen=false"><div class="c-login-card login-modal-card">
+    <div v-if="loginOpen" :inert="!!captcha" class="privacy-bg" @click.self="loginOpen=false"><div class="c-login-card login-modal-card">
       <div class="st-kicker" style="color:#c98287">WELCOME TO {{ brandName }}</div><h1>登录 / 注册</h1><p>加入 {{ brandName }} 俱乐部，开启专属体验</p>
-      <div class="c-seg"><button :class="{on:loginMode==='sms'}" @click="switchLoginMode('sms')">验证码登录</button><button :class="{on:loginMode==='password'}" @click="switchLoginMode('password')">密码登录</button></div>
+      <div class="c-seg three"><button :class="{on:loginMode==='sms'}" @click="switchLoginMode('sms')">验证码登录</button><button :class="{on:loginMode==='password'}" @click="switchLoginMode('password')">密码登录</button><button :class="{on:loginMode==='register'}" @click="switchLoginMode('register')">免短信注册</button></div>
       <div class="c-field"><span>门店</span><select v-model.number="storeId"><option v-for="s in stores" :key="s.id" :value="s.id">{{ s.name }}</option></select></div>
       <div class="c-field"><span>手机号</span><input v-model="phone" inputmode="tel" autocomplete="tel" maxlength="11" placeholder="请输入手机号" /></div>
       <template v-if="loginMode==='sms'">
-        <div class="c-field code"><span>验证码</span><div><input v-model="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="请输入验证码" /><button :disabled="smsSeconds>0" @click="sendCode">{{ smsSeconds>0 ? `${smsSeconds}s 后重发` : '获取验证码' }}</button></div></div>
+        <div class="c-field code"><span>短信验证码</span><div><input v-model="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="请输入短信验证码" /><button :disabled="smsSeconds>0 || smsBusy" @click="sendCode()">{{ smsSeconds>0 ? `${smsSeconds}s 后重发` : smsBusy ? '请稍候…' : '发送短信' }}</button></div></div>
+      </template>
+      <template v-else-if="loginMode==='register'">
+        <p class="privacy">仅限新会员，请核对本人手机号。注册后用密码登录，忘记密码请联系店员。</p>
+        <label class="c-field"><span>设置密码</span><input v-model="regPassword" type="password" autocomplete="new-password" maxlength="32" placeholder="8–32 位，含大小写字母和数字" /></label>
+        <label class="c-field"><span>确认密码</span><input v-model="regPasswordConfirm" type="password" autocomplete="new-password" maxlength="32" placeholder="再次输入密码" /></label>
+        <label class="register-agree"><input v-model="regAgreed" type="checkbox" /> 阅读并同意<button type="button" class="agreement-link" @click.prevent="agreementOpen=true">《用户协议》</button>与隐私提示</label>
       </template>
       <template v-else>
         <div class="c-field"><span>登录密码</span><input v-model="password" type="password" autocomplete="current-password" maxlength="32" placeholder="请输入登录密码" /></div>
       </template>
       <p v-if="debugCode" class="debug">本地联调验证码：{{ debugCode }}</p><p v-if="error" class="error">{{ error }}</p>
       <button v-if="loginMode==='sms'" class="c-primary" :disabled="loading" @click="doLogin">{{ loading ? '登录中…' : '验证码登录' }}</button>
+      <button v-else-if="loginMode==='register'" class="c-primary" :disabled="smsBusy" @click="sendCode()">{{ smsBusy ? '请稍候…' : '注册并登录' }}</button>
       <button v-else class="c-primary" :disabled="loading" @click="doPasswordLogin">{{ loading ? '登录中…' : '密码登录' }}</button>
       <div v-if="loginMode==='sms'" class="privacy">手机号用于短信验证码或密码登录；头像和昵称仅在主动填写后用于会员身份、排行榜与座位信息展示。<button class="privacy-link" @click="privacyOpen=true">查看隐私提示</button></div>
-      <div v-else class="privacy">密码登录仅适用于已设置登录密码的账号；忘记密码请<button class="privacy-link" @click="switchLoginMode('sms')">使用验证码登录</button>后设置。</div>
+      <div v-else-if="loginMode==='password'" class="privacy">忘记密码请联系店员。新会员可选择「免短信注册」。</div>
     </div></div>
     <div v-if="privacyOpen" class="privacy-bg"><div class="privacy-modal"><h2>用户隐私保护提示</h2><p>手机号用于短信验证码或密码登录，头像文件和昵称仅在您主动选择或填写后用于展示会员身份、排行榜与比赛座位信息。请确认并同意后继续使用。</p><div><button class="c-primary ghost" @click="rejectPrivacy">拒绝</button><button class="c-primary" @click="acceptPrivacy">同意</button></div></div></div>
   </div>
@@ -1676,6 +1822,17 @@ onBeforeUnmount(() => {
         <div class="c-title">个人中心</div>
         <div class="store-line">📍 当前门店 <b>{{ currentStore.name || '当前门店' }}</b><button class="privacy-link" @click="storeModal=true">切换门店</button></div>
         <div class="c-card profile-card"><div class="profile-top"><div class="avatar"><img v-if="me?.avatarUrl" :src="me.avatarUrl" alt="头像" /><template v-else>{{ (me?.nickname || '顾').slice(0,1) }}</template></div><div><h3>{{ me?.nickname || '顾客' }}</h3><p class="muted">{{ me?.phone }} · SID {{ myAssets.sid || '—' }}</p></div><span class="tag gold">会员</span></div><div class="c-stats"><div><small>游戏卡</small><b>{{ myAssets.gameCardQty || 0 }} 张</b></div><div><small>酒卡</small><b>{{ ((myAssets.drinkCardUnits || 0) / 1000).toFixed(1) }} 张</b></div><div><small>段位</small><b>{{ rankData.tier?.name || '未定级' }}</b></div></div></div>
+<div v-if="me?.phoneVerificationRequired" class="c-card phone-check" :inert="!!captcha">
+          <div class="c-row"><b>手机号待验证</b><button class="privacy-link" :disabled="smsBusy || confirmBusy" @click="confirmingPhone=!confirmingPhone; error=''">{{ confirmingPhone ? '稍后验证' : '验证手机号' }}</button></div>
+          <p class="muted">收不到短信可先用密码登录，短信恢复后再验证。验证后保留原账号和资产。</p>
+          <template v-if="confirmingPhone">
+            <label class="c-field"><span>当前登录密码</span><input type="password" v-model="confirmPassword" autocomplete="current-password" maxlength="32" placeholder="请输入当前登录密码" /></label>
+            <div class="c-field code"><span>发送至 {{ me.phone }}</span><div><input v-model="confirmCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6 位短信验证码" /><button :disabled="smsSeconds>0 || smsBusy || confirmBusy" @click="sendCode()">{{ smsSeconds>0 ? smsSeconds+'s 后重发' : '发送短信' }}</button></div></div>
+            <p v-if="debugCode" class="debug">本地联调验证码：{{ debugCode }}</p>
+            <button class="c-primary" :disabled="smsBusy || confirmBusy" @click="verifyMyPhone">{{ confirmBusy ? '验证中…' : '确认验证' }}</button>
+          </template>
+        </div>
+
         <div class="profile-entry-grid" aria-label="个人中心功能">
           <button type="button" class="profile-entry" aria-controls="profile-logs" @click="toggleProfileSection('logs')"><span class="profile-entry-suit">♠</span><b>我的流水</b><small>游戏卡与酒卡</small></button>
           <button type="button" class="profile-entry" aria-controls="profile-orders" @click="toggleProfileSection('orders')"><span class="profile-entry-suit red">♥</span><b>我的订单</b><small>{{ orders.length }} 单记录</small></button>
@@ -1843,7 +2000,7 @@ onBeforeUnmount(() => {
         <div class="password-success" role="status" aria-live="polite">
           <div class="password-success-icon" aria-hidden="true">✓</div>
           <h3>{{ passwordWasSet ? '登录密码修改成功' : '登录密码设置成功' }}</h3>
-          <p>下次可以使用手机号和密码登录，也可以继续使用验证码登录。</p>
+          <p>下次可以使用手机号和密码登录。</p>
           <button class="c-primary" @click="finishPasswordSuccess">完成</button>
         </div>
       </template>
@@ -1938,6 +2095,7 @@ onBeforeUnmount(() => {
 
 .package-checkout-bg{z-index:44}.online-payment-bg{z-index:45}.package-checkout-summary{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin:12px 0 4px;padding:12px;border:1px solid #5a4a30;border-radius:10px;background:#1b1510}.package-checkout-summary b{display:block;color:#f4ede1;font-size:15px}.package-checkout-summary small{display:block;color:#b7a58d;font-size:10px;margin-top:5px}.package-checkout-summary strong{color:#f1cf78;font-size:18px;white-space:nowrap}.package-checkout-modal .c-primary{margin-top:10px}
 .online-payment-summary{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:12px 0 4px;color:#e8d6bb}.online-payment-summary span{color:#f1cf78;font-weight:700}.online-payment-state{margin:10px 0 4px;font-size:16px;font-weight:700;color:#f1cf78}.online-payment-success{color:#8fd09c;font-weight:700}.online-payment-modal .c-primary{margin-top:10px}
+.phone-check{margin:12px 0}.phone-check .muted{font-size:12px;line-height:1.6;margin:6px 0}.phone-check .privacy-link{min-height:40px}.phone-check .c-field input{min-width:0}
 </style>
 <style scoped>
 .prompt-overlay{z-index:100;align-items:center;padding:20px;box-sizing:border-box}
@@ -2044,4 +2202,15 @@ button.service-card{appearance:none;cursor:pointer;font:inherit}
 .profile-logout{margin-top:12px}.profile-logout .c-primary{margin-top:0}
 .profile-edit-avatar{display:flex;align-items:center;gap:14px;margin:14px 0 18px}.profile-edit-avatar>div:last-child{min-width:0}.profile-edit-avatar .register-upload{max-width:100%;text-align:center}.profile-edit-avatar .register-upload:has(input:disabled){opacity:.55;cursor:not-allowed}
 @media(max-width:380px){.profile-entry-grid{gap:8px}.profile-entry{padding-left:40px}.profile-entry-suit{left:11px}.profile-edit-avatar{gap:10px}.profile-edit-avatar .register-avatar{width:64px;height:64px;flex-basis:64px}.profile-edit-avatar .register-upload{padding:0 10px;font-size:11px}}
+.privacy-bg.captcha-layer{z-index:110;background:rgba(0,0,0,.7);backdrop-filter:blur(3px);overflow:auto;padding:16px}
+.captcha-card{box-sizing:border-box;width:min(100%,340px);padding:22px 18px;background:#1a1313;border:1px solid #603036;border-radius:16px;text-align:center;color:#f9f1e6}
+.captcha-card h2{font-size:19px;margin:0}
+.captcha-card p{font-size:13px;color:#c7b9ad;margin:8px 0 0}
+.captcha-card .captcha-error{color:#ff969b}
+.picture-code{display:flex;align-items:center;justify-content:center;gap:14px;width:100%;border:0;background:none;font-size:13px;color:#e1bc7c;margin:18px 0 14px}
+.picture-code img{width:144px;max-width:68%;border-radius:8px}
+.captcha-card input{box-sizing:border-box;width:100%;height:48px;border-radius:9px;border:1px solid #694d37;background:#0e0c0c;color:#fff;text-align:center;font-size:21px;letter-spacing:.35em;outline-color:#d5ad74}
+.captcha-card input::placeholder{font-size:15px;letter-spacing:normal}
+.captcha-actions{display:grid;grid-template-columns:2fr 3fr;gap:10px;margin-top:18px}
+.captcha-actions button{margin:0;font-size:15px}
 </style>
